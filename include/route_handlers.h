@@ -7,8 +7,8 @@
 #include "wifi_controller.h"
 #include "types.h"
 
-// Initialisiert Handler-Zustand und gibt alle Routen zurück
-std::vector<Route> initRouteHandlers(const FullConfig* config, const SystemSettings* systemSettings,
-                                     const WiFiTestTracker* wifiTracker, GenericStateUpdateCallback stateCallback);
+// Merkt sich den Auftrags-Callback und gibt alle Routen zurück. Den globalen Zustand lesen die Handler
+// nur über die Schnappschüsse aus shared_state.h (initSharedState() muss vorher gelaufen sein).
+std::vector<Route> initRouteHandlers(GenericStateUpdateCallback stateCallback);
 
 #endif // ROUTE_HANDLERS_H

@@ -28,6 +28,7 @@ _Stand: November 2026_
 | `src/rds_clock.cpp` | RDS-Uhrzeit über RDA5807M (optional) |
 | `src/rtc_crystal.cpp` | optionaler 32-kHz-Uhrenquarz |
 | `src/clock_sync.cpp` | Zeitpunkte der letzten Uhr-Abgleiche je Quelle (NTP, RDS, TSF) im RTC-Speicher, für den Systemmonitor |
+| `src/shared_state.cpp` | Schnappschüsse von `FullConfig`, `SystemSettings` und WLAN-/Uhr-Status für die Webhandler (siehe unten) |
 | `src/system_utils.cpp`, `src/debug_utils.cpp` | `isTimeForAction()`, `serialPrint()` |
 | `include/types.h` | gemeinsame Strukturen (`FullConfig`, `SystemSettings`, `LampState`, …) |
 | `include/pins.h` | alle GPIOs (siehe [hardware.md](hardware.md)) |
@@ -55,6 +56,13 @@ die Daten unter einem Mutex in `s_pending` (pro Auftragstyp ein Platz, der letzt
 speichern, WLAN neu starten (nur wenn SSID/Passwort geändert), Neustart/Werksreset (ca. 500 ms
 verzögert, damit die HTTP-Antwort noch rausgeht). LEDs, WLAN, NVS und `ESP.restart()` werden damit nur
 aus `loop()` angefasst.
+
+**Schnappschüsse statt direktem Lesen (`shared_state.cpp`):** Die Handler lesen `FullConfig`,
+`SystemSettings` und den WLAN-/Uhr-Status nie direkt (loop() ändert sie gerade womöglich — halb kopierte
+SSIDs ohne Endnull). `sharedStateLoop()` am Ende von `loop()` veröffentlicht geänderte Strukturen sofort
+(`memcmp` gegen die letzte Kopie) und den Status alle 250 ms unter einem Mutex; die Handler holen sich
+Kopien über `readConfigSnapshot()`, `readSystemSettingsSnapshot()` und `readStatusSnapshot()`. Die
+TSF-Bezugspunkte veröffentlicht `tsf_clock.cpp` ebenso (`publishEntries()`).
 
 **Treiberwerte nur aus dem Zwischenspeicher:** Werte, die Treiber- oder I²C-Zugriffe brauchen, liest
 `loop()` und legt sie ab; die Handler lesen nur diese Kopie. `systemInfoLoop()` (`system_info.cpp`, alle

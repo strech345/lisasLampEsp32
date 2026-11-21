@@ -19,6 +19,7 @@
 #include "route_handlers.h"
 #include "rtc_crystal.h"
 #include "sleep_manager.h"
+#include "shared_state.h"
 #include "store.h"
 #include "system_info.h"
 #include "tsf_clock.h"
@@ -101,7 +102,8 @@ void setup() {
 
     // --- Webserver und WLAN ---
     initWebCommands(&appConfig, &systemSettings);
-    std::vector<Route> routes = initRouteHandlers(&appConfig, &systemSettings, &wifiTracker, queueWebCommand);
+    initSharedState(&appConfig, &systemSettings, &wifiTracker); // Schnappschüsse für die Webhandler
+    std::vector<Route> routes = initRouteHandlers(queueWebCommand);
     initWiFiController(systemSettings, routes, wifiTracker);
     // Beim Start nur das Heim-WLAN (Uhrzeit per NTP), kein Hotspot — den schaltet nur ein langer
     // Druck auf den Drehknopf dazu. Ohne eingetragenes Heim-WLAN bleibt das WLAN aus.
@@ -148,6 +150,7 @@ void loop() {
     updateLed();
     checkToSave();
     systemInfoLoop(); // Treiberwerte für den Systemmonitor (WLAN, Hotspot-Geräte, Temperatur)
+    sharedStateLoop(); // geänderte Config/Einstellungen und Status für die Webhandler veröffentlichen
     checkToGoSleep();
 
     // --- Takt: Rest der Taktzeit schlafen, damit der Leerlauf-Task (und damit die CPU-Ruhe) drankommt ---

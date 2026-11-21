@@ -19,6 +19,8 @@
 #include "clock_sync.h"
 #include "wifi_controller.h" // msSinceNtpThisBoot
 #include <climits>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 
 #define MIN_VALID_EPOCH_US (1577836800ULL * 1000000ULL) // 2020-01-01: alles davor gilt als "Uhrzeit unbekannt"
 #define MAX_DEVIATION_US 30000000ULL // Schätzungen weiter als 30 s vom Median entfernt sind Ausreißer
@@ -28,6 +30,21 @@ static WiFiTestTracker* g_tracker = nullptr;
 
 static TsfEntry g_storedEntries[MAX_TSF_ENTRIES];
 static uint8_t g_storedCount = 0;
+
+// Veröffentlichte Kopie der Bezugspunkte für getTsfStatusJson() (Webserver-Task): loop() ändert
+// g_storedEntries beim Snapshot/Rebase; der Handler liest nur diese Kopie unter dem Mutex.
+static TsfEntry s_pubEntries[MAX_TSF_ENTRIES];
+static uint8_t s_pubCount = 0;
+static StaticSemaphore_t s_pubMutexBuf;
+static SemaphoreHandle_t s_pubMutex = xSemaphoreCreateMutexStatic(&s_pubMutexBuf);
+
+// Kopiert die Bezugspunkte für den Webserver (nach jeder Änderung in loop() aufrufen)
+static void publishEntries() {
+    xSemaphoreTake(s_pubMutex, portMAX_DELAY);
+    memcpy(s_pubEntries, g_storedEntries, sizeof(s_pubEntries));
+    s_pubCount = g_storedCount;
+    xSemaphoreGive(s_pubMutex);
+}
 
 struct CapturedBeacon {
     uint8_t bssid[6];
@@ -333,6 +350,7 @@ static void processSnapshot() {
     }
 
     saveTsfEntries(g_storedEntries, g_storedCount);
+    publishEntries();
     g_lastSnapshotMs = millis();
 
     char msg[52];
@@ -492,6 +510,7 @@ static void processFallback() {
             }
         }
         saveTsfEntries(g_storedEntries, g_storedCount);
+        publishEntries();
         char msg[52];
         snprintf(msg, sizeof(msg), "TSF: %d entries rebased", rebaseCount);
         logEvent(msg);
@@ -515,6 +534,7 @@ void initTsfClock(const SystemSettings* settings, WiFiTestTracker* tracker) {
     g_settings = settings;
     g_tracker = tracker;
     g_storedCount = loadTsfEntries(g_storedEntries, MAX_TSF_ENTRIES);
+    publishEntries();
 
     char msg[52];
     snprintf(msg, sizeof(msg), "TSF: Init, %d APs geladen", g_storedCount);
@@ -602,9 +622,16 @@ void tsfClockLoop() {
 // Ergebnis der letzten Berechnung mit Anzahl APs, mittlerer und größter Abweichung (ms),
 // Genauigkeitstest beim letzten Snapshot (APs, größte Abweichung in ms, Abstand zum vorigen Bezugspunkt in s)
 String getTsfStatusJson() {
+    // Bezugspunkte nur aus der veröffentlichten Kopie (hier läuft der Webserver-Task, nicht loop())
+    TsfEntry entries[MAX_TSF_ENTRIES];
+    xSemaphoreTake(s_pubMutex, portMAX_DELAY);
+    memcpy(entries, s_pubEntries, sizeof(entries));
+    const uint8_t count = s_pubCount;
+    xSemaphoreGive(s_pubMutex);
+
     JsonDocument doc;
     doc["enabled"] = g_settings != nullptr && g_settings->tsfFallbackEnabled;
-    doc["storedAps"] = g_storedCount;
+    doc["storedAps"] = count;
     doc["lastSnapshotMs"] = g_lastSnapshotMs > 0 ? (unsigned long)(millis() - g_lastSnapshotMs) : 0;
     doc["lastCalcResult"] = g_lastCalcResult;
     doc["lastCalcAps"] = g_lastCalcAps;
@@ -612,19 +639,19 @@ String getTsfStatusJson() {
     doc["lastCalcMaxDevMs"] = g_lastCalcMaxDevMs;
     doc["lastCalcGen"] = g_lastCalcGen;
     uint8_t gen0 = 0;
-    for(uint8_t i = 0; i < g_storedCount; i++)
-        if(g_storedEntries[i].gen == 0)
+    for(uint8_t i = 0; i < count; i++)
+        if(entries[i].gen == 0)
             gen0++;
     doc["storedNtpAps"] = gen0; // davon mit NTP-Anker (Generation 0)
     uint8_t withDrift = 0;
-    for(uint8_t i = 0; i < g_storedCount; i++)
-        if(g_storedEntries[i].drift_ppb != TSF_DRIFT_UNKNOWN)
+    for(uint8_t i = 0; i < count; i++)
+        if(entries[i].drift_ppb != TSF_DRIFT_UNKNOWN)
             withDrift++;
     doc["storedDriftAps"] = withDrift; // davon mit gemessener Gangabweichung
     // Je AP: Kennung (letzte 3 BSSID-Bytes), Generation, verwendeter Gang und Verlauf der Messungen (ppb)
     JsonArray aps = doc["aps"].to<JsonArray>();
-    for(uint8_t i = 0; i < g_storedCount; i++) {
-        const TsfEntry& e = g_storedEntries[i];
+    for(uint8_t i = 0; i < count; i++) {
+        const TsfEntry& e = entries[i];
         JsonObject o = aps.add<JsonObject>();
         char id[9];
         snprintf(id, sizeof(id), "%02x:%02x:%02x", e.bssid[3], e.bssid[4], e.bssid[5]);

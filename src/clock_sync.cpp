@@ -2,7 +2,7 @@
 #include "clock_sync.h"
 #include <time.h>
 #include <esp_attr.h>
-#include "wifi_controller.h"
+#include "shared_state.h"
 #include "store.h"
 
 // Unix-Sekunden des letzten Abgleichs je Quelle (Index = ClockSyncSource); 0 = seit dem Einschalten noch nie.
@@ -31,12 +31,14 @@ time_t lastClockSyncAt(ClockSyncSource source) {
 }
 
 // Schreibt Systemzeit, Abgleich-Zeitpunkte und den Stand des nächsten NTP-Abgleichs ins JSON-Objekt
+// Läuft im Webserver-Task: liest nur den Status-Schnappschuss aus loop() (shared_state.h)
 void fillClockSyncJson(JsonObject obj) {
+    const StatusSnapshot snap = readStatusSnapshot();
     obj["now"] = (uint32_t)time(nullptr);
-    obj["ntpAt"] = (uint32_t)s_lastSyncAt[CLOCK_SYNC_NTP];
-    obj["rdsAt"] = (uint32_t)s_lastSyncAt[CLOCK_SYNC_RDS];
-    obj["tsfAt"] = (uint32_t)s_lastSyncAt[CLOCK_SYNC_TSF];
-    obj["lastSyncOk"] = lastSyncOk();
-    obj["staActive"] = isStaActive();
-    obj["nextSyncInMs"] = msUntilNextSync();
+    obj["ntpAt"] = (uint32_t)snap.ntpAt;
+    obj["rdsAt"] = (uint32_t)snap.rdsAt;
+    obj["tsfAt"] = (uint32_t)snap.tsfAt;
+    obj["lastSyncOk"] = snap.lastSyncOk;
+    obj["staActive"] = snap.staActive;
+    obj["nextSyncInMs"] = snap.nextSyncInMs;
 }

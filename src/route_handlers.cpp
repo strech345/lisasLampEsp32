@@ -15,15 +15,14 @@
 #include "tsf_clock.h" // getTsfStatusJson
 #include "rds_clock.h"
 #include "rtc_crystal.h"
+#include "shared_state.h" // Schnappschüsse von Config/Einstellungen/Status (nie direkt den globalen Zustand lesen)
 #include "wifi_controller.h"
 #include <vector>
 #include <Arduino.h>
 #include <ArduinoJson.h>
 
-// Zeiger auf globalen Zustand — werden in initRouteHandlers gesetzt
-static const FullConfig* g_config = nullptr;
-static const SystemSettings* g_systemSettings = nullptr;
-static const WiFiTestTracker* g_wifiTracker = nullptr;
+// Auftrags-Callback (queueWebCommand) — wird in initRouteHandlers gesetzt. Den globalen Zustand lesen die
+// Handler nur über die Schnappschüsse aus shared_state.h (er wird in loop() geändert, hier ist der async_tcp-Task).
 static GenericStateUpdateCallback g_stateCallback = nullptr;
 
 // Sendet eine Fehlerantwort als JSON mit deutscher Meldung (Meldungen enthalten keine Anführungszeichen)
@@ -151,11 +150,7 @@ static void handleAppJS(AsyncWebServerRequest* request, const String&) {
 static void handleGetConfig(AsyncWebServerRequest* request, const String&) {
 
     serialPrint(String("handleGetConfig: ") + request->url());
-    if(g_config == nullptr) {
-        request->send(500, "text/plain", "Configuration not initialized");
-        return;
-    }
-    String jsonResponse = createConfigJson(*g_config);
+    String jsonResponse = createConfigJson(readConfigSnapshot());
     request->send(200, "application/json", jsonResponse);
 }
 
@@ -173,7 +168,7 @@ static void handleSetConfig(AsyncWebServerRequest* request, const String& body) 
         return;
     }
 
-    FullConfig newConfig = *g_config;
+    FullConfig newConfig = readConfigSnapshot();
     String error;
     if(!parseConfigJson(body, newConfig, &error)) {
         sendError(request, 400, error.c_str());
@@ -188,11 +183,7 @@ static void handleSetConfig(AsyncWebServerRequest* request, const String& body) 
 static void handleGetSystemConfig(AsyncWebServerRequest* request, const String&) {
 
     serialPrint(String("handleGetSystemConfig: ") + request->url());
-    if(g_systemSettings == nullptr) {
-        request->send(500, "text/plain", "System settings not initialized");
-        return;
-    }
-    String jsonResponse = createSystemConfigJson(*g_systemSettings);
+    String jsonResponse = createSystemConfigJson(readSystemSettingsSnapshot());
     request->send(200, "application/json", jsonResponse);
 }
 
@@ -210,7 +201,7 @@ static void handleSetSystemConfig(AsyncWebServerRequest* request, const String& 
         return;
     }
 
-    SystemSettings newSystemSettings = *g_systemSettings;
+    SystemSettings newSystemSettings = readSystemSettingsSnapshot();
     String error;
     if(!parseSystemConfigJson(body, newSystemSettings, &error)) {
         sendError(request, 400, error.c_str());
@@ -226,24 +217,22 @@ static void handleSetSystemConfig(AsyncWebServerRequest* request, const String& 
 // GET /get_status: Uhr- und Abgleich-Status (NTP, Heimnetz gerade an, letzter Versuch, nächster Abgleich)
 static void handleGetStatus(AsyncWebServerRequest* request, const String&) {
 
-    if(g_wifiTracker == nullptr) {
-        request->send(500, "text/plain", "WiFi tracker not initialized");
-        return;
-    }
+    const StatusSnapshot snap = readStatusSnapshot(); // in loop() gesammelt (höchstens 250 ms alt)
+    const WiFiTestTracker& tracker = snap.tracker;
 
     WiFiStatus status;
-    status.timeSinceLastTestMs = millis() - g_wifiTracker->lastTestTime;
-    status.timeSinceLastSucceededTestMs = millis() - g_wifiTracker->lastSucceededTestTime;
-    status.clockSynced = g_wifiTracker->clockSynced;
-    status.lastStaConnectionTime = g_wifiTracker->lastStaConnectionTime;
-    status.staConfigValid = g_wifiTracker->staConfigValid;
-    status.staActive = isStaActive();
-    status.lastSyncOk = lastSyncOk();
-    status.everSynced = g_wifiTracker->lastSucceededTestTime != 0;
-    status.nextSyncInMs = msUntilNextSync();
+    status.timeSinceLastTestMs = millis() - tracker.lastTestTime;
+    status.timeSinceLastSucceededTestMs = millis() - tracker.lastSucceededTestTime;
+    status.clockSynced = tracker.clockSynced;
+    status.lastStaConnectionTime = tracker.lastStaConnectionTime;
+    status.staConfigValid = tracker.staConfigValid;
+    status.staActive = snap.staActive;
+    status.lastSyncOk = snap.lastSyncOk;
+    status.everSynced = tracker.lastSucceededTestTime != 0;
+    status.nextSyncInMs = snap.nextSyncInMs;
     status.systemTime = time(NULL);
 
-    if(g_wifiTracker->clockSynced) {
+    if(tracker.clockSynced) {
         struct tm timeinfo;
         if(getLocalTime(&timeinfo)) {
             char buf[32];
@@ -368,11 +357,7 @@ static void handleGetSystemInfo(AsyncWebServerRequest* request, const String&) {
 }
 
 // Initialisiert Handler-Zustand und gibt alle Routen zurück
-std::vector<Route> initRouteHandlers(const FullConfig* config, const SystemSettings* systemSettings,
-                                     const WiFiTestTracker* wifiTracker, GenericStateUpdateCallback stateCallback) {
-    g_config = config;
-    g_systemSettings = systemSettings;
-    g_wifiTracker = wifiTracker;
+std::vector<Route> initRouteHandlers(GenericStateUpdateCallback stateCallback) {
     g_stateCallback = stateCallback;
 
     // --- Routentabelle: URL → Handler ---
