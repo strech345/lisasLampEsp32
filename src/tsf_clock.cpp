@@ -583,8 +583,17 @@ void triggerTsfSnapshot() {
 // Hauptschleife: startet nach jedem Sync-Versuch eine Beacon-Erfassung — nach NTP-Erfolg als Snapshot
 // (neue Bezugspunkte), nach Fehlschlag als Fallback (Uhrzeit berechnen) — und wertet sie nach 2 s aus
 void tsfClockLoop() {
-    if(g_settings == nullptr || !g_settings->tsfFallbackEnabled)
+    if(g_settings == nullptr || !g_settings->tsfFallbackEnabled) {
+        // Während einer Erfassung abgeschaltet: Promiscuous-Modus beenden und Aufträge verwerfen —
+        // sonst bliebe er an und g_captureRunning hinge auf true
+        if(g_captureRunning)
+            stopCapture();
+        g_ntpSyncedTrigger = false;
+        g_fallbackTrigger = false;
+        g_snapshotScheduled = false;
+        g_fallbackScheduled = false;
         return;
+    }
 
     if(g_ntpSyncedTrigger && !g_snapshotScheduled && !g_captureRunning) {
         g_ntpSyncedTrigger = false;
