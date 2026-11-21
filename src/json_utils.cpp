@@ -1,5 +1,6 @@
 // JSON-Serialisierung/-Deserialisierung — Implementierung
 #include "json_utils.h"
+#include "system_info.h"
 
 String createConfigJson(const FullConfig& config) {
     JsonDocument doc;
@@ -208,6 +209,8 @@ String createSystemConfigJson(const SystemSettings& systemSettings) {
     doc["apTimeoutMin"]    = systemSettings.apTimeoutMin;
     doc["syncIntervalMin"] = systemSettings.syncIntervalMin;
     doc["syncRetryMin"]    = systemSettings.syncRetryMin;
+    // Firmware-Version: die UI vergleicht sie beim Laden mit ihrer eigenen (UI und Firmware getrennt geflasht)
+    doc["fwVersion"] = firmwareVersion();
     String jsonResponse;
     serializeJson(doc, jsonResponse);
     return jsonResponse;

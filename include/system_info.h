@@ -16,6 +16,9 @@ String getSystemInfoJson(IPAddress requesterIp);
 // Temperatur), in einen Zwischenspeicher. getSystemInfoJson() (Webserver-Task) liest nur diesen.
 void systemInfoLoop();
 
+// Build-Version der Firmware aus git (z. B. "f77f2bd-dirty"; scripts/version.py)
+const char* firmwareVersion();
+
 // Grund des letzten Neustarts als Text (poweron|software|panic|int_wdt|task_wdt|wdt|brownout|deepsleep|ext|unknown)
 const char* resetReasonName();
 

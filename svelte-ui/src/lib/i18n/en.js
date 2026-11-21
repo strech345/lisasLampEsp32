@@ -11,6 +11,7 @@ export default {
   "status.rds.off": "off",
   // --- App / Verbindung ---
   "app.connLost": "Lost connection to the lamp – inputs are locked.",
+  "app.versionMismatch": "Web interface ({ui}) and firmware ({fw}) do not match – please update both (./deploy.sh or Settings → System → Update).",
   "api.noConn": "Cannot reach the lamp ({msg})",
 
   // --- Hauptseite ---
@@ -114,6 +115,7 @@ export default {
   "set.sysmon.uptime": "Uptime",
   "set.sysmon.reset": "Last reset",
   "set.sysmon.lastCrash": "Last crash",
+  "set.sysmon.version": "Version firmware / interface",
   "set.sysmon.axisPast": "−{min} min",
   "set.sysmon.axisNow": "now",
   "set.sysmon.reason.poweron": "Power on",

@@ -124,6 +124,15 @@ static void fillApClients(JsonArray arr, const DriverValues& v, IPAddress reques
     }
 }
 
+// Build-Version aus git (scripts/version.py); fehlt sie (anderer Build-Weg), "unknown"
+#ifndef FW_VERSION
+#define FW_VERSION "unknown"
+#endif
+
+const char* firmwareVersion() {
+    return FW_VERSION;
+}
+
 const char* resetReasonName() {
     return resetReasonToString(esp_reset_reason());
 }
@@ -162,6 +171,7 @@ String getSystemInfoJson(IPAddress requesterIp) {
     fillApClients(doc["apClients"].to<JsonArray>(), v, requesterIp);
     doc["tempC"] = round1(v.tempC);
     doc["resetReason"] = resetReason;
+    doc["fwVersion"] = FW_VERSION;
     // Zusammenfassung des letzten Absturzes (Core-Dump, bleibt bis zum nächsten Absturz); fehlt = keiner
     if(lastCrashText()[0] != '\0')
         doc["lastCrash"] = lastCrashText();

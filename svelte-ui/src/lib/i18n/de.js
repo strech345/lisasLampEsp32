@@ -11,6 +11,7 @@ export default {
   "status.rds.off": "aus",
   // --- App / Verbindung ---
   "app.connLost": "Verbindung zur Lampe verloren – Eingaben sind gesperrt.",
+  "app.versionMismatch": "Oberfläche ({ui}) und Firmware ({fw}) passen nicht zusammen – bitte beide aktualisieren (./deploy.sh oder Einstellungen → System → Update).",
   "api.noConn": "Keine Verbindung zur Lampe ({msg})",
 
   // --- Hauptseite ---
@@ -114,6 +115,7 @@ export default {
   "set.sysmon.uptime": "Laufzeit",
   "set.sysmon.reset": "Letzter Neustart",
   "set.sysmon.lastCrash": "Letzter Absturz",
+  "set.sysmon.version": "Version Firmware / Oberfläche",
   "set.sysmon.axisPast": "−{min} min",
   "set.sysmon.axisNow": "jetzt",
   "set.sysmon.reason.poweron": "Einschalten",

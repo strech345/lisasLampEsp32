@@ -9,12 +9,20 @@ export const lampName = writable("Liza");
 // Party-Tage [{month, day}] (Ballons auf der Hauptseite); Monat 1–12
 export const celebrations = writable([]);
 
-// Lädt Name und Party-Tage der Lampe (für Titel und Ballons)
+// Build-Version dieser Oberfläche (vite.config.js, aus git) — zum Abgleich mit der Firmware
+export const UI_VERSION = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "unknown";
+
+// Lädt Name und Party-Tage der Lampe (für Titel und Ballons) und prüft, ob Firmware und Oberfläche
+// zusammenpassen (beide werden getrennt geflasht; passt es nicht, droht eine falsche API)
 export async function loadLampName() {
   try {
     const s = await getJson("/get_system_config");
     if (s.lampName) lampName.set(s.lampName);
     if (Array.isArray(s.celebrations)) celebrations.set(s.celebrations);
+    const fw = s.fwVersion;
+    if (fw && fw !== "unknown" && UI_VERSION !== "unknown" && fw !== UI_VERSION) {
+      messageStore.showPersistent("error", get(t)("app.versionMismatch", { ui: UI_VERSION, fw }));
+    }
   } catch (e) {
     // Titel behält den bisherigen Namen
   }

@@ -2,11 +2,24 @@
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { resolve } from 'path';
 import { defineConfig } from 'vite';
+import { execSync } from 'child_process';
+
+// Build-Version aus git — dieselbe wie in der Firmware (scripts/version.py). Die UI vergleicht beide.
+function gitVersion() {
+  try {
+    return execSync('git describe --always --dirty --tags', { cwd: import.meta.dirname }).toString().trim();
+  } catch {
+    return 'unknown';
+  }
+}
 
 export default defineConfig({
   plugins: [
     svelte()
   ],
+  define: {
+    __APP_VERSION__: JSON.stringify(gitVersion())
+  },
   build: {
     outDir: 'dist',
     assetsDir: '',
