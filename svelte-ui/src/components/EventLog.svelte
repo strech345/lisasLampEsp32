@@ -1,4 +1,5 @@
-<!-- Event-Log-Anzeige: lädt /get_event_log alle 10 s und zeigt die Ereignisse als Tabelle. -->
+<!-- Event-Log-Anzeige: lädt /get_event_log alle 10 s und zeigt die Ereignisse als Tabelle. Nach dem ersten
+     Laden werden nur neue Einträge geholt (?since=<lastSeq>) und vorne angefügt (höchstens MAX_EVENTS). -->
 <script>
   import { onMount, onDestroy } from "svelte";
   import { getJson } from "../lib/api.js";
@@ -6,7 +7,9 @@
   import { t, lang } from "../lib/i18n.js";
   import { translateEvent } from "../lib/logTranslations.js";
 
+  const MAX_EVENTS = 200; // wie der Ringpuffer der Lampe (event_log.cpp)
   let logData = null;
+  let lastSeq = 0; // Nummer des neuesten geladenen Eintrags; 0 = noch nichts geladen
   let loading = false;
   let error = null;
   let refreshInterval = null;
@@ -17,7 +20,19 @@
     const hadError = error !== null;
     error = null;
     try {
-      logData = await getJson("/get_event_log", { background });
+      const url = lastSeq > 0 ? `/get_event_log?since=${lastSeq}` : "/get_event_log";
+      const d = await getJson(url, { background });
+      const newSeq = d.lastSeq || 0;
+      // Lampe neu gestartet (Nummern beginnen wieder bei 1, Laufzeit kleiner) → komplett neu laden
+      if (lastSeq > 0 && logData && (newSeq < lastSeq || d.uptimeMs < logData.uptimeMs)) {
+        lastSeq = 0;
+        logData = null;
+        loading = false;
+        return loadLog(background);
+      }
+      const events = lastSeq > 0 && logData ? [...d.events, ...logData.events].slice(0, MAX_EVENTS) : d.events;
+      logData = { ...d, events };
+      lastSeq = newSeq;
     } catch (e) {
       error = $t("log.loadFailed", { msg: e.message });
       // Meldung nur beim ersten Fehler, nicht alle 10 s erneut

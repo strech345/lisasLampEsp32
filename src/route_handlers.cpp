@@ -258,9 +258,12 @@ static void handleMeerkatImage(AsyncWebServerRequest* request, const String&) {
     request->send(LittleFS, imagePath, "image/avif");
 }
 
+// GET /get_event_log[?since=<seq>]: gestreamt, nur Einträge nach since (UI holt so nur Neues)
 static void handleGetEventLog(AsyncWebServerRequest* request, const String&) {
-
-    request->send(200, "application/json", getEventLogJson());
+    uint32_t since = 0;
+    if(request->hasParam("since"))
+        since = (uint32_t)strtoul(request->getParam("since")->value().c_str(), nullptr, 10);
+    sendEventLog(request, since);
 }
 
 // Neustart: Auftrag ablegen, loop() startet nach kurzer Verzögerung neu

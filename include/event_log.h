@@ -2,14 +2,24 @@
 #define EVENT_LOG_H
 // Ereignisprotokoll: speichert bis zu 200 Einträge im RAM-Ringpuffer,
 // thread-sicher per FreeRTOS-Mutex, abrufbar als JSON über die Web-API.
+// Jeder Eintrag hat eine fortlaufende Nummer (seq, ab 1 seit dem Start): Die UI holt mit
+// GET /get_event_log?since=<seq> nur die neuen Einträge. Die Antwort wird gestreamt (kein großer Puffer).
 
 #include <Arduino.h>
+
+class AsyncWebServerRequest;
 
 // Schreibt eine Meldung mit Uptime-ms und Unix-Zeitstempel in den Ringpuffer
 void logEvent(const char* message);
 
-// Gibt alle Einträge als JSON zurück (neueste zuerst)
-String getEventLogJson();
+// Nummer des neuesten Eintrags (0 = noch keiner)
+uint32_t eventLogNewestSeq();
+
+// Beantwortet GET /get_event_log[?since=<seq>] als gestreamtes JSON (neueste zuerst):
+// {"uptimeMs","unixTime","lastSeq","events":[{"seq","uptimeMs","unixTime","msg"}]}
+// Nur Einträge mit seq > since. Läuft im Webserver-Task; der Ringpuffer wird eintragsweise unter dem
+// Mutex gelesen.
+void sendEventLog(AsyncWebServerRequest* request, uint32_t since);
 
 // Ereignisprotokoll an/aus (bestehende Einträge bleiben)
 void setEventLogEnabled(bool enabled);
