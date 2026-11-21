@@ -116,7 +116,7 @@ export const mockFetch = (url, options) => {
         // Leicht schwankende Zufallswerte für den Systemmonitor
         const r = (a, b) => a + Math.random() * (b - a);
         resolve({ ok: true, json: () => Promise.resolve({
-          uptimeMs: Math.floor(performance.now()) + 90061000, cpuLoad: r(5, 35),
+          uptimeMs: Math.floor(performance.now()) + 90061000, cpuLoad: r(5, 35), cpuMhz: 160,
           heapTotal: 320000, heapFree: Math.floor(r(150000, 190000)), heapMinFree: 120000, heapMaxAlloc: 110000,
           fsTotal: 1441792, fsUsed: Math.floor(r(400000, 420000)),
           sketchSize: 1100000, sketchFree: 900000, flashSize: 4194304,

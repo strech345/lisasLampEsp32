@@ -160,6 +160,7 @@ String getSystemInfoJson(IPAddress requesterIp) {
     JsonDocument doc;
     doc["uptimeMs"] = millis();
     doc["cpuLoad"] = measureCpuLoad();
+    doc["cpuMhz"] = getCpuFrequencyMhz(); // aktueller Takt (platformio.ini: board_build.f_cpu)
     doc["heapTotal"] = ESP.getHeapSize();
     doc["heapFree"] = ESP.getFreeHeap();
     doc["heapMinFree"] = ESP.getMinFreeHeap();

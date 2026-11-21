@@ -226,6 +226,7 @@
     <h4 class="sm-group">{$t("set.sysmon.grpSystem")}</h4>
     <dl class="sm-list">
       <dt>{$t("set.sysmon.cpu")}</dt><dd>{info.cpuLoad < 0 ? $t("set.sysmon.notYet") : Math.round(info.cpuLoad) + " %"}</dd>
+      <dt>{$t("set.sysmon.cpuMhz")}</dt><dd>{info.cpuMhz ? info.cpuMhz + " MHz" : "?"}</dd>
       <dt>{$t("set.sysmon.temp")}</dt><dd>{Number(info.tempC).toFixed(1)} °C</dd>
       <dt>{$t("set.sysmon.uptime")}</dt><dd>{fmtUptime(info.uptimeMs)}</dd>
       <dt>{$t("set.sysmon.version")}</dt><dd class="mono">{info.fwVersion || "?"} / {UI_VERSION}</dd>

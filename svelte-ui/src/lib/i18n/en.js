@@ -94,6 +94,7 @@ export default {
   "set.acc.log": "Event log",
   "set.acc.personal": "Personal",
   "set.sysmon.cpu": "CPU load",
+  "set.sysmon.cpuMhz": "CPU clock",
   "set.sysmon.ram": "RAM used",
   "set.sysmon.fs": "File system",
   "set.sysmon.offline": "no connection",

@@ -134,7 +134,7 @@ Der **Systemmonitor** zeigt (alle 5 s aktualisiert, solange er offen ist) CPU-La
 | Uhr | Systemzeit zum Zeitpunkt der letzten Abfrage (alle 5 s), letzter **absoluter** Abgleich (NTP oder RDS, mit Quelle), letzter **relativer** Abgleich (TSF über WLAN-Beacons), letzter NTP-Versuch (erfolgreich/fehlgeschlagen), nächster NTP-Abgleich |
 | WLAN | Heimnetz (verbunden/getrennt — getrennt ist der Normalfall, es wird nur zum Abgleich verbunden), Signal zum Router, Geräte am Hotspot (IP und Signalstärke, das eigene fett mit „(du)“) |
 | Speicher | RAM frei/gesamt, RAM-Minimum, größter freier Block, Dateisystem, Firmware, Flash-Chip |
-| System | CPU-Last, Temperatur, Laufzeit, letzter Neustartgrund |
+| System | CPU-Last, CPU-Takt, Temperatur, Laufzeit, letzter Neustartgrund |
 
 Die Abgleich-Zeitpunkte überstehen den Deep Sleep, nach Reset/Stromausfall steht dort „noch nie“. Der Verlauf liegt nur im Browser und ist nach einem Seiten-Reload leer.
 
