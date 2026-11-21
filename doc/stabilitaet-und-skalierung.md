@@ -34,11 +34,11 @@ Bedingungen auf oder bremst Erweiterungen) · 🟢 niedrig (Randfall, Aufräumen
 | 12 | ~~Werksreset per BOOT-Taste schon nach 1 s~~ erledigt | 🟠 | ✅ | S |
 | 13 | ~~Ereignisprotokoll als ein großer String (Heap-Spitze)~~ erledigt | 🟠 | ✅ | M |
 | 14 | ~~Polling statt Push — skaliert schlecht mit mehreren Clients~~ erledigt (Systemmonitor pollt weiter) | 🟠 | ✅ | L |
-| 15 | Kein OTA, UI und Firmware getrennt geflasht, keine Versionsprüfung | 🟠 | ✅ | M–L |
-| 16 | Keine Absturzdiagnose über Neustarts hinweg | 🟠 | ✅ | M |
-| 17 | Keine automatischen Tests / CI | 🟠 | ✅ | M–L |
-| 18 | Aufwecken per Knopfdruck kann sofort „Gute Nacht“ auslösen | 🟢 | 🔍 | S |
-| 19 | TSF-Erfassung bleibt an, wenn TSF währenddessen abgeschaltet wird | 🟢 | ✅ | S |
+| 15 | ~~Kein OTA, UI und Firmware getrennt geflasht, keine Versionsprüfung~~ erledigt | 🟠 | ✅ | M–L |
+| 16 | ~~Keine Absturzdiagnose über Neustarts hinweg~~ erledigt | 🟠 | ✅ | M |
+| 17 | ~~Keine automatischen Tests / CI~~ erledigt (Host-Tests mit g++, noch keine JSON-Tests) | 🟠 | ✅ | M–L |
+| 18 | ~~Aufwecken per Knopfdruck kann sofort „Gute Nacht“ auslösen~~ erledigt | 🟢 | 🔍 | S |
+| 19 | ~~TSF-Erfassung bleibt an, wenn TSF währenddessen abgeschaltet wird~~ erledigt | 🟢 | ✅ | S |
 | 20 | `FullConfig` wird nach dem Laden nicht plausibilisiert | 🟢 | ✅ | S |
 | 21 | WLAN-Nachrichten-Queue verwirft still | 🟢 | ✅ | S |
 | 22 | Grenzwerte mehrfach im Code verteilt (Firmware, UI, Meldungen) | 🟢 | ✅ | M |
@@ -50,6 +50,11 @@ Bedingungen auf oder bremst Erweiterungen) · 🟢 niedrig (Randfall, Aufräumen
 | 28 | API ohne Schutz — auch im Heimnetz erreichbar | 🟠 | ✅ | S–M |
 
 Empfohlene Reihenfolge am Ende: [Fahrplan](#fahrplan).
+
+**Zusätzlich gefunden und behoben** (beim Herauslösen der Logik für die Tests, Punkt 17): Lag ein Wecker
+zwischen 5 min und 5 min + RTC-Drift entfernt, ignorierte die Schlafdauer-Berechnung ihn, und die Lampe
+schlief bis zum nächsten Zeitabgleich (Commit `c58692e`). Außerdem konnte die Zeit bis zur nächsten Feier
+(> 2³² ms) die Schlafdauer verfälschen (`34f6714`).
 
 ---
 
