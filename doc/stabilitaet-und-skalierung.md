@@ -39,11 +39,11 @@ Bedingungen auf oder bremst Erweiterungen) · 🟢 niedrig (Randfall, Aufräumen
 | 17 | ~~Keine automatischen Tests / CI~~ erledigt (Host-Tests mit g++, noch keine JSON-Tests) | 🟠 | ✅ | M–L |
 | 18 | ~~Aufwecken per Knopfdruck kann sofort „Gute Nacht“ auslösen~~ erledigt | 🟢 | 🔍 | S |
 | 19 | ~~TSF-Erfassung bleibt an, wenn TSF währenddessen abgeschaltet wird~~ erledigt | 🟢 | ✅ | S |
-| 20 | `FullConfig` wird nach dem Laden nicht plausibilisiert | 🟢 | ✅ | S |
-| 21 | WLAN-Nachrichten-Queue verwirft still | 🟢 | ✅ | S |
-| 22 | Grenzwerte mehrfach im Code verteilt (Firmware, UI, Meldungen) | 🟢 | ✅ | M |
-| 23 | Mehrere Lampen: gleicher Hotspot-Name, Personendaten zur Compile-Zeit | 🟢 | ✅ | S–M |
-| 24 | Einmaliger Wecker akzeptiert ungültige Daten (31.02.) | 🟢 | ✅ | S |
+| 20 | ~~`FullConfig` wird nach dem Laden nicht plausibilisiert~~ erledigt | 🟢 | ✅ | S |
+| 21 | ~~WLAN-Nachrichten-Queue verwirft still~~ erledigt | 🟢 | ✅ | S |
+| 22 | ~~Grenzwerte mehrfach im Code verteilt (Firmware, UI, Meldungen)~~ erledigt | 🟢 | ✅ | M |
+| 23 | ~~Mehrere Lampen: gleicher Hotspot-Name, Personendaten zur Compile-Zeit~~ erledigt (Platzhalter `{mac}`) | 🟢 | ✅ | S–M |
+| 24 | ~~Einmaliger Wecker akzeptiert ungültige Daten (31.02.)~~ erledigt | 🟢 | ✅ | S |
 | 25 | Mehrfache NVS-Schreibvorgänge pro Auftrag | 🟢 | ✅ | S |
 | 26 | Logging baut Strings auch bei abgeschaltetem Log | 🟢 | ✅ | S |
 | 27 | Nicht-statische globale Namen | 🟢 | ✅ | S |
