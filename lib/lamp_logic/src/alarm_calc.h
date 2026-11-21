@@ -15,4 +15,10 @@
 // Ergebnis höchstens ALARM_CALC_MAX_MS.
 int64_t msToNextAlarm(const Alarm* alarms, int count, time_t now, long nowUsec);
 
+// true, wenn die Weckzeit hour:minute (Ortszeit, Kalendertag von now) in den letzten graceSec Sekunden
+// erreicht wurde: Wanduhr(now − graceSec) < Weckzeit ≤ Wanduhr(now), beides am selben Tag. Gerechnet wird
+// in echter Zeit, nicht in Wanduhr-Minuten — so gilt eine Weckzeit in der bei der Sommerzeit-Umstellung
+// übersprungenen Stunde (2:00–2:59) mit dem Sprung auf 3:00 als erreicht, statt verloren zu gehen.
+bool alarmReachedWithin(time_t now, uint8_t hour, uint8_t minute, int graceSec);
+
 #endif // ALARM_CALC_H

@@ -50,3 +50,17 @@ int64_t msToNextAlarm(const Alarm* alarms, int count, time_t now, long nowUsec) 
     }
     return minMillis;
 }
+
+bool alarmReachedWithin(time_t now, uint8_t hour, uint8_t minute, int graceSec) {
+    struct tm nowTm, prevTm;
+    localtime_r(&now, &nowTm);
+    const int alarmMin = hour * 60 + minute;
+    if(nowTm.tm_hour * 60 + nowTm.tm_min < alarmMin)
+        return false; // heute noch nicht erreicht
+    const time_t prev = now - graceSec;
+    localtime_r(&prev, &prevTm);
+    // Vor graceSec Sekunden noch gestern → die Weckzeit (heute) war damals sicher noch nicht erreicht
+    if(prevTm.tm_year != nowTm.tm_year || prevTm.tm_yday != nowTm.tm_yday)
+        return true;
+    return prevTm.tm_hour * 60 + prevTm.tm_min < alarmMin;
+}

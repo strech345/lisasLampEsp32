@@ -624,7 +624,7 @@ Neu gefunden bzw. bisher nicht beachtet:
 | 30 | ~~Aufblitzen setzt eine gerade gedrehte Helligkeit zurück~~ erledigt | 🟢 | ✅ | S |
 | 31 | ~~Abgleich-Zeitpunkte gehen bei Neustart/Absturz verloren~~ erledigt | 🟢 | ✅ | S |
 | 32 | ~~Dateisystem-Update bei eingehängtem LittleFS~~ erledigt | 🟢 | ✅ | S |
-| 33 | Wecker 2:00–2:49 am Tag der Sommerzeit-Umstellung klingelt nicht | 🟢 | ✅ | S |
+| 33 | ~~Wecker 2:00–2:49 am Tag der Sommerzeit-Umstellung klingelt nicht~~ erledigt | 🟢 | ✅ | S |
 | 34 | Firmware nimmt unmögliche Party-Tage an (31.04.) | 🟢 | ✅ | S |
 | 35 | Offener Hotspot erlaubt — dann darf jeder in Reichweite flashen | 🟢 | ✅ | S |
 | 36 | README-TODO „Migration“ widerspricht der Entscheidung | 🟢 | ✅ | S |
@@ -717,6 +717,12 @@ Sonntag nachts), aber stilles Versagen.
 **Lösung:** Fenster über Sekunden seit dem Weckzeitpunkt rechnen: Zielzeit des Tages per `mktime`
 (`tm_isdst = -1`) bestimmen und `0 ≤ now − alarmEpoch ≤ 10 min` prüfen — dann wird 2:30 zu 3:30 und klingelt
 um 3:00–3:10 bzw. sofort. Als Host-Test in `lib/lamp_logic` ablegen.
+
+> **Erledigt:** `alarmReachedWithin()` (`lib/lamp_logic/src/alarm_calc.cpp`) prüft in echter Zeit:
+> Wanduhr(jetzt − 10 min) < Weckzeit ≤ Wanduhr(jetzt). Ein Wecker um 2:30 klingelt am Umstellungstag um
+> 3:00 (bis 3:09). Host-Tests `alarm_reached_window` und `alarm_reached_in_skipped_dst_hour` (68 Prüfungen).
+> Nicht geändert: Die Schlafberechnung (`msToNextAlarm`, `mktime` der newlib für die nicht existierende
+> Uhrzeit) — ein Wecker in der Lücke weckt ggf. eine Stunde zu früh, die Lampe schläft dann erneut.
 
 ### 34. 🟢 Firmware nimmt unmögliche Party-Tage an (31.04.)
 

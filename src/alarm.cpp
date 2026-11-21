@@ -149,7 +149,7 @@ void checkAlarmStates(uint16_t durationMinutes) {
         calculateMillisToNextAlarm();
         return; // Ohne gültige Uhrzeit nie auslösen
     }
-    int nowMinutes = currentTimeInfo.hour * 60 + currentTimeInfo.minute;
+    const time_t now = time(nullptr);
     const int32_t todayKey = dayKey(currentTimeInfo.year, currentTimeInfo.day);
     for(int i = 0; i < MAX_ALARMS; i++) {
         // Überspringen wenn: anderer Alarm aktiv, Alarm deaktiviert, heute schon ausgelöst oder falscher Tag
@@ -161,8 +161,9 @@ void checkAlarmStates(uint16_t durationMinutes) {
         if(i == activeAlarmId || !a.active || !today || todayKey == s_rtc.lastTriggeredDay[i]) {
             continue;
         }
-        int sinceAlarmMin = nowMinutes - (alarms[i].hour * 60 + alarms[i].minute); // Minuten seit Alarmzeit (heute)
-        if(sinceAlarmMin >= 0 && sinceAlarmMin <= ALARM_GRACE_MINUTES && activeAlarmId == -1) {
+        // Weckzeit in den letzten 10 min erreicht (echte Zeit; Weckzeit in der übersprungenen Stunde der
+        // Sommerzeit-Umstellung zählt ab 3:00, alarm_calc.cpp)
+        if(activeAlarmId == -1 && alarmReachedWithin(now, a.hour, a.minute, ALARM_GRACE_MINUTES * 60)) {
             serialPrintf("Alarm[%d]: day=%u, hour=%u, minute=%u, last_triggered=%ld", i, (unsigned)alarms[i].day,
                          (unsigned)alarms[i].hour, (unsigned)alarms[i].minute, (long)s_rtc.lastTriggeredDay[i]);
 

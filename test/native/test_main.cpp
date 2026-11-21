@@ -66,6 +66,30 @@ static void alarm_across_dst_spring() {
     CHECK_EQ(msToNextAlarm(a, 1, local(2026, 3, 28, 7, 0), 0), 23 * HOUR);
 }
 
+static void alarm_reached_window() {
+    const int G = 10 * 60;
+    // normaler Tag: 07:00 erreicht von 07:00:00 bis 07:09:59
+    CHECK(!alarmReachedWithin(local(2026, 11, 18, 6, 59), 7, 0, G));
+    CHECK(alarmReachedWithin(local(2026, 11, 18, 7, 0), 7, 0, G));
+    CHECK(alarmReachedWithin(local(2026, 11, 18, 7, 9) + 59, 7, 0, G));
+    CHECK(!alarmReachedWithin(local(2026, 11, 18, 7, 10), 7, 0, G));
+    // kurz nach Mitternacht: Rückblick reicht in den Vortag
+    CHECK(alarmReachedWithin(local(2026, 11, 18, 0, 0) + 30, 0, 0, G));
+    CHECK(!alarmReachedWithin(local(2026, 11, 18, 0, 3), 0, 5, G));
+}
+
+static void alarm_reached_in_skipped_dst_hour() {
+    const int G = 10 * 60;
+    // 29.03.2026: 01:59:59 MEZ → 03:00:00 MESZ. Wecker 02:30 gilt ab 03:00 als erreicht, 10 min lang
+    const time_t jump = local(2026, 3, 29, 1, 59) + 60; // = 03:00 MESZ
+    CHECK(!alarmReachedWithin(jump - 1, 2, 30, G));
+    CHECK(alarmReachedWithin(jump, 2, 30, G));
+    CHECK(alarmReachedWithin(jump + 9 * 60 + 59, 2, 30, G));
+    CHECK(!alarmReachedWithin(jump + 10 * 60, 2, 30, G));
+    // Wecker 03:00 an diesem Tag ganz normal
+    CHECK(alarmReachedWithin(jump, 3, 0, G));
+}
+
 static void alarm_once_future_and_past() {
     Alarm a[1] = {};
     a[0].active = true;
@@ -277,6 +301,8 @@ int main() {
     RUN(alarm_earliest_wins_and_usec);
     RUN(alarm_across_dst_spring);
     RUN(alarm_once_future_and_past);
+    RUN(alarm_reached_window);
+    RUN(alarm_reached_in_skipped_dst_hour);
     RUN(date_days_and_leap_years);
     RUN(sanitize_keeps_valid_config);
     RUN(sanitize_repairs_sets_and_indices);
