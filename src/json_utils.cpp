@@ -325,7 +325,8 @@ bool parseSystemConfigJson(const String& jsonString, SystemSettings& systemSetti
         strlcpy(tmp.lampName, name, sizeof(tmp.lampName));
     }
 
-    // Party-Tage: fehlt das Feld, bleiben sie; sonst Liste komplett ersetzen (0–8, Monat 1–12, Tag 1–31)
+    // Party-Tage: fehlt das Feld, bleiben sie; sonst Liste komplett ersetzen (0–8, Monat 1–12, Tag passend
+    // zum Monat — 29.02. erlaubt, er wird nur in Schaltjahren gefeiert)
     JsonArrayConst cel = doc["celebrations"].as<JsonArrayConst>();
     if(!cel.isNull()) {
         if(cel.size() > MAX_CELEBRATIONS)
@@ -335,8 +336,9 @@ bool parseSystemConfigJson(const String& jsonString, SystemSettings& systemSetti
         uint8_t n = 0;
         for(JsonObjectConst c : cel) {
             long m, d;
-            if(!readIntRange(c["month"], 0, 1, 12, m) || !readIntRange(c["day"], 0, 1, 31, d))
-                return fail(error, "Party-Tag ungültig (Monat 1–12, Tag 1–31).");
+            if(!readIntRange(c["month"], 0, 1, 12, m) || !readIntRange(c["day"], 0, 1, 31, d)
+               || d > daysInMonth(2024, (int)m)) // 2024 = Schaltjahr → 29.02. zulässig
+                return fail(error, "Party-Tag ungültig (Tag passt nicht zum Monat).");
             days[n].month = m;
             days[n].day = d;
             n++;

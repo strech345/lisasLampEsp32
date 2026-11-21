@@ -625,7 +625,7 @@ Neu gefunden bzw. bisher nicht beachtet:
 | 31 | ~~Abgleich-Zeitpunkte gehen bei Neustart/Absturz verloren~~ erledigt | 🟢 | ✅ | S |
 | 32 | ~~Dateisystem-Update bei eingehängtem LittleFS~~ erledigt | 🟢 | ✅ | S |
 | 33 | ~~Wecker 2:00–2:49 am Tag der Sommerzeit-Umstellung klingelt nicht~~ erledigt | 🟢 | ✅ | S |
-| 34 | Firmware nimmt unmögliche Party-Tage an (31.04.) | 🟢 | ✅ | S |
+| 34 | ~~Firmware nimmt unmögliche Party-Tage an (31.04.)~~ erledigt | 🟢 | ✅ | S |
 | 35 | Offener Hotspot erlaubt — dann darf jeder in Reichweite flashen | 🟢 | ✅ | S |
 | 36 | README-TODO „Migration“ widerspricht der Entscheidung | 🟢 | ✅ | S |
 | 37 | Kleinkram | 🟢 | ✅ | S |
@@ -732,6 +732,8 @@ um 3:00–3:10 bzw. sofort. Als Host-Test in `lib/lamp_logic` ablegen.
 gefeiert. Gleiches Muster wie Punkt 24, nur für Party-Tage.
 
 **Lösung:** `day <= daysInMonth(2024, month)` (Schaltjahr → 29.02. erlaubt) aus `date_utils.h`.
+
+> **Erledigt:** `parseSystemConfigJson` lehnt 31.04., 30.02. usw. mit 400 ab; 29.02. bleibt erlaubt.
 
 ### 35. 🟢 Offener Hotspot erlaubt — dann darf jeder in Reichweite flashen
 
