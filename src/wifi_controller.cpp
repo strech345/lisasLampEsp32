@@ -341,7 +341,8 @@ bool lastSyncOk() {
 // Restzeit bis zum nächsten automatischen Abgleich in ms (für die Statusanzeige):
 // 0 = läuft gerade, -1 = kein Heimnetz eingetragen
 long msUntilNextSync() {
-    if(strlen(g_systemSettings->externalSSID) == 0)
+    // g_systemSettings == nullptr: vor initWiFiController()
+    if(g_systemSettings == nullptr || strlen(g_systemSettings->externalSSID) == 0)
         return -1;
     if(isStaActive())
         return 0;
@@ -356,6 +357,8 @@ long msUntilNextSync() {
 // Nach dem Einschalten ohne erfolgreichen Abgleich (Uhr nur aus dem NVS): gestaffelt 1, 2, 5, 10, 30 min
 // (höchstens syncRetryMin), damit ein gleichzeitig neu startender Router die Uhr bald stellen kann.
 unsigned long nextSyncIntervalMs() {
+    if(g_systemSettings == nullptr) // vor initWiFiController
+        return (unsigned long)DEFAULT_SYNC_INTERVAL_MIN * 60UL * 1000UL;
     bool retry = !s_lastSyncOk && strlen(g_systemSettings->externalSSID) > 0;
     uint16_t minutes = retry ? g_systemSettings->syncRetryMin : g_systemSettings->syncIntervalMin;
     if(retry && !clockSyncedSincePowerOn()) {

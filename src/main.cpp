@@ -102,9 +102,11 @@ void setup() {
 
     // --- Webserver und WLAN ---
     initWebCommands(&appConfig, &systemSettings);
-    initSharedState(&appConfig, &systemSettings, &wifiTracker); // Schnappschüsse für die Webhandler
     std::vector<Route> routes = initRouteHandlers(queueWebCommand);
     initWiFiController(systemSettings, routes, wifiTracker);
+    // Schnappschüsse für die Webhandler: nach dem WLAN-Controller (der Status fragt ihn ab), aber vor
+    // startWifi() — dort startet der Webserver
+    initSharedState(&appConfig, &systemSettings, &wifiTracker);
     // Beim Start nur das Heim-WLAN (Uhrzeit per NTP), kein Hotspot — den schaltet nur ein langer
     // Druck auf den Drehknopf dazu. Ohne eingetragenes Heim-WLAN bleibt das WLAN aus.
     startWifi(false);
