@@ -675,6 +675,7 @@ static void processWifiEvents() {
                 break; // Verbindung des Tests, nicht die gespeicherte
             // Verbindung erfolgreich → NTP-Sync sofort starten
             s_retryCount = 0;
+            serialPrintf("STA IP: %s", WiFi.localIP().toString().c_str()); // Heimnetz-Adresse (API dort gesperrt)
             logEvent("STA connected, NTP sync");
             g_wifiTracker->staConfigValid = true;
             g_wifiTracker->lastStaConnectionTime = millis();
