@@ -10,6 +10,7 @@
 #include <freertos/task.h>
 #include <freertos/semphr.h>
 #include "clock_sync.h"
+#include "crash_info.h"
 #include "system_utils.h"
 
 // Wandelt den Reset-Grund in den von der UI erwarteten Text um
@@ -123,6 +124,10 @@ static void fillApClients(JsonArray arr, const DriverValues& v, IPAddress reques
     }
 }
 
+const char* resetReasonName() {
+    return resetReasonToString(esp_reset_reason());
+}
+
 String getSystemInfoJson(IPAddress requesterIp) {
     // Ändert sich zur Laufzeit nicht: einmal ermitteln (getSketchSize liest sonst den Flash)
     static bool staticReady = false;
@@ -157,6 +162,9 @@ String getSystemInfoJson(IPAddress requesterIp) {
     fillApClients(doc["apClients"].to<JsonArray>(), v, requesterIp);
     doc["tempC"] = round1(v.tempC);
     doc["resetReason"] = resetReason;
+    // Zusammenfassung des letzten Absturzes (Core-Dump, bleibt bis zum nächsten Absturz); fehlt = keiner
+    if(lastCrashText()[0] != '\0')
+        doc["lastCrash"] = lastCrashText();
     fillClockSyncJson(doc["clock"].to<JsonObject>()); // Systemzeit und Uhr-Abgleiche
 
     String out;

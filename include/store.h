@@ -36,6 +36,10 @@ void loadSystemSettingsOrDefault(SystemSettings& settings);
 void saveLastKnownTime(time_t t);
 time_t loadLastKnownTime();
 
+// Zusammenfassung des letzten Absturzes (Text, wird nur bei einem Absturz geschrieben); "" = keiner
+void saveCrashText(const char* text);
+void loadCrashText(char* buf, size_t len);
+
 bool saveTsfEntries(const TsfEntry* entries, uint8_t count);
 uint8_t loadTsfEntries(TsfEntry* entries, uint8_t maxCount);
 

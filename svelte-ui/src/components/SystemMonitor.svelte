@@ -228,6 +228,10 @@
       <dt>{$t("set.sysmon.temp")}</dt><dd>{Number(info.tempC).toFixed(1)} °C</dd>
       <dt>{$t("set.sysmon.uptime")}</dt><dd>{fmtUptime(info.uptimeMs)}</dd>
       <dt>{$t("set.sysmon.reset")}</dt><dd>{reasonText(info.resetReason, $t)}</dd>
+      {#if info.lastCrash}
+        <!-- Zusammenfassung des letzten Core-Dumps (Task, PC, RA, Ursache); bleibt bis zum nächsten Absturz -->
+        <dt>{$t("set.sysmon.lastCrash")}</dt><dd class="crash">{info.lastCrash}</dd>
+      {/if}
     </dl>
   {/if}
 </div>
@@ -272,6 +276,8 @@
   .sm-bad { color: var(--pico-del-color, #c62828); }
   .sm-list dt { color: var(--pico-muted-color); margin: 0; }
   .sm-list dd { margin: 0; text-align: right; }
+  /* Absturz-Zusammenfassung: lange Hex-Adressen dürfen umbrechen */
+  .sm-list dd.crash { font-family: monospace; font-size: 0.8em; word-break: break-all; }
   /* Ein Hotspot-Gerät pro Zeile; das eigene Gerät fett */
   .sm-client { display: block; overflow-wrap: anywhere; }
   .sm-you { font-weight: 700; }

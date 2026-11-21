@@ -29,6 +29,43 @@ static SemaphoreHandle_t s_logMutex = xSemaphoreCreateMutexStatic(&s_logMutexBuf
 
 static volatile bool s_enabled = true; // Ereignisprotokoll aufzeichnen (Einstellung Debug)
 
+// --- Letzte Einträge im RTC-Speicher (für die Zeit nach einem Neustart) ---
+// RTC_NOINIT: übersteht Deep Sleep, ESP.restart(), Watchdog und Panic; nach dem Einschalten zufällig →
+// die Kennung erkennt das. Gespeichert werden nur Uhrzeit und Text (die Laufzeit gilt nach dem Neustart nicht).
+#define RTC_LOG_EVENTS 24
+#define RTC_LOG_MAGIC 0x10A6B001u
+struct RtcLogEntry {
+    uint32_t unixTime;
+    char msg[EVENT_MSG_LEN];
+};
+struct RtcLog {
+    uint32_t magic;
+    uint16_t head;  // ältester Eintrag
+    uint16_t count;
+    RtcLogEntry e[RTC_LOG_EVENTS];
+};
+RTC_NOINIT_ATTR static RtcLog s_rtcLog;
+
+// Hängt einen Eintrag an den RTC-Puffer an (unter s_logMutex aufrufen)
+static void rtcLogAdd(uint32_t unixTime, const char* msg) {
+    if(s_rtcLog.magic != RTC_LOG_MAGIC || s_rtcLog.head >= RTC_LOG_EVENTS || s_rtcLog.count > RTC_LOG_EVENTS) {
+        s_rtcLog.head = 0;
+        s_rtcLog.count = 0;
+        s_rtcLog.magic = RTC_LOG_MAGIC;
+    }
+    uint16_t idx;
+    if(s_rtcLog.count == RTC_LOG_EVENTS) {
+        idx = s_rtcLog.head;
+        s_rtcLog.head = (s_rtcLog.head + 1) % RTC_LOG_EVENTS;
+    } else {
+        idx = (s_rtcLog.head + s_rtcLog.count) % RTC_LOG_EVENTS;
+        s_rtcLog.count++;
+    }
+    s_rtcLog.e[idx].unixTime = unixTime;
+    strncpy(s_rtcLog.e[idx].msg, msg, EVENT_MSG_LEN - 1);
+    s_rtcLog.e[idx].msg[EVENT_MSG_LEN - 1] = '\0';
+}
+
 // Ereignisprotokoll an/aus (bestehende Einträge bleiben)
 void setEventLogEnabled(bool enabled) {
     s_enabled = enabled;
@@ -57,7 +94,48 @@ void logEvent(const char* message) {
     s_log[idx].unixTime = unixTime;
     strncpy(s_log[idx].msg, message, EVENT_MSG_LEN - 1);
     s_log[idx].msg[EVENT_MSG_LEN - 1] = '\0';
+    rtcLogAdd(unixTime, message);
     xSemaphoreGive(s_logMutex);
+}
+
+// Fügt einen Eintrag direkt in den Ringpuffer ein (Laufzeit 0 = aus einer früheren Laufzeit)
+static void addRaw(uint32_t unixTime, const char* msg) {
+    uint16_t idx;
+    if(s_count == MAX_LOG_EVENTS) {
+        idx = s_head;
+        s_head = (s_head + 1) % MAX_LOG_EVENTS;
+    } else {
+        idx = (s_head + s_count) % MAX_LOG_EVENTS;
+        s_count++;
+    }
+    s_log[idx].seq = s_nextSeq++;
+    s_log[idx].uptimeMs = 0;
+    s_log[idx].unixTime = unixTime;
+    strncpy(s_log[idx].msg, msg, EVENT_MSG_LEN - 1);
+    s_log[idx].msg[EVENT_MSG_LEN - 1] = '\0';
+}
+
+void eventLogBoot(const char* resetReason) {
+    xSemaphoreTake(s_logMutex, portMAX_DELAY);
+    bool valid = s_rtcLog.magic == RTC_LOG_MAGIC && s_rtcLog.head < RTC_LOG_EVENTS
+                 && s_rtcLog.count <= RTC_LOG_EVENTS;
+    if(valid) {
+        // Einträge der vorigen Laufzeit übernehmen (ältester zuerst); Texte sicher terminieren
+        for(uint16_t i = 0; i < s_rtcLog.count; i++) {
+            RtcLogEntry& e = s_rtcLog.e[(s_rtcLog.head + i) % RTC_LOG_EVENTS];
+            e.msg[EVENT_MSG_LEN - 1] = '\0';
+            addRaw(e.unixTime, e.msg);
+        }
+    }
+    // RTC-Puffer für diese Laufzeit leeren
+    s_rtcLog.magic = RTC_LOG_MAGIC;
+    s_rtcLog.head = 0;
+    s_rtcLog.count = 0;
+    xSemaphoreGive(s_logMutex);
+
+    char buf[EVENT_MSG_LEN];
+    snprintf(buf, sizeof(buf), "Reset: %s", resetReason);
+    logEvent(buf);
 }
 
 // Baut das Log-JSON: Einträge werden kurz unter dem Mutex in einen Heap-Puffer kopiert und

@@ -113,6 +113,7 @@ export default {
   "set.sysmon.temp": "Temperatur",
   "set.sysmon.uptime": "Laufzeit",
   "set.sysmon.reset": "Letzter Neustart",
+  "set.sysmon.lastCrash": "Letzter Absturz",
   "set.sysmon.axisPast": "−{min} min",
   "set.sysmon.axisNow": "jetzt",
   "set.sysmon.reason.poweron": "Einschalten",

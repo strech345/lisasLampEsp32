@@ -269,6 +269,26 @@ static bool ensureSystemSettingsExistsAndResetIfNot() {
     return ensureStructExists(SYSTEM_SETTINGS_KEY, sizeof(SystemSettings), resetSystemSettings);
 }
 
+static const char* CRASH_KEY = "lastCrash";
+
+// Speichert die Zusammenfassung des letzten Absturzes (nur nach einem Absturz aufgerufen)
+void saveCrashText(const char* text) {
+    if(!preferences.begin(PREF_NAMESPACE, false))
+        return;
+    preferences.putString(CRASH_KEY, text);
+    preferences.end();
+}
+
+// Liest die Zusammenfassung des letzten Absturzes; leer, wenn es keinen gab
+void loadCrashText(char* buf, size_t len) {
+    buf[0] = '\0';
+    if(!preferences.begin(PREF_NAMESPACE, true))
+        return;
+    if(preferences.isKey(CRASH_KEY))
+        preferences.getString(CRASH_KEY, buf, len);
+    preferences.end();
+}
+
 static const char* LAST_TIME_KEY = "lastKnownTime";
 
 // Speichert den aktuellen Unix-Timestamp damit er nach einem Neustart ohne Internet wiederhergestellt werden kann

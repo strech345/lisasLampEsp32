@@ -28,6 +28,7 @@ _Stand: November 2026_
 | `src/rds_clock.cpp` | RDS-Uhrzeit über RDA5807M (optional) |
 | `src/rtc_crystal.cpp` | optionaler 32-kHz-Uhrenquarz |
 | `src/clock_sync.cpp` | Zeitpunkte der letzten Uhr-Abgleiche je Quelle (NTP, RDS, TSF) im RTC-Speicher, für den Systemmonitor |
+| `src/crash_info.cpp` | Absturzdiagnose: Core-Dump beim nächsten Start zusammenfassen (Task, PC, RA, Ursache) → Protokoll, NVS (`lastCrash`), Systemmonitor |
 | `src/events.cpp` | Push-Nachrichten an die Weboberfläche (Server-Sent Events `/events`): Zustand/Szene, Konfiguration, neue Protokolleinträge |
 | `src/shared_state.cpp` | Schnappschüsse von `FullConfig`, `SystemSettings` und WLAN-/Uhr-Status für die Webhandler (siehe unten) |
 | `src/system_utils.cpp`, `src/debug_utils.cpp` | `isTimeForAction()`, `serialPrint()` |
@@ -81,7 +82,10 @@ So teilen sich nie zwei Tasks den I²C-Bus, und ein hängender Zugriff blockiert
 
 ## Boot (`setup()`)
 
-1. `debugInit()` (Serial über UART0 und USB-CDC; nach dem Laden der Einstellungen gilt die gewählte Ausgabe), LittleFS, `loadFullConfigOrDefault()`,
+1. `debugInit()` (Serial über UART0 und USB-CDC; nach dem Laden der Einstellungen gilt die gewählte Ausgabe),
+   `eventLogBoot()` (letzte 24 Protokolleinträge der vorigen Laufzeit aus dem RTC-Speicher übernehmen, dann
+   `Reset: <Grund>` — übersteht Deep Sleep, Neustart, Watchdog und Absturz), LittleFS, `initCrashInfo()`
+   (Core-Dump zusammenfassen und löschen), `loadFullConfigOrDefault()`,
    `loadSystemSettingsOrDefault()` (enthält die LED-Anzahl)
 2. **Aufwachgrund** (`applyWakeupReason()`): Taster → Normalbetrieb mit Helligkeit 1; Timer → Sleep
 3. **LEDs sofort** setzen (Anzahl, Farbe, Helligkeit; bei Timer-Wakeup aus) — vor allem Langsamen
@@ -135,6 +139,7 @@ ein paar Sekunden blockiert.
 | `fullConfig` | `FullConfig`: bis zu 6 Szenen + aktive Szene, Helligkeit, 16 Wecker (wöchentlich oder einmaliges Datum), Dauern |
 | `systemSettings` | `SystemSettings`: Hotspot, 2 externe WLANs, Schalter, RDS-Kanal, Quarz, LED-Anzahl, Lampenname, Party-Tage, Debug-Schalter, Hotspot-Laufzeit und Sync-Intervalle (`apTimeoutMin`, `syncIntervalMin`, `syncRetryMin`) |
 | `tsfData` | bis zu 16 TSF-Referenzen |
+| `lastCrash` | Zusammenfassung des letzten Absturzes (Text, nur nach einem Absturz geschrieben) |
 | `lastKnownTime` | letzte gültige Uhrzeit (alle 30 min bei gültigem NTP) |
 
 Strukturen werden binär gespeichert. **Ändert sich ihre Größe** (Firmware-Update), werden sie auf
@@ -159,7 +164,7 @@ POSTs ohne Nutzdaten senden `{}`.
 | `/set_led_count` | POST | `{"count": 1–16}` → Anzahl der LEDs, sofort wirksam (in `SystemSettings`) |
 | `/set_option` | POST | `{"option": "warnings\|deepSleep\|tsfFallback\|rdsClock\|rtcCrystal\|statusLed\|serialLog\|eventLog\|logUsb", "enabled": bool}`; `rtcCrystal` startet neu, Debug-Optionen wirken sofort |
 | `/get_status` | GET | Uhrzeit, NTP-Status, `staConfigValid` (Heimnetz verbunden), `staActive` (Heimnetz an/im Aufbau), `lastSyncOk` (letzter Versuch), `everSynced`, `nextSyncInMs` (0 = läuft gerade, -1 = kein Heimnetz) |
-| `/get_system_info` | GET | Live-Systemdaten: `uptimeMs`, `cpuLoad` (0–100, 1 Nachkommastelle, Mittel seit vorigem Aufruf, -1 = nicht messbar), `heapTotal/heapFree/heapMinFree/heapMaxAlloc`, `fsTotal/fsUsed`, `sketchSize/sketchFree/flashSize`, `rssi` (Lampe→Router, 0 ohne STA-Verbindung), `apClients` (Geräte am Hotspot: `[{ip, rssi, you}]`, `ip` leer wenn unbekannt, `you` = IP des Anfragenden, leeres Array ohne AP/Geräte, keine MACs), `tempC`, `resetReason` (`poweron\|software\|panic\|int_wdt\|task_wdt\|wdt\|brownout\|deepsleep\|ext\|unknown`); `clock` (`now`, `ntpAt`/`rdsAt`/`tsfAt` in Unix-Sekunden, 0 = noch nie; `lastSyncOk`, `staActive`, `nextSyncInMs` mit 0 = läuft gerade, -1 = kein Heimnetz; `clock_sync.cpp`); Sketch-/Flash-Größen und Reset-Grund werden einmalig gecacht (`system_info.cpp`) |
+| `/get_system_info` | GET | Live-Systemdaten: `uptimeMs`, `cpuLoad` (0–100, 1 Nachkommastelle, Mittel seit vorigem Aufruf, -1 = nicht messbar), `heapTotal/heapFree/heapMinFree/heapMaxAlloc`, `fsTotal/fsUsed`, `sketchSize/sketchFree/flashSize`, `rssi` (Lampe→Router, 0 ohne STA-Verbindung), `apClients` (Geräte am Hotspot: `[{ip, rssi, you}]`, `ip` leer wenn unbekannt, `you` = IP des Anfragenden, leeres Array ohne AP/Geräte, keine MACs), `tempC`, `resetReason` (`poweron\|software\|panic\|int_wdt\|task_wdt\|wdt\|brownout\|deepsleep\|ext\|unknown`), `lastCrash` (nur nach einem Absturz: `<Grund>: task … pc 0x… ra 0x… cause …`, bleibt bis zum nächsten; auflösen mit `riscv32-esp-elf-addr2line -pfiaC -e .pio/build/esp32c3/firmware.elf <pc> <ra>`); `clock` (`now`, `ntpAt`/`rdsAt`/`tsfAt` in Unix-Sekunden, 0 = noch nie; `lastSyncOk`, `staActive`, `nextSyncInMs` mit 0 = läuft gerade, -1 = kein Heimnetz; `clock_sync.cpp`); Sketch-/Flash-Größen und Reset-Grund werden einmalig gecacht (`system_info.cpp`) |
 | `/events` | GET (SSE) | Push-Nachrichten, höchstens 4 Verbindungen: `lamp` `{state, activeSet, brightness}`, `config` `{rev}` (Konfiguration ohne Szene/Helligkeit geändert), `log` `{lastSeq}` (höchstens 1/s), `ping` alle 30 s. Mit Verbindung pollt die UI weder `/get_config` (Szene) noch `/get_event_log`; ohne (Mock, alte Browser, Abbruch) wie bisher alle 10 s |
 | `/get_event_log` | GET | Ereignisprotokoll, neueste zuerst, gestreamt: `{uptimeMs, unixTime, lastSeq, events:[{seq, uptimeMs, unixTime, msg}]}`; `?since=<seq>` liefert nur neuere Einträge (die UI lädt so nur Neues nach) |
 | `/get_tsf_fallback`, `/get_rds_clock`, `/get_rtc_crystal` | GET | Detailstatus der Zeitquellen; TSF: `storedAps`, `lastSnapshotMs` (ms her), `lastCalcResult`, `lastCalcAps`, `lastCalcDeviationMs` (Mittel), `lastCalcMaxDevMs` (Maximum), Genauigkeitstest beim Snapshot `checkAps` (0 = noch keiner), `checkMaxDevMs`, `checkSpanS`, `storedNtpAps` (Generation 0), `storedDriftAps` (mit Gangkorrektur), `lastCalcGen`, `snapshotAllowed`, `aps` (`[{id, gen, drift, hist}]`, Gang in ppb, `hist` = letzte Messungen, neueste zuerst); `/trigger_tsf_snapshot` antwortet 409, wenn NTP > 10 min her (siehe [tsf-uhrzeit.md](tsf-uhrzeit.md)) |

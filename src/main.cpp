@@ -8,6 +8,7 @@
 
 #include "alarm.h"
 #include "alerts.h"
+#include "crash_info.h"
 #include "button.h"
 #include "celebration.h"
 #include "debug_utils.h"
@@ -68,9 +69,12 @@ static bool applyWakeupReason() {
 // Einmalige Initialisierung beim Start
 void setup() {
     debugInit();
+    // Ereignisprotokoll: Einträge der vorigen Laufzeit übernehmen, Neustart-Grund — vor jedem logEvent()
+    eventLogBoot(resetReasonName());
     if(!LittleFS.begin()) {
         serialPrint("LittleFS mount failed");
     }
+    initCrashInfo(); // Core-Dump eines Absturzes zusammenfassen (Protokoll, NVS, Systemmonitor)
 
     // --- Licht so früh wie möglich: Config laden, Aufwachgrund, LEDs setzen ---
     // (vor WLAN-Init — Kanal-Scan und AP-Start dauern Sekunden; Timer-Wakeup: LEDs bleiben aus)

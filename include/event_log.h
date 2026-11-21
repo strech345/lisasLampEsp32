@@ -9,6 +9,12 @@
 
 class AsyncWebServerRequest;
 
+// Als Erstes in setup() aufrufen (vor jedem logEvent): übernimmt die letzten Einträge der vorigen Laufzeit
+// aus dem RTC-Speicher (überstehen Deep Sleep, Neustart, Watchdog und Absturz, nicht den Stromausfall) und
+// trägt danach den Neustart-Grund ein (resetReason, z. B. "panic"). So fehlt nach einem Absturz nicht die
+// Vorgeschichte, und das Protokoll reißt beim Deep Sleep nicht ab.
+void eventLogBoot(const char* resetReason);
+
 // Schreibt eine Meldung mit Uptime-ms und Unix-Zeitstempel in den Ringpuffer
 void logEvent(const char* message);
 

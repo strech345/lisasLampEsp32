@@ -16,4 +16,7 @@ String getSystemInfoJson(IPAddress requesterIp);
 // Temperatur), in einen Zwischenspeicher. getSystemInfoJson() (Webserver-Task) liest nur diesen.
 void systemInfoLoop();
 
+// Grund des letzten Neustarts als Text (poweron|software|panic|int_wdt|task_wdt|wdt|brownout|deepsleep|ext|unknown)
+const char* resetReasonName();
+
 #endif // SYSTEM_INFO_H

@@ -125,6 +125,7 @@ export const mockFetch = (url, options) => {
             { ip: "192.168.4.2", rssi: Math.floor(r(-60, -50)), you: true },
             { ip: "192.168.4.3", rssi: Math.floor(r(-78, -68)), you: false },
           ], tempC: r(38, 44), resetReason: "poweron",
+          lastCrash: "task_wdt: task async_tcp pc 0x40384f58 ra 0x40384f48 cause 0",
           clock: { now: Math.floor(Date.now() / 1000), ntpAt: Math.floor(Date.now() / 1000) - 1260, rdsAt: 0,
             tsfAt: Math.floor(Date.now() / 1000) - 7400, lastSyncOk: true, staActive: false, nextSyncInMs: 17880000 },
         }) });
