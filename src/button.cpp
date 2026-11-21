@@ -44,6 +44,16 @@ static RotaryEncoderCallback _rotaryEncoderCallback;
 AiEsp32RotaryEncoder rotaryEncoder = AiEsp32RotaryEncoder(PIN_ENCODER_DT, PIN_ENCODER_CLK,
                                                           PIN_ENCODER_SW, -1, 1, false);
 
+// Zustand für die Drucktaster-Erkennung
+struct LampButtonState {
+    unsigned long lastTimeButtonDown = 0;
+    bool wasButtonDown = false;
+    bool longPressHandled = false;
+};
+
+// Drucktaster des Drehknopfs (auf Dateiebene, damit initRotaryEncoder() einen Weck-Druck ausblenden kann)
+static LampButtonState s_rotaryState;
+
 // Rastungs-Erkennung: Ruhepegel der beiden Encoder-Pins (beim Start gelernt) und Rohzählerstand
 // der zuletzt ausgewerteten Rastung
 static int s_restDt = HIGH;
@@ -157,14 +167,18 @@ void initRotaryEncoder(byte value, RotaryEncoderCallback callback) {
     }
     s_lastDetentPos = rotaryEncoder.readEncoder();
     serialPrint("Encoder: Ruhepegel DT=" + String(s_restDt) + " CLK=" + String(s_restClk));
+
+    // Knopf beim Start noch gedrückt (Aufwecken per Druck, die Lampe ist nach ~0,35 s bereit): Diesen Druck
+    // als „schon behandelt“ markieren. Sonst wertete process_button() das Loslassen als kurzen Klick →
+    // onShortPress() → Gute Nacht direkt nach dem Einschalten (bzw. nach 2 s als langer Druck → Hotspot).
+    if(rotaryEncoder.isEncoderButtonDown()) {
+        s_rotaryState.wasButtonDown = true;
+        s_rotaryState.longPressHandled = true;
+        s_rotaryState.lastTimeButtonDown = millis();
+        serialPrint("Encoder: Taste beim Start gedrückt (Aufwecken) — Druck wird ignoriert");
+    }
 }
 
-// Zustand für die Drucktaster-Erkennung
-struct LampButtonState {
-    unsigned long lastTimeButtonDown = 0;
-    bool wasButtonDown = false;
-    bool longPressHandled = false;
-};
 
 // Allgemeine Drucktaster-Logik: erkennt kurzen und langen Druck (ab longMs, noch während des Haltens),
 // verhindert Doppelauslösung. rotated != nullptr: wurde währenddessen gedreht, entfällt beides.
@@ -205,8 +219,7 @@ void process_button(bool isDown, LampButtonState& state, RotaryEncoderEventType 
 }
 
 void handle_rotary_button(unsigned long currentMillis) {
-    static LampButtonState rotaryState;
-    process_button(rotaryEncoder.isEncoderButtonDown(), rotaryState, RotaryEncoderEventType::ShortClick,
+    process_button(rotaryEncoder.isEncoderButtonDown(), s_rotaryState, RotaryEncoderEventType::ShortClick,
                    RotaryEncoderEventType::LongClick, currentMillis, rotaryLongPressMs, &s_rotatedWhileHeld);
 }
 

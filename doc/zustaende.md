@@ -50,7 +50,7 @@ wird danach wieder Sleep.
 
 | Ereignis | Neuer Zustand | Ort |
 |---|---|---|
-| Aufwecken per Taster/Drehen | Normalbetrieb, Helligkeit 1 | `main.cpp` |
+| Aufwecken per Taster/Drehen (der Weck-Druck selbst löst keinen Klick aus) | Normalbetrieb, Helligkeit 1 | `main.cpp`, `button.cpp` |
 | Aufwecken per Timer | Sleep | `main.cpp` |
 | Wecker-Zeit erreicht (Wochentag bzw. Datum passt, bis 10 min verspätet, gültige Uhrzeit) | Wecker | `alarm.cpp` |
 | Wecker-Dauer abgelaufen | Sleep | `lamp_state.cpp` |
