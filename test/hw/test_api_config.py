@@ -47,9 +47,11 @@ class ApiConfigTest(HotspotTest):
         """Szene mit eigener Farbe anlegen, aktivieren: Lampe setzt genau diese Farbe."""
         sets = self.saved_config["sets"][:5] + [custom_set(18, 52, 86)]
         idx = len(sets) - 1
-        with self.rig.expect(r"LED color set to .*\(Hex: (\w+)\)", timeout=3, src=["uart0"]) as ex:
+        # Genau auf diese Farbe warten: Die Logzeile einer vorigen Änderung (z. B. aus setUp, "Neutral White")
+        # kann verspätet nach dem Start von expect ankommen — die Lampe setzt die Farbe erst in loop(), nach
+        # der HTTP-Antwort. Kommt 123456 nicht, schlägt expect nach dem Timeout fehl.
+        with self.rig.expect(r"LED color set to .*\(Hex: 123456\)", timeout=3, src=["uart0"]):
             self.post_ok("/set_config", {"sets": sets, "activeSet": idx})
-        self.assertTrue(ex.entry.text.endswith("(Hex: 123456)"), ex.entry.text)
         c = self.wait_json("/get_config", lambda c: c["activeSet"] == idx)
         self.assertEqual(c["sets"][idx], sets[idx])
 
