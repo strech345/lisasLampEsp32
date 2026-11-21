@@ -621,7 +621,7 @@ Neu gefunden bzw. bisher nicht beachtet:
 | # | Thema | Prio | Befund | Aufwand |
 |---|---|---|---|---|
 | 29 | ~~Fehlerhaftes OTA-Update wird nicht zurückgerollt~~ erledigt | 🟠 | ✅ | S |
-| 30 | Aufblitzen setzt eine gerade gedrehte Helligkeit zurück | 🟢 | ✅ | S |
+| 30 | ~~Aufblitzen setzt eine gerade gedrehte Helligkeit zurück~~ erledigt | 🟢 | ✅ | S |
 | 31 | Abgleich-Zeitpunkte gehen bei Neustart/Absturz verloren | 🟢 | ✅ | S |
 | 32 | Dateisystem-Update bei eingehängtem LittleFS | 🟢 | ✅ | S |
 | 33 | Wecker 2:00–2:49 am Tag der Sommerzeit-Umstellung klingelt nicht | 🟢 | ✅ | S |
@@ -667,6 +667,10 @@ schlimmsten Fall wird auf 0 gedreht (Strip aus), und das Blitz-Ende schaltet die
 **Lösung:** Während eines Blitzes Änderungen in `s_preFlashState` statt in den Strip schreiben
 (`setBrightnessLevel`, `setLedColors`, `setAnimationMode`), oder den Blitz bei jeder Änderung abbrechen.
 Nebenbei `millis() >= s_flashEndMs` auf das Subtraktionsmuster umstellen (siehe „Bewusst nicht aufgenommen“).
+
+> **Erledigt:** Jeder Setter (`setBrightnessLevel`, `setLedColors`, `setAnimationMode`, `setAnimationSpeed`)
+> und ein neuer Flash beenden einen laufenden Flash zuerst (`endFlash()` stellt den Zustand davor her); die
+> Änderung setzt darauf auf und wird nicht mehr überschrieben. Dauer überlaufsicher per `millis() - start`.
 
 ### 31. 🟢 Abgleich-Zeitpunkte gehen bei Neustart/Absturz verloren
 

@@ -15,7 +15,9 @@ struct LedState {
     uint16_t speed;
 };
 
-static unsigned long s_flashEndMs = 0; // Zeitpunkt wann der Flash-Effekt endet (0 = kein Flash)
+static bool          s_flashActive = false;  // Flash-Effekt läuft
+static unsigned long s_flashStartMs = 0;     // Beginn des Flashs
+static unsigned long s_flashDurationMs = 0;  // Dauer des Flashs
 static LedState      s_preFlashState;  // Gespeicherter Zustand vor dem Flash
 
 // Startlänge = Maximum; die tatsächliche Anzahl setzt ledInit()/setLedCount() per setLength()
@@ -96,22 +98,31 @@ void setLedCount(uint8_t count) {
     ws2812fx.trigger(); // Effekt mit neuer Länge sofort neu zeichnen
 }
 
+// Beendet einen laufenden Flash und stellt den Zustand davor wieder her. Wird auch von allen Settern
+// aufgerufen: Eine Änderung während des Flashs (z. B. Drehen direkt nach dem Klick) setzt so auf dem
+// alten Zustand auf und wird nicht vom Flash-Ende wieder überschrieben.
+static void endFlash() {
+    if(!s_flashActive)
+        return;
+    s_flashActive = false;
+    ws2812fx.setMode(s_preFlashState.mode);
+    ws2812fx.setColor(s_preFlashState.color);
+    ws2812fx.setSpeed(s_preFlashState.speed);
+    ws2812fx.setBrightness(s_preFlashState.brightness);
+    if(s_preFlashState.brightness == 0) ws2812fx.stop();
+    else if(!ws2812fx.isRunning()) ws2812fx.start();
+}
+
 // Muss in der Hauptschleife aufgerufen werden: stellt nach einem Flash den alten Zustand wieder her
 void ledUpdate() {
-    if(s_flashEndMs > 0 && millis() >= s_flashEndMs) {
-        s_flashEndMs = 0;
-        ws2812fx.setMode(s_preFlashState.mode);
-        ws2812fx.setColor(s_preFlashState.color);
-        ws2812fx.setSpeed(s_preFlashState.speed);
-        ws2812fx.setBrightness(s_preFlashState.brightness);
-        if(s_preFlashState.brightness == 0) ws2812fx.stop();
-        else if(!ws2812fx.isRunning()) ws2812fx.start();
-    }
+    if(s_flashActive && millis() - s_flashStartMs >= s_flashDurationMs) // überlaufsicher
+        endFlash();
     ws2812fx.service();
 }
 
 // Blendet kurz alle LEDs in einer Farbe auf und stellt danach den vorherigen Zustand wieder her
 void flashLeds(uint32_t color, unsigned long durationMs) {
+    endFlash(); // zweiter Flash während des ersten: vom ursprünglichen Zustand ausgehen
     s_preFlashState.color      = ws2812fx.getColor();
     s_preFlashState.brightness = ws2812fx.getBrightness();
     s_preFlashState.mode       = ws2812fx.getMode();
@@ -124,7 +135,9 @@ void flashLeds(uint32_t color, unsigned long durationMs) {
     applyBrightness(b);
     if(!ws2812fx.isRunning()) ws2812fx.start();
 
-    s_flashEndMs = millis() + durationMs;
+    s_flashStartMs = millis();
+    s_flashDurationMs = durationMs;
+    s_flashActive = true;
 }
 
 // Farbe für Stufe 1–6 und für Stufe 7 ("Boost": zusätzliche Farb-Chips für mehr Licht)
@@ -146,6 +159,7 @@ void setLedColor(uint32_t color) {
 
 // Setzt Normal- und Boost-Farbe (0xWWRRGGBB); die Boost-Farbe gilt nur auf Stufe 7
 void setLedColors(uint32_t baseColor, uint32_t boostColor) {
+    endFlash();
     s_baseColor = baseColor;
     s_boostColor = boostColor;
     applyColorForLevel();
@@ -154,6 +168,7 @@ void setLedColors(uint32_t baseColor, uint32_t boostColor) {
 // Animationsmodus für Farben: 1 = Atmen, 2 = Flamme, sonst statisch. Setzt auch Effekt-Optionen
 // zurück (z. B. die Schweif-Länge der Hotspot-Animation).
 void setAnimationMode(uint8_t mode) {
+    endFlash();
     ws2812fx.setOptions(0, NO_OPTIONS);
     if(mode == 1) {
         ws2812fx.setMode(FX_MODE_BREATH);
@@ -165,6 +180,7 @@ void setAnimationMode(uint8_t mode) {
 }
 
 void setAnimationSpeed(uint16_t speed) {
+    endFlash();
     serialPrintf("Setting animation speed to %u", (unsigned)speed);
     ws2812fx.setSpeed(speed);
 }
@@ -177,6 +193,7 @@ void setBrightnessLevel(uint8_t level) {
     // logarithmisch, so wirkt jeder Schritt gleich groß (linear wären die oberen Stufen kaum spürbar)
     static const uint8_t brightnessMap[8] = {0, 20, 31, 47, 71, 108, 166, 255};
     if(level > 7) level = 7;
+    endFlash(); // sonst schreibt das Flash-Ende die alte Helligkeit zurück
     s_level = level;
     applyColorForLevel();
     uint8_t bv = brightnessMap[level];
