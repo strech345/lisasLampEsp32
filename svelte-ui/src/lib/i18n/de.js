@@ -115,6 +115,7 @@ export default {
   "set.sysmon.uptime": "Laufzeit",
   "set.sysmon.reset": "Letzter Neustart",
   "set.sysmon.lastCrash": "Letzter Absturz",
+  "set.sysmon.wifiDropped": "WLAN-Nachrichten verworfen",
   "set.sysmon.version": "Version Firmware / Oberfläche",
   "set.sysmon.axisPast": "−{min} min",
   "set.sysmon.axisNow": "jetzt",

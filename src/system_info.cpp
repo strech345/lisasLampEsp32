@@ -11,6 +11,7 @@
 #include <freertos/semphr.h>
 #include "clock_sync.h"
 #include "crash_info.h"
+#include "wifi_controller.h" // wifiMsgDropped
 #include "system_utils.h"
 
 // Wandelt den Reset-Grund in den von der UI erwarteten Text um
@@ -173,6 +174,7 @@ String getSystemInfoJson(IPAddress requesterIp) {
     doc["tempC"] = round1(v.tempC);
     doc["resetReason"] = resetReason;
     doc["fwVersion"] = FW_VERSION;
+    doc["wifiMsgDropped"] = wifiMsgDropped(); // verworfene WLAN-Nachrichten (Queue voll), sollte 0 sein
     // Zusammenfassung des letzten Absturzes (Core-Dump, bleibt bis zum nächsten Absturz); fehlt = keiner
     if(lastCrashText()[0] != '\0')
         doc["lastCrash"] = lastCrashText();

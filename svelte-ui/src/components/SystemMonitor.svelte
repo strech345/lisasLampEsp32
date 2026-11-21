@@ -230,6 +230,10 @@
       <dt>{$t("set.sysmon.uptime")}</dt><dd>{fmtUptime(info.uptimeMs)}</dd>
       <dt>{$t("set.sysmon.version")}</dt><dd class="mono">{info.fwVersion || "?"} / {UI_VERSION}</dd>
       <dt>{$t("set.sysmon.reset")}</dt><dd>{reasonText(info.resetReason, $t)}</dd>
+      {#if info.wifiMsgDropped > 0}
+        <!-- Verworfene WLAN-Nachrichten (Queue voll) — sollte nie vorkommen -->
+        <dt>{$t("set.sysmon.wifiDropped")}</dt><dd>{info.wifiMsgDropped}</dd>
+      {/if}
       {#if info.lastCrash}
         <!-- Zusammenfassung des letzten Core-Dumps (Task, PC, RA, Ursache); bleibt bis zum nächsten Absturz -->
         <dt>{$t("set.sysmon.lastCrash")}</dt><dd class="mono">{info.lastCrash}</dd>

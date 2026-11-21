@@ -36,6 +36,7 @@ void noteWebActivity();       // echte Bedienung der Weboberfläche: Hotspot-Lau
 uint8_t wifiStatusBlinkCount(); // Status-LED: 0 = WLAN aus, 1 = Heimnetz, 2 = Hotspot, 3 = beides
 bool isApWaitingForClient();  // Hotspot an, aber noch kein Gerät verbunden
 bool hasWifiClients();        // Gibt true zurück wenn mindestens ein Gerät verbunden ist
+uint32_t wifiMsgDropped();    // verworfene WLAN-Nachrichten (Queue voll) seit dem Start; sollte 0 sein
 
 void WiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info); // Intern: reagiert auf STA-Verbindungsereignisse
 void initClock();             // Zeitzone setzen, Uhr aus NVS falls leer (früh in setup())

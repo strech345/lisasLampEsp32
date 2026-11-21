@@ -115,6 +115,7 @@ export default {
   "set.sysmon.uptime": "Uptime",
   "set.sysmon.reset": "Last reset",
   "set.sysmon.lastCrash": "Last crash",
+  "set.sysmon.wifiDropped": "WiFi messages dropped",
   "set.sysmon.version": "Version firmware / interface",
   "set.sysmon.axisPast": "−{min} min",
   "set.sysmon.axisNow": "now",

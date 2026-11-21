@@ -158,13 +158,23 @@ struct WifiMsg {
 };
 
 static QueueHandle_t s_msgQueue = nullptr;
+// 32 Plätze (je 8 Byte): genug, auch wenn loop() einige Sekunden blockiert (Kanal-Scan) und der Treiber
+// währenddessen mehrere Trennungs-Events schickt. Ging eine Nachricht verloren (etwa MSG_NTP_SYNCED), galt
+// ein erfolgreicher Abgleich als gescheitert — Verluste werden deshalb gezählt und protokolliert.
+#define WIFI_MSG_QUEUE_LEN 32
+static volatile uint32_t s_msgDropped = 0; // verworfene Nachrichten seit dem Start
 
 // Darf aus jedem Task aufgerufen werden, blockiert nie (bei voller Queue geht die Nachricht verloren)
 static void postMsg(WifiMsgType type, bool hasDrift = false, int32_t driftMs = 0) {
     if(s_msgQueue == nullptr)
         return;
     WifiMsg m = {type, hasDrift, driftMs};
-    xQueueSend(s_msgQueue, &m, 0);
+    if(xQueueSend(s_msgQueue, &m, 0) != pdTRUE)
+        __atomic_fetch_add(&s_msgDropped, 1, __ATOMIC_RELAXED);
+}
+
+uint32_t wifiMsgDropped() {
+    return s_msgDropped;
 }
 
 // Uhrzeit kurz vor sntp_restart() — zum Berechnen des Zeitdrifts nach der Synchronisation
@@ -198,7 +208,7 @@ void initWiFiController(const SystemSettings& settings, const std::vector<Route>
     g_routes = routes;
     g_wifiTracker = &tracker;
 
-    s_msgQueue = xQueueCreate(8, sizeof(WifiMsg));
+    s_msgQueue = xQueueCreate(WIFI_MSG_QUEUE_LEN, sizeof(WifiMsg));
 
     // Zeitzone: Mitteleuropäische Zeit mit Sommerzeit
     configTzTime(TIMEZONE, "pool.ntp.org", "time.nist.gov");
@@ -646,6 +656,16 @@ static void dropStaAfterSync() {
 
 // Arbeitet die Nachrichten aus den Event-Handlern im Hauptthread ab
 static void processWifiEvents() {
+    // Neu verworfene Nachrichten melden (sollte nie vorkommen; dann Queue vergrößern)
+    static uint32_t reportedDropped = 0;
+    uint32_t dropped = s_msgDropped;
+    if(dropped != reportedDropped) {
+        char buf[52];
+        snprintf(buf, sizeof(buf), "WiFi msgs dropped: %lu", (unsigned long)dropped);
+        logEvent(buf);
+        serialPrint(buf);
+        reportedDropped = dropped;
+    }
     WifiMsg m;
     while(s_msgQueue != nullptr && xQueueReceive(s_msgQueue, &m, 0) == pdTRUE) {
         switch(m.type) {
