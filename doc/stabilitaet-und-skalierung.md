@@ -24,11 +24,11 @@ Bedingungen auf oder bremst Erweiterungen) · 🟢 niedrig (Randfall, Aufräumen
 | 2 | ~~Feier-Modus startet nach Aufwachen erneut (auch nachts)~~ erledigt | 🔴 | ✅ | S |
 | 3 | ~~Nach Stromausfall: alte Uhrzeit und nächster Versuch erst nach 5 h~~ erledigt (ohne optionale Warnung) | 🔴 | ✅ | M |
 | 4 | ~~`app.js` wird 1 Jahr gecacht → alte UI nach Update~~ erledigt | 🔴 | ✅ | S |
-| 5 | Automatische Abfragen der UI verhindern das Hotspot-Abschalten | 🟠 | ✅ | S |
-| 6 | Verlorene Änderungen bei schnellen `/set_config` + Lade-Rennen in der UI | 🟠 | ✅ | M |
-| 7 | Webhandler lesen globalen Zustand ohne Sperre | 🟠 | ✅ | M |
-| 8 | I²C- und WLAN-Treiberaufrufe aus dem Webserver-Task | 🟠 | ✅ | S |
-| 9 | Kein Watchdog für `loop()` | 🟠 | ✅ | S |
+| 5 | ~~Automatische Abfragen der UI verhindern das Hotspot-Abschalten~~ erledigt | 🟠 | ✅ | S |
+| 6 | ~~Verlorene Änderungen bei schnellen `/set_config` + Lade-Rennen in der UI~~ erledigt | 🟠 | ✅ | M |
+| 7 | ~~Webhandler lesen globalen Zustand ohne Sperre~~ erledigt | 🟠 | ✅ | M |
+| 8 | ~~I²C- und WLAN-Treiberaufrufe aus dem Webserver-Task~~ erledigt | 🟠 | ✅ | S |
+| 9 | ~~Kein Watchdog für `loop()`~~ erledigt (Mutex-Wartezeiten weiter unbegrenzt) | 🟠 | ✅ | S |
 | 10 | RDS-Uhr und Deep Sleep passen nicht zusammen | 🟠 | ✅ | M |
 | 11 | Warnung „Zeit veraltet“ geht mit jedem Deep Sleep verloren | 🟠 | ✅ | S |
 | 12 | Werksreset per BOOT-Taste schon nach 1 s | 🟠 | ✅ | S |
