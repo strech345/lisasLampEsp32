@@ -14,6 +14,7 @@
 #include "store.h"
 #include "rtc_crystal.h"
 #include "rds_clock.h"
+#include "sleep_calc.h"
 
 // Genauigkeit des RTC-Takts in ppm (parts per million), relativ zur Schlafdauer.
 // Interner RC-Oszillator (Super Mini hat standardmäßig keinen Quarz): ca. 5 % Toleranz laut
@@ -47,11 +48,6 @@ void initSleepManager(bool* pDeepSleepEnabled, LampState* pLampState, FullConfig
     s_appConfig = pAppConfig;
 }
 
-// Berechnet den maximalen RTC-Drift über eine gegebene Schlafdauer
-// (z. B. 5 h bei 15000 ppm → 4,5 min; zusätzlich zur festen Vorlaufzeit von 5 min)
-static unsigned long calcDriftMs(unsigned long sleepMs) {
-    return (unsigned long)((uint64_t)sleepMs * rtcAccuracyPpm() / 1000000ULL);
-}
 
 // Prüft alle 10 Sekunden ob Deep Sleep eingeleitet werden kann
 // Bedingungen: Deep Sleep aktiviert, Lampe aus oder im Sleep-Modus, kein WiFi aktiv,
@@ -84,47 +80,22 @@ void checkToGoSleep() {
     if(isRdsBusy())
         return;
 
-    // Standardmäßig bis zum nächsten Zeitabgleich schlafen (nach dem Aufwachen startet setup() den
-    // STA-Sync): nach Erfolg syncIntervalMin, nach Fehlschlag syncRetryMin. Der RTC-Drift-Vorlauf unten
-    // gilt nur für Wecker/Feiern; ein zu früher/später Sync-Zeitpunkt ist unkritisch.
-    unsigned long sleepTimeMs = nextSyncIntervalMs();
-
-    // Deep Sleep vermeiden, wenn ein Ereignis im Vorlauffenster liegt
-    auto preventSleepIfImminent = [&](int64_t msToEvent) {
-        if (msToEvent > 0 && msToEvent < (int64_t)EVENT_LEAD_TIME_MS) {
-            sleepTimeMs = 0;
-        }
-    };
-    preventSleepIfImminent(msToNextAlarm);
-    preventSleepIfImminent(msToNextCelebration);
-    if (sleepTimeMs == 0) {
-        serialPrint("Deep Sleep wird nicht eingeleitet – bevorstehender Alarm oder Feier");
-        return;
-    }
-
-    // Für zeitgesteuerte Ereignisse: Vorlaufzeit = 5 Min. + geschätzter RTC-Drift
-    // Damit wacht die Lampe rechtzeitig vor dem Alarm auf, auch wenn der RTC driftet
-    auto applyEventLead = [&](int64_t msToEvent) {
-        if(msToEvent <= 0)
-            return;
-        unsigned long raw = (unsigned long)msToEvent;
-        unsigned long lead = EVENT_LEAD_TIME_MS + calcDriftMs(raw);
-        if(raw > lead) {
-            unsigned long candidate = raw - lead;
-            if(candidate < sleepTimeMs)
-                sleepTimeMs = candidate;
-        }
-    };
-
-    applyEventLead(msToNextAlarm);
-    applyEventLead(msToNextCelebration);
+    // Schlafdauer (lib/lamp_logic/sleep_calc.cpp, auf dem Rechner getestet: test/native): höchstens bis zum
+    // nächsten Zeitabgleich (nach dem Aufwachen startet setup() den STA-Sync), vor Wecker/Feier um Vorlauf
+    // (5 min) + RTC-Drift früher; liegt ein Ereignis im Vorlauffenster oder ist das Fenster < 2 min → wach bleiben
+    SleepParams p;
+    p.maxSleepMs = nextSyncIntervalMs();
+    p.msToAlarm = msToNextAlarm;
+    p.msToCelebration = msToNextCelebration;
+    p.leadMs = EVENT_LEAD_TIME_MS;
+    p.driftPpm = rtcAccuracyPpm();
+    p.minSleepMs = 2UL * 60 * 1000;
+    uint32_t sleepTimeMs = calcSleepMs(p);
 
     serialPrint("Deep sleep candidate: " + String(sleepTimeMs / 1000) + "s"
                 + " (alarm in " + String(msToNextAlarm / 1000) + "s"
-                + ", celebration in " + String(msToNextCelebration / 1000) + "s)");
-
-    // Nicht schlafen wenn das Fenster kürzer als 2 Minuten ist
-    if(sleepTimeMs < 2UL * 60 * 1000)
+                + ", celebration in " + String((long)(msToNextCelebration / 1000)) + "s)");
+    if(sleepTimeMs == 0)
         return;
 
     enterDeepSleep(sleepTimeMs);

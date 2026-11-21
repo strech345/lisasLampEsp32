@@ -6,6 +6,8 @@
 #include <time.h>
 #include <esp_attr.h>
 #include "debug_utils.h"
+#include <sys/time.h>
+#include "alarm_calc.h"
 
 // Hilfsstruct: aktuelle Uhrzeit und Wochentag
 struct TimeInfo {
@@ -60,7 +62,7 @@ static int32_t dayKey(int year, int yday) {
 static int activeAlarmId = -1;               // -1 = kein aktiver Alarm
 static unsigned long alarm_start_millis = 0; // millis()-Wert beim Alarmstart
 
-long msToNextAlarm = -1;
+static long s_msToNextAlarm = -1; // -1 = kein Wecker, 0 = läuft gerade
 
 // Ersetzt die Alarmliste und berechnet den nächsten Auslösezeitpunkt.
 // Ein laufender Alarm und die "heute schon ausgelöst"-Tage bleiben erhalten; nur für geänderte
@@ -218,71 +220,19 @@ TimeInfo getCurrentTimeInfo() {
     return info;
 }
 
-// Berechnet Millisekunden bis zum nächsten Alarm und speichert in msToNextAlarm
-// Berücksichtigt den Fall dass der Alarm in dieser Woche schon vorbei ist → nächste Woche
+// Berechnet Millisekunden bis zum nächsten Alarm und speichert sie in msToNextAlarm
+// (Rechnung in lib/lamp_logic/alarm_calc.cpp, auf dem Rechner getestet: test/native)
 void calculateMillisToNextAlarm() {
     if(isAlarmActive()) {
-        msToNextAlarm = 0;
+        s_msToNextAlarm = 0;
         return;
     }
-
     struct timeval tv;
     gettimeofday(&tv, NULL);
-    time_t now = tv.tv_sec;
-    struct tm* ptm = localtime(&now);
-
-    // Obergrenze: weiter entfernte Termine spielen für den Deep Sleep (max. 5 h) keine Rolle;
-    // verhindert einen Überlauf von long (32 Bit, ~24 Tage in ms)
-    const int64_t MAX_MS = 7LL * 24 * 60 * 60 * 1000;
-
-    int64_t minMillis = -1;
-    for(int i = 0; i < MAX_ALARMS; i++) {
-        const Alarm& alarm = alarms[i];
-        if(!alarm.active || (alarm.day == 0 && !alarm.once))
-            continue;
-
-        struct tm target = *ptm;
-        target.tm_hour = alarm.hour;
-        target.tm_min = alarm.minute;
-        target.tm_sec = 0;
-        target.tm_isdst = -1; // Sommer-/Winterzeit am Zieltag selbst bestimmen (sonst ggf. 1 h daneben)
-
-        time_t alarmEpoch;
-        if(alarm.once) {
-            // Einmaliger Termin: festes Datum; liegt es in der Vergangenheit, zählt er nicht mehr
-            target.tm_year = alarm.onceYear - 1900;
-            target.tm_mon = alarm.onceMonth - 1;
-            target.tm_mday = alarm.onceDay;
-            alarmEpoch = mktime(&target);
-            if(alarmEpoch <= now)
-                continue;
-        } else {
-            // Wöchentlich: Tage bis zum nächsten Auslösetag (0 = heute)
-            int currentDoW = ptm->tm_wday == 0 ? 7 : ptm->tm_wday;
-            int daysDelta = alarm.day - currentDoW;
-            if(daysDelta < 0)
-                daysDelta += 7;
-            target.tm_mday += daysDelta;
-            alarmEpoch = mktime(&target);
-            // Wenn Alarmzeit heute bereits vorbei ist → auf nächste Woche schieben
-            if(alarmEpoch <= now) {
-                target.tm_mday += 7;
-                target.tm_isdst = -1;
-                alarmEpoch = mktime(&target);
-            }
-        }
-
-        int64_t diffMs = (int64_t)(alarmEpoch - now) * 1000LL - (tv.tv_usec / 1000);
-        if(diffMs > MAX_MS)
-            diffMs = MAX_MS;
-        if(minMillis == -1 || diffMs < minMillis) {
-            minMillis = diffMs;
-        }
-    }
-    msToNextAlarm = (long)minMillis;
+    s_msToNextAlarm = (long)msToNextAlarm(alarms, MAX_ALARMS, tv.tv_sec, tv.tv_usec);
 }
 
 // Gibt den berechneten Wert zurück (-1 = kein Alarm gesetzt, 0 = Alarm läuft gerade)
 long getMillisToNextAlarm() {
-    return msToNextAlarm;
+    return s_msToNextAlarm;
 }

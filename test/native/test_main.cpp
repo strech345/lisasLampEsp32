@@ -1,0 +1,199 @@
+// Host-Tests der reinen Rechenlogik (lib/lamp_logic): nächste Weckzeit, Deep-Sleep-Dauer, TSF-Gang.
+// Ausführen: ./test/native/run.sh (baut mit g++ und startet die Tests; Exit-Code 1 bei Fehlern).
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include "alarm_calc.h"
+#include "check.h"
+#include "sleep_calc.h"
+#include "tsf_math.h"
+
+static const int64_t MIN = 60LL * 1000;
+static const int64_t HOUR = 60 * MIN;
+
+// Unix-Zeit für eine Ortszeit (TZ = MEZ/MESZ wie in der Firmware)
+static time_t local(int y, int mo, int d, int h, int mi) {
+    struct tm t = {};
+    t.tm_year = y - 1900;
+    t.tm_mon = mo - 1;
+    t.tm_mday = d;
+    t.tm_hour = h;
+    t.tm_min = mi;
+    t.tm_isdst = -1;
+    return mktime(&t);
+}
+
+static Alarm weekly(uint8_t day, uint8_t h, uint8_t m) {
+    Alarm a = {};
+    a.day = day;
+    a.hour = h;
+    a.minute = m;
+    a.active = true;
+    return a;
+}
+
+// --- Wecker ---
+
+static void alarm_later_today() {
+    // Mittwoch, 18.11.2026 06:00 → Mittwochs-Wecker 07:00 = in 1 h
+    Alarm a[1] = {weekly(3, 7, 0)};
+    CHECK_EQ(msToNextAlarm(a, 1, local(2026, 11, 18, 6, 0), 0), 1 * HOUR);
+}
+
+static void alarm_passed_today_next_week() {
+    // Mittwoch 08:00, Mittwochs-Wecker 07:00 → nächste Woche = 7 Tage − 1 h (gedeckelt auf 7 Tage)
+    Alarm a[1] = {weekly(3, 7, 0)};
+    CHECK_EQ(msToNextAlarm(a, 1, local(2026, 11, 18, 8, 0), 0), 7 * 24 * HOUR - 1 * HOUR);
+}
+
+static void alarm_inactive_and_empty_ignored() {
+    Alarm a[2] = {weekly(3, 7, 0), {}};
+    a[0].active = false;
+    CHECK_EQ(msToNextAlarm(a, 2, local(2026, 11, 18, 6, 0), 0), -1);
+}
+
+static void alarm_earliest_wins_and_usec() {
+    // Donnerstag 07:00 und Mittwoch 06:30; jetzt Mittwoch 06:00:00.250 → 30 min − 250 ms
+    Alarm a[2] = {weekly(4, 7, 0), weekly(3, 6, 30)};
+    CHECK_EQ(msToNextAlarm(a, 2, local(2026, 11, 18, 6, 0), 250000), 30 * MIN - 250);
+}
+
+static void alarm_across_dst_spring() {
+    // Samstag 28.03.2026 07:00 → Sonntags-Wecker 07:00 am 29.03. (Umstellung auf Sommerzeit): nur 23 h
+    Alarm a[1] = {weekly(7, 7, 0)};
+    CHECK_EQ(msToNextAlarm(a, 1, local(2026, 3, 28, 7, 0), 0), 23 * HOUR);
+}
+
+static void alarm_once_future_and_past() {
+    Alarm a[1] = {};
+    a[0].active = true;
+    a[0].once = true;
+    a[0].onceYear = 2026;
+    a[0].onceMonth = 11;
+    a[0].onceDay = 20;
+    a[0].hour = 9;
+    // 18.11. 09:00 → 2 Tage
+    CHECK_EQ(msToNextAlarm(a, 1, local(2026, 11, 18, 9, 0), 0), 48 * HOUR);
+    // 21.11. → vorbei, zählt nicht
+    CHECK_EQ(msToNextAlarm(a, 1, local(2026, 11, 21, 9, 0), 0), -1);
+}
+
+// --- Deep-Sleep-Dauer ---
+
+static SleepParams sleepParams(int64_t alarm, int64_t celebration) {
+    SleepParams p;
+    p.maxSleepMs = 5 * HOUR;
+    p.msToAlarm = alarm;
+    p.msToCelebration = celebration;
+    p.leadMs = 5 * MIN;
+    p.driftPpm = 15000; // RC-Oszillator 1,5 %
+    p.minSleepMs = 2 * MIN;
+    return p;
+}
+
+static void sleep_no_events_full_interval() {
+    CHECK_EQ(calcSleepMs(sleepParams(-1, -1)), 5 * HOUR);
+}
+
+static void sleep_alarm_running_or_imminent() {
+    CHECK_EQ(calcSleepMs(sleepParams(0, -1)), 0);         // Wecker läuft
+    CHECK_EQ(calcSleepMs(sleepParams(4 * MIN, -1)), 0);   // im Vorlauffenster
+}
+
+static void sleep_wakes_before_alarm_with_drift() {
+    // Wecker in 2 h: Vorlauf 5 min + 1,5 % von 2 h (108 s) → 2 h − 5 min − 108 s
+    CHECK_EQ(calcSleepMs(sleepParams(2 * HOUR, -1)), 2 * HOUR - 5 * MIN - 108000);
+}
+
+static void sleep_short_window_stays_awake() {
+    // Wecker in 6 min: Fenster < 2 min → wach bleiben
+    CHECK_EQ(calcSleepMs(sleepParams(6 * MIN, -1)), 0);
+}
+
+static void sleep_celebration_far_away_no_overflow() {
+    // Feier in 200 Tagen (> 2^32 ms): darf die Schlafdauer nicht verkürzen
+    CHECK_EQ(calcSleepMs(sleepParams(-1, 200LL * 24 * HOUR)), 5 * HOUR);
+}
+
+// --- TSF ---
+
+static TsfEntry tsfEntry(uint64_t tsf, uint64_t unixUs) {
+    TsfEntry e;
+    std::memset(&e, 0, sizeof(e));
+    e.tsf_us = tsf;
+    e.unix_us = unixUs;
+    e.drift_ppb = TSF_DRIFT_UNKNOWN;
+    for(int i = 0; i < TSF_DRIFT_HIST; i++)
+        e.drift_hist[i] = TSF_DRIFT_UNKNOWN;
+    e.rate_tsf_us = tsf;
+    e.rate_unix_us = unixUs;
+    return e;
+}
+
+static void tsf_estimate_without_and_with_drift() {
+    const uint64_t T0 = 1000000000ULL, U0 = 1795000000ULL * 1000000ULL;
+    TsfEntry e = tsfEntry(T0, U0);
+    // ohne Gang: Zählerdifferenz = Zeitdifferenz
+    CHECK_EQ(tsfEstimateUnixUs(e, T0 + 3600000000ULL) - U0, 3600000000LL);
+    // AP-Zähler 10 ppm zu schnell: nach 1 h Zähler 36 ms mehr → echte Zeit 36 ms weniger
+    e.drift_ppb = 10000;
+    CHECK_EQ(tsfEstimateUnixUs(e, T0 + 3600000000ULL) - U0, 3600000000LL - 36000);
+}
+
+static void tsf_drift_measured_after_two_hours() {
+    const uint64_t T0 = 5000000000ULL, U0 = 1795000000ULL * 1000000ULL;
+    TsfEntry old = tsfEntry(T0, U0);
+    // 3 h später, Zähler 20 ppm zu schnell
+    const uint64_t span = 3ULL * 3600 * 1000000;
+    TsfEntry neu = tsfEntry(T0 + span + span / 50000, U0 + span);
+    int64_t measured = 0;
+    uint64_t spanUs = 0;
+    CHECK(tsfUpdateDrift(old, neu, &measured, &spanUs));
+    CHECK_EQ(measured, 20000);
+    CHECK_EQ(neu.drift_ppb, 20000);
+    CHECK_EQ(neu.drift_hist[0], 20000);
+    CHECK_EQ(spanUs, span);
+}
+
+static void tsf_drift_too_short_keeps_old_point() {
+    const uint64_t T0 = 5000000000ULL, U0 = 1795000000ULL * 1000000ULL;
+    TsfEntry old = tsfEntry(T0, U0);
+    TsfEntry neu = tsfEntry(T0 + 3600000000ULL, U0 + 3600000000ULL); // nur 1 h
+    CHECK(!tsfUpdateDrift(old, neu, nullptr, nullptr));
+    CHECK_EQ(neu.rate_unix_us, U0); // alter Messpunkt bleibt für eine längere Messung
+    CHECK_EQ(neu.drift_ppb, TSF_DRIFT_UNKNOWN);
+}
+
+static void tsf_drift_implausible_or_restart_rejected() {
+    const uint64_t T0 = 5000000000ULL, U0 = 1795000000ULL * 1000000ULL;
+    const uint64_t span = 3ULL * 3600 * 1000000;
+    TsfEntry old = tsfEntry(T0, U0);
+    TsfEntry fast = tsfEntry(T0 + span + span / 1000, U0 + span); // 1000 ppm → unplausibel
+    CHECK(!tsfUpdateDrift(old, fast, nullptr, nullptr));
+    TsfEntry restarted = tsfEntry(1000, U0 + span); // Zähler kleiner → AP neu gestartet
+    CHECK(!tsfUpdateDrift(old, restarted, nullptr, nullptr));
+}
+
+int main() {
+    setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1); // wie TIMEZONE in wifi_controller.cpp
+    tzset();
+
+    RUN(alarm_later_today);
+    RUN(alarm_passed_today_next_week);
+    RUN(alarm_inactive_and_empty_ignored);
+    RUN(alarm_earliest_wins_and_usec);
+    RUN(alarm_across_dst_spring);
+    RUN(alarm_once_future_and_past);
+    RUN(sleep_no_events_full_interval);
+    RUN(sleep_alarm_running_or_imminent);
+    RUN(sleep_wakes_before_alarm_with_drift);
+    RUN(sleep_short_window_stays_awake);
+    RUN(sleep_celebration_far_away_no_overflow);
+    RUN(tsf_estimate_without_and_with_drift);
+    RUN(tsf_drift_measured_after_two_hours);
+    RUN(tsf_drift_too_short_keeps_old_point);
+    RUN(tsf_drift_implausible_or_restart_rejected);
+
+    std::printf("\n%d Prüfungen, %d Fehler\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}

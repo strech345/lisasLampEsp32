@@ -55,6 +55,13 @@ Das serielle Log läuft standardmäßig über UART0 (TX = GPIO21, z. B. FTDI-Ada
 
 ---
 
+## Tests und CI
+
+- `./test/native/run.sh` — Host-Tests der Rechenlogik aus `lib/lamp_logic` (Weckzeit, Schlafdauer, TSF),
+  gebaut mit dem `g++` des Rechners. Details: `test/README`.
+- `.github/workflows/ci.yml` — bei jedem Push: Host-Tests, Weboberfläche (`npm ci`, `npm run build:esp32`)
+  und Firmware (`pio run -e esp32c3`, ohne `secrets.h` mit der Vorlage).
+
 ## Update ohne Kabel (OTA)
 
 Unter **Einstellungen → System → Update** lassen sich Firmware und Oberfläche über den Hotspot der Lampe

@@ -17,6 +17,7 @@
 #include <atomic>
 #include <ArduinoJson.h>
 #include "clock_sync.h"
+#include "tsf_math.h"
 #include "wifi_controller.h" // msSinceNtpThisBoot
 #include <climits>
 #include <freertos/FreeRTOS.h>
@@ -169,20 +170,6 @@ static int calcScore(int8_t rssi, uint64_t tsf_us) {
     return rssi_score + (int)days;
 }
 
-#define DRIFT_MIN_SPAN_US (2ULL * 3600ULL * 1000000ULL) // Gang erst ab 2 h Abstand messen (NTP-Schwankung ~ms)
-#define DRIFT_MAX_PPB 200000                              // > 200 ppm ist kein plausibler Quarz → verwerfen
-
-// Uhrzeit (µs) beim Empfang eines Beacons mit Zählerstand tsfNow, gerechnet aus dem Bezugspunkt e.
-// Mit bekannter Gangabweichung wird die Zählerdifferenz auf echte Zeit umgerechnet (Gangkorrektur).
-// Voraussetzung: tsfNow >= e.tsf_us (sonst wurde der AP neu gestartet).
-static uint64_t estimateUnixUs(const TsfEntry& e, uint64_t tsfNow) {
-    const int64_t d = (int64_t)(tsfNow - e.tsf_us);
-    int64_t real = d;
-    if(e.drift_ppb != TSF_DRIFT_UNKNOWN)
-        real = d - d / 1000 * (int64_t)e.drift_ppb / 1000000; // d·(1 − drift); /1000 zuerst gegen Überlauf
-    return e.unix_us + (uint64_t)real;
-}
-
 // Genauigkeitstest (vor dem Überschreiben der Bezugspunkte aufrufen): Für jeden gescannten, bereits
 // gespeicherten AP die Uhrzeit so ausrechnen, wie der Fallback es täte, und mit der Systemzeit zum
 // Empfangszeitpunkt vergleichen. APs mit zurückgesetztem Zähler oder > 30 s daneben (Neustart) zählen
@@ -200,7 +187,7 @@ static void checkAgainstSystemTime(uint8_t count) {
             // Nur NTP-Anker (Generation 0) zählen: abgeleitete Bezüge tragen schon einen Fehler in sich
             if(e.gen == 0 && b.tsf_us >= e.tsf_us) {
                 const uint64_t actualUs = g_captureUnixUs + (uint64_t)(b.monoUs - g_captureMonoUs);
-                const uint64_t estUs = estimateUnixUs(e, b.tsf_us); // wie der Fallback, mit Gangkorrektur
+                const uint64_t estUs = tsfEstimateUnixUs(e, b.tsf_us); // wie der Fallback, mit Gangkorrektur
                 const uint64_t devUs = estUs > actualUs ? estUs - actualUs : actualUs - estUs;
                 if(devUs <= MAX_DEVIATION_US) {
                     aps++;
@@ -244,32 +231,13 @@ static void logDrift(const uint8_t* bssid, int64_t measuredPpb, uint64_t spanUs,
     serialPrint(msg);
 }
 
-// Gangmessung beim Snapshot eines schon bekannten APs: neu = frischer NTP-Bezugspunkt (Messpunkt = er
-// selbst, Gang unbekannt), alt = gespeicherter Eintrag. Ohne Neustart und mit Messpunkt ≥ 2 h zurück wird
-// der Gang gemessen (Zählerlauf gegen NTP-Zeit) und mit dem bisherigen Wert gemittelt. Zu kurzer Abstand:
-// alter Messpunkt und Gang bleiben, damit die nächste Messung über einen langen Abstand läuft.
-// Nach einem Neustart (Zähler kleiner) bleibt der Gang (gleicher Quarz), der Messpunkt beginnt neu.
+// Gangmessung beim Snapshot eines schon bekannten APs (Rechnung in lib/lamp_logic/tsf_math.cpp, getestet in
+// test/native); eine neue Messung wird protokolliert
 static void updateDrift(const TsfEntry& old, TsfEntry& neu) {
-    neu.drift_ppb = old.drift_ppb;
-    memcpy(neu.drift_hist, old.drift_hist, sizeof(neu.drift_hist)); // Verlauf bleibt erhalten
-    if(old.rate_unix_us == 0 || neu.tsf_us < old.rate_tsf_us || neu.unix_us <= old.rate_unix_us)
-        return; // kein Messpunkt oder AP neu gestartet → neuer Messpunkt (neu.rate_* = jetzt)
-    const uint64_t spanUs = neu.unix_us - old.rate_unix_us;
-    if(spanUs < DRIFT_MIN_SPAN_US) {
-        neu.rate_tsf_us = old.rate_tsf_us; // Abstand noch zu kurz: alten Messpunkt behalten
-        neu.rate_unix_us = old.rate_unix_us;
-        return;
-    }
-    const int64_t tsfSpan = (int64_t)(neu.tsf_us - old.rate_tsf_us);
-    const int64_t measured = (tsfSpan - (int64_t)spanUs) * 1000 / (int64_t)(spanUs / 1000000ULL) ; // ppb
-    if(measured > DRIFT_MAX_PPB || measured < -DRIFT_MAX_PPB)
-        return; // unplausibel → nicht übernehmen, neuer Messpunkt
-    neu.drift_ppb = old.drift_ppb == TSF_DRIFT_UNKNOWN ? (int32_t)measured
-                                                         : (int32_t)((old.drift_ppb + measured) / 2);
-    // Messung vorne in den Verlauf schieben (wird mit der Liste im Flash gespeichert)
-    memmove(&neu.drift_hist[1], &neu.drift_hist[0], (TSF_DRIFT_HIST - 1) * sizeof(int32_t));
-    neu.drift_hist[0] = (int32_t)measured;
-    logDrift(neu.bssid, measured, spanUs, neu.drift_ppb);
+    int64_t measured;
+    uint64_t spanUs;
+    if(tsfUpdateDrift(old, neu, &measured, &spanUs))
+        logDrift(neu.bssid, measured, spanUs, neu.drift_ppb);
 }
 
 // Verarbeitet einen NTP-Snapshot: mergt neue APs per Quality-Score in die gespeicherte Liste.
@@ -424,7 +392,7 @@ static void processFallback() {
                 rebaseCount++;
             } else {
                 // Zeit beim Empfang = Snapshot-Zeit + TSF-Differenz; plus die Zeit seit dem Empfang
-                est[estCount++] = {estimateUnixUs(e, b.tsf_us) + (uint64_t)(nowMonoUs - b.monoUs), s, n, e.gen};
+                est[estCount++] = {tsfEstimateUnixUs(e, b.tsf_us) + (uint64_t)(nowMonoUs - b.monoUs), s, n, e.gen};
             }
             break;
         }

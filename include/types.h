@@ -3,6 +3,7 @@
 // Zentrale Typdefinitionen: Datenstrukturen für Konfiguration, Zustand, WiFi und Routen.
 
 #include <Arduino.h>
+#include "lamp_model.h" // Wecker- und TSF-Strukturen (ohne Arduino, auch für die Host-Tests)
 
 // Farbe als 3 Byte (Rot, Grün, Blau)
 struct RGB {
@@ -11,20 +12,8 @@ struct RGB {
     byte b;
 };
 
-// Ein Wecker-Eintrag: wöchentlich (Wochentag) oder einmalig (Datum), Uhrzeit, aktiv/inaktiv.
-// Ein Platz ist belegt, wenn day > 0 (wöchentlich) oder once (einmalig).
-struct Alarm {
-    byte day;    // wöchentlich: 1–7 (Montag–Sonntag); 0 = kein wöchentlicher Wecker
-    byte hour;
-    byte minute;
-    bool active;
-    bool once;          // true = einmaliger Termin am Datum unten (day wird ignoriert)
-    byte onceDay;       // 1–31
-    byte onceMonth;     // 1–12
-    uint16_t onceYear;  // z. B. 2026
-};
+// Alarm, MAX_ALARMS: siehe lamp_model.h
 
-#define MAX_ALARMS 16
 
 // Anzahl der LEDs im Streifen (in der Weboberfläche einstellbar, gespeichert in SystemSettings)
 #define DEFAULT_LED_COUNT 4
@@ -105,28 +94,7 @@ struct SystemSettings {
     uint16_t syncRetryMin;    // nächster Versuch, wenn der letzte Sync fehlgeschlagen ist
 };
 
-#define MAX_TSF_ENTRIES 16
-
-// TSF-Bezugspunkt eines Access Points: Zählerstand und Uhrzeit zum selben Moment.
-// gen = Herkunft der Uhrzeit: 0 = direkt aus NTP (genauester Anker), n > 0 = aus einer TSF-Berechnung
-// neu basiert, die Bezüge der Generation n−1 (oder besser) benutzt hat. Damit lassen sich abgeleitete
-// Bezüge von NTP-Ankern trennen, und Fehler addieren sich nicht unbemerkt über mehrere Berechnungen.
-// Gangkorrektur: drift_ppb = wie viel schneller (+) oder langsamer (−) der AP-Zähler gegenüber echter Zeit
-// läuft, in Milliardstel. Gemessen zwischen zwei NTP-Snapshots (Messpunkt rate_*, Abstand ≥ 2 h).
-#define TSF_DRIFT_UNKNOWN INT32_MIN
-#define TSF_DRIFT_HIST 4 // so viele Gangmessungen je AP bleiben gespeichert (zur Beobachtung der Stabilität)
-
-struct TsfEntry {
-    uint8_t  bssid[6];
-    uint64_t tsf_us;       // TSF-Wert zum Messzeitpunkt (Mikrosekunden)
-    uint64_t unix_us;      // Unix-Zeit zum Messzeitpunkt (Mikrosekunden)
-    int8_t   rssi;         // Empfangsstärke bei der Messung (dBm)
-    uint8_t  gen;          // Generation (siehe oben)
-    int32_t  drift_ppb;    // Gangabweichung des AP-Zählers; TSF_DRIFT_UNKNOWN = noch nicht gemessen
-    uint64_t rate_tsf_us;  // NTP-Messpunkt für die nächste Gangmessung: Zählerstand …
-    uint64_t rate_unix_us; // … und Unix-Zeit dazu; 0 = kein gültiger Messpunkt (z. B. nach AP-Neustart)
-    int32_t  drift_hist[TSF_DRIFT_HIST]; // letzte gemessene Gänge (ppb), neueste zuerst; TSF_DRIFT_UNKNOWN = leer
-};
+// MAX_TSF_ENTRIES, TsfEntry: siehe lamp_model.h
 
 // Art der Zustandsänderung / des Auftrags vom Webserver an die loop().
 // Der Callback queueWebCommand (web_commands.cpp) läuft im async_tcp-Task und legt nur einen Auftrag
