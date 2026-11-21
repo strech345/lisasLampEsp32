@@ -33,7 +33,7 @@ _Stand: November 2026_
 | `src/events.cpp` | Push-Nachrichten an die Weboberfläche (Server-Sent Events `/events`): Zustand/Szene, Konfiguration, neue Protokolleinträge |
 | `src/shared_state.cpp` | Schnappschüsse von `FullConfig`, `SystemSettings` und WLAN-/Uhr-Status für die Webhandler (siehe unten) |
 | `src/system_utils.cpp`, `src/debug_utils.cpp` | `isTimeForAction()`, `serialPrint()` |
-| `lib/lamp_logic/` | Reine Rechenlogik ohne Arduino (auf dem Rechner getestet, `test/native/run.sh`): `alarm_calc` (nächste Weckzeit), `sleep_calc` (Deep-Sleep-Dauer), `tsf_math` (TSF-Uhrzeit, Gangmessung), `lamp_model.h` (`Alarm`, `TsfEntry`) |
+| `lib/lamp_logic/` | Reine Rechenlogik ohne Arduino (auf dem Rechner getestet, `test/native/run.sh`): `alarm_calc` (nächste Weckzeit), `sleep_calc` (Deep-Sleep-Dauer), `date_utils` (Datumsprüfung), `tsf_math` (TSF-Uhrzeit, Gangmessung), `lamp_model.h` (`Alarm`, `TsfEntry`) |
 | `include/types.h` | gemeinsame Strukturen (`FullConfig`, `SystemSettings`, `LampState`, …) |
 | `include/pins.h` | alle GPIOs (siehe [hardware.md](hardware.md)) |
 | `include/secrets.example.h` | Vorlage für Standard-Zugangsdaten (`secrets.h` ist gitignored) |

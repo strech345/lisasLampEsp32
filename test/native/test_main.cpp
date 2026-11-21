@@ -5,6 +5,7 @@
 #include <ctime>
 #include "alarm_calc.h"
 #include "check.h"
+#include "date_utils.h"
 #include "sleep_calc.h"
 #include "tsf_math.h"
 
@@ -76,6 +77,23 @@ static void alarm_once_future_and_past() {
     CHECK_EQ(msToNextAlarm(a, 1, local(2026, 11, 18, 9, 0), 0), 48 * HOUR);
     // 21.11. → vorbei, zählt nicht
     CHECK_EQ(msToNextAlarm(a, 1, local(2026, 11, 21, 9, 0), 0), -1);
+}
+
+// --- Datum ---
+
+static void date_days_and_leap_years() {
+    CHECK_EQ(daysInMonth(2026, 2), 28);
+    CHECK_EQ(daysInMonth(2028, 2), 29);
+    CHECK_EQ(daysInMonth(2100, 2), 28); // durch 100, nicht durch 400 teilbar
+    CHECK_EQ(daysInMonth(2000, 2), 29);
+    CHECK_EQ(daysInMonth(2026, 4), 30);
+    CHECK_EQ(daysInMonth(2026, 13), 0);
+    CHECK(isValidDate(2028, 2, 29));
+    CHECK(!isValidDate(2026, 2, 29));
+    CHECK(!isValidDate(2026, 2, 31));
+    CHECK(!isValidDate(2026, 4, 31));
+    CHECK(!isValidDate(2026, 1, 0));
+    CHECK(isValidDate(2026, 12, 31));
 }
 
 // --- Deep-Sleep-Dauer ---
@@ -190,6 +208,7 @@ int main() {
     RUN(alarm_earliest_wins_and_usec);
     RUN(alarm_across_dst_spring);
     RUN(alarm_once_future_and_past);
+    RUN(date_days_and_leap_years);
     RUN(sleep_no_events_full_interval);
     RUN(sleep_alarm_running_or_imminent);
     RUN(sleep_wakes_before_alarm_with_drift);

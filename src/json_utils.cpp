@@ -1,5 +1,6 @@
 // JSON-Serialisierung/-Deserialisierung — Implementierung
 #include "json_utils.h"
+#include "date_utils.h"
 #include "system_info.h"
 
 String createConfigJson(const FullConfig& config) {
@@ -132,9 +133,10 @@ bool parseConfigJson(const String& jsonString, FullConfig& config, String* error
             if(tmp.alarms[i].once) {
                 const char* date = alarmObj["date"] | "";
                 unsigned y = 0, m = 0, d = 0;
-                if(sscanf(date, "%4u-%2u-%2u", &y, &m, &d) != 3 || y < 2020 || y > 2099 || m < 1 || m > 12 || d < 1
-                   || d > 31)
-                    return fail(error, "Wecker-Datum ungültig (JJJJ-MM-TT).");
+                // Das Datum muss existieren (kein 31.02.): sonst fände checkAlarmStates() den Tag nie, der
+                // Deep Sleep aber wachte für das per mktime normalisierte Datum (3. März) auf
+                if(sscanf(date, "%4u-%2u-%2u", &y, &m, &d) != 3 || y < 2020 || y > 2099 || !isValidDate(y, m, d))
+                    return fail(error, "Wecker-Datum ungültig (JJJJ-MM-TT, Tag muss im Monat existieren).");
                 tmp.alarms[i].onceYear = y;
                 tmp.alarms[i].onceMonth = m;
                 tmp.alarms[i].onceDay = d;
