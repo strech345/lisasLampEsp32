@@ -55,6 +55,9 @@ static uint16_t      g_scanStartCh = 0;
 static unsigned long g_stateMs     = 0;
 static unsigned long g_lastSyncMs  = 0;
 static unsigned long g_idleSinceMs = 0;
+// Zuletzt in loop() gelesener RSSI (TUNING/LOCKED). Der Web-Handler liest nur diesen Wert und greift nie
+// selbst auf den I²C-Bus zu (sonst teilten sich zwei Tasks den Bus, ein Hänger blockierte den Webserver).
+static volatile uint8_t g_lastRssi = 0;
 
 // Modul vorhanden? Beim Einschalten per I2C geprüft; im RTC-Speicher, übersteht so den Deep Sleep
 RTC_DATA_ATTR static bool s_modulePresent = false; // Zeitpunkt des Wechsels nach DONE/NO_SIGNAL
@@ -288,6 +291,7 @@ void rdsClockLoop() {
     case RDS_STATE_TUNING: {
         if (millis() - g_stateMs < 500) break;
         uint8_t rssi = getRssi();
+        g_lastRssi = rssi;
         char msg[52];
         snprintf(msg, sizeof(msg), "RDS: Kanal %.1f MHz, RSSI %d", g_currentCh / 10.0f, rssi);
         serialPrint(msg);
@@ -312,6 +316,8 @@ void rdsClockLoop() {
 
     case RDS_STATE_LOCKED: {
         static unsigned long lastRdsCheckMs = 0;
+        static unsigned long lastRssiMs = 0;
+        if (isTimeForAction(&lastRssiMs, 1000)) g_lastRssi = getRssi(); // für die Statusanzeige
         if (!isTimeForAction(&lastRdsCheckMs, 100)) break;
 
         if (checkRds()) {
@@ -362,8 +368,9 @@ String getRdsStatusJson() {
     snprintf(mhzBuf, sizeof(mhzBuf), "%.1f", g_currentCh / 10.0f);
     doc["channelMhz"] = mhzBuf;
 
+    // Nur der in loop() gemerkte Wert — hier (async_tcp-Task) kein I²C-Zugriff
     doc["rssi"] = (g_state == RDS_STATE_LOCKED || g_state == RDS_STATE_TUNING)
-                  ? (int)getRssi() : 0;
+                  ? (int)g_lastRssi : 0;
 
     const char* statusStr;
     switch (g_state) {

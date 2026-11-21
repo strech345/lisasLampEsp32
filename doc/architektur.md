@@ -56,6 +56,11 @@ speichern, WLAN neu starten (nur wenn SSID/Passwort geändert), Neustart/Werksre
 verzögert, damit die HTTP-Antwort noch rausgeht). LEDs, WLAN, NVS und `ESP.restart()` werden damit nur
 aus `loop()` angefasst.
 
+**Treiberwerte nur aus dem Zwischenspeicher:** Werte, die Treiber- oder I²C-Zugriffe brauchen, liest
+`loop()` und legt sie ab; die Handler lesen nur diese Kopie. `systemInfoLoop()` (`system_info.cpp`, alle
+2 s): WLAN-Signal, Hotspot-Geräte, Temperatur. `rdsClockLoop()`: RSSI des RDS-Senders (`g_lastRssi`).
+So teilen sich nie zwei Tasks den I²C-Bus, und ein hängender Zugriff blockiert nicht den Webserver.
+
 ---
 
 ## Boot (`setup()`)

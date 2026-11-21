@@ -12,4 +12,8 @@
 // requesterIp: IP des Anfragenden (zum Markieren des eigenen Geräts); 0.0.0.0 wenn unbekannt.
 String getSystemInfoJson(IPAddress requesterIp);
 
+// Aus loop() aufrufen: liest alle 2 s die Werte, die Treiberaufrufe brauchen (WLAN-Signal, Hotspot-Geräte,
+// Temperatur), in einen Zwischenspeicher. getSystemInfoJson() (Webserver-Task) liest nur diesen.
+void systemInfoLoop();
+
 #endif // SYSTEM_INFO_H

@@ -8,7 +8,9 @@
 #include <esp_netif.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <freertos/semphr.h>
 #include "clock_sync.h"
+#include "system_utils.h"
 
 // Wandelt den Reset-Grund in den von der UI erwarteten Text um
 static const char* resetReasonToString(esp_reset_reason_t reason) {
@@ -53,9 +55,25 @@ static float measureCpuLoad() {
     return round1(load);
 }
 
-// Füllt das Array mit den am Hotspot (SoftAP) verbundenen Geräten: { ip, rssi, you }.
-// Leeres Array, wenn der AP aus ist oder niemand verbunden ist. MAC-Adressen werden nicht ausgegeben.
-static void fillApClients(JsonArray arr, IPAddress requesterIp) {
+// --- Zwischenspeicher für Werte, die Treiberaufrufe brauchen (geschrieben in loop(), gelesen vom Webserver) ---
+struct ApClient {
+    uint32_t ip; // lwIP-Byteorder wie IPAddress(uint32_t); 0 = unbekannt
+    int8_t rssi;
+};
+struct DriverValues {
+    int rssi = 0;     // Lampe → Router (dBm), 0 ohne STA-Verbindung
+    uint8_t apCount = 0;
+    ApClient ap[ESP_WIFI_MAX_CONN_NUM];
+    float tempC = 0;
+};
+static DriverValues s_cache;
+static StaticSemaphore_t s_cacheMutexBuf;
+static SemaphoreHandle_t s_cacheMutex = xSemaphoreCreateMutexStatic(&s_cacheMutexBuf);
+
+// Liest die am Hotspot (SoftAP) verbundenen Geräte (IP, RSSI) in v; keine, wenn der AP aus ist.
+// Nur aus loop() aufrufen (Treiberaufrufe).
+static void readApClients(DriverValues& v) {
+    v.apCount = 0;
     wifi_mode_t mode = WIFI_MODE_NULL;
     if(esp_wifi_get_mode(&mode) != ESP_OK) return;
     if(mode != WIFI_MODE_AP && mode != WIFI_MODE_APSTA) return; // ohne AP gibt es keine Stationsliste
@@ -74,11 +92,33 @@ static void fillApClients(JsonArray arr, IPAddress requesterIp) {
     bool haveIps = apNetif && esp_netif_dhcps_get_clients_by_mac(apNetif, n, pairs) == ESP_OK;
 
     for(int i = 0; i < n; i++) {
+        v.ap[i].ip = haveIps ? pairs[i].ip.addr : 0;
+        v.ap[i].rssi = staList.sta[i].rssi;
+    }
+    v.apCount = n;
+}
+
+void systemInfoLoop() {
+    static unsigned long lastMs = 0;
+    if(!isTimeForAction(&lastMs, 2000))
+        return;
+    DriverValues v;
+    v.rssi = (WiFi.status() == WL_CONNECTED) ? WiFi.RSSI() : 0; // nur als Client sinnvoll
+    readApClients(v);
+    v.tempC = temperatureRead();
+    xSemaphoreTake(s_cacheMutex, portMAX_DELAY);
+    s_cache = v;
+    xSemaphoreGive(s_cacheMutex);
+}
+
+// Schreibt die Hotspot-Geräte aus dem Zwischenspeicher: { ip, rssi, you } (ip leer, wenn unbekannt;
+// you = Gerät des Anfragenden). MAC-Adressen werden nicht ausgegeben.
+static void fillApClients(JsonArray arr, const DriverValues& v, IPAddress requesterIp) {
+    for(uint8_t i = 0; i < v.apCount; i++) {
         JsonObject o = arr.add<JsonObject>();
-        // IP-Adresse (lwIP-Byteorder wie IPAddress(uint32_t)); leer, wenn unbekannt
-        uint32_t ipRaw = haveIps ? pairs[i].ip.addr : 0;
+        uint32_t ipRaw = v.ap[i].ip;
         o["ip"] = ipRaw ? IPAddress(ipRaw).toString() : String("");
-        o["rssi"] = staList.sta[i].rssi;
+        o["rssi"] = v.ap[i].rssi;
         o["you"] = ipRaw != 0 && IPAddress(ipRaw) == requesterIp;
     }
 }
@@ -96,6 +136,11 @@ String getSystemInfoJson(IPAddress requesterIp) {
         staticReady = true;
     }
 
+    // Treiberwerte nur aus dem Zwischenspeicher (hier läuft der Webserver-Task, nicht loop())
+    xSemaphoreTake(s_cacheMutex, portMAX_DELAY);
+    const DriverValues v = s_cache;
+    xSemaphoreGive(s_cacheMutex);
+
     JsonDocument doc;
     doc["uptimeMs"] = millis();
     doc["cpuLoad"] = measureCpuLoad();
@@ -108,9 +153,9 @@ String getSystemInfoJson(IPAddress requesterIp) {
     doc["sketchSize"] = sketchSize;
     doc["sketchFree"] = sketchFree;
     doc["flashSize"] = flashSize;
-    doc["rssi"] = (WiFi.status() == WL_CONNECTED) ? WiFi.RSSI() : 0; // nur als Client sinnvoll
-    fillApClients(doc["apClients"].to<JsonArray>(), requesterIp);
-    doc["tempC"] = round1(temperatureRead());
+    doc["rssi"] = v.rssi;
+    fillApClients(doc["apClients"].to<JsonArray>(), v, requesterIp);
+    doc["tempC"] = round1(v.tempC);
     doc["resetReason"] = resetReason;
     fillClockSyncJson(doc["clock"].to<JsonObject>()); // Systemzeit und Uhr-Abgleiche
 

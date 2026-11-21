@@ -20,6 +20,7 @@
 #include "rtc_crystal.h"
 #include "sleep_manager.h"
 #include "store.h"
+#include "system_info.h"
 #include "tsf_clock.h"
 #include "types.h"
 #include "web_commands.h"
@@ -146,6 +147,7 @@ void loop() {
     // --- Ausgaben und Verwaltung ---
     updateLed();
     checkToSave();
+    systemInfoLoop(); // Treiberwerte für den Systemmonitor (WLAN, Hotspot-Geräte, Temperatur)
     checkToGoSleep();
 
     // --- Takt: Rest der Taktzeit schlafen, damit der Leerlauf-Task (und damit die CPU-Ruhe) drankommt ---
