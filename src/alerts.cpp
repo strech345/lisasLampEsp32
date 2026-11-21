@@ -17,7 +17,10 @@ static const char* alertTypeName(AlertType t) {
 }
 
 void startAlert(AlertType type, unsigned long duration) {
-    serialPrint("Starting alert type: " + String(type) + (duration > 0 ? " for " + String(duration) + "ms" : " (persistent)"));
+    if(duration > 0)
+        serialPrintf("Starting alert type: %d for %lums", (int)type, (unsigned long)duration);
+    else
+        serialPrintf("Starting alert type: %d (persistent)", (int)type);
     char buf[48];
     snprintf(buf, sizeof(buf), "Alert start: %s", alertTypeName(type));
     logEvent(buf);
@@ -28,7 +31,7 @@ void startAlert(AlertType type, unsigned long duration) {
 
 void stopAlert() {
     if (currentAlert != ALERT_NONE) {
-        serialPrint("Stopping alert type: " + String(currentAlert));
+        serialPrintf("Stopping alert type: %d", (int)currentAlert);
         char buf[48];
         snprintf(buf, sizeof(buf), "Alert stop: %s", alertTypeName(currentAlert));
         logEvent(buf);

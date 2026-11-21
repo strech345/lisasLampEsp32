@@ -32,7 +32,7 @@ _Stand: November 2026_
 | `src/ota.cpp` | Update über die Weboberfläche (`/update`), Hotspot nach dem Neustart wieder an |
 | `src/events.cpp` | Push-Nachrichten an die Weboberfläche (Server-Sent Events `/events`): Zustand/Szene, Konfiguration, neue Protokolleinträge |
 | `src/shared_state.cpp` | Schnappschüsse von `FullConfig`, `SystemSettings` und WLAN-/Uhr-Status für die Webhandler (siehe unten) |
-| `src/system_utils.cpp`, `src/debug_utils.cpp` | `isTimeForAction()`, `serialPrint()` |
+| `src/system_utils.cpp`, `src/debug_utils.cpp` | `isTimeForAction()`, `serialPrint()` (feste Texte), `serialPrintf()` (Werte, printf-Format: formatiert erst bei aktivem Log, ohne Heap) |
 | `lib/lamp_logic/` | Reine Rechenlogik ohne Arduino (auf dem Rechner getestet, `test/native/run.sh`): `alarm_calc` (nächste Weckzeit), `sleep_calc` (Deep-Sleep-Dauer), `date_utils` (Datumsprüfung), `config_sanitize` (Plausibilisierung der Config), `tsf_math` (TSF-Uhrzeit, Gangmessung), `lamp_model.h` (`FullConfig`, `LightSet`, `Alarm`, `TsfEntry`) |
 | `include/types.h` | gemeinsame Strukturen (`FullConfig`, `SystemSettings`, `LampState`, …) |
 | `include/pins.h` | alle GPIOs (siehe [hardware.md](hardware.md)) |

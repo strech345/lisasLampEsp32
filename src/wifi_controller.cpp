@@ -64,14 +64,14 @@ static int bestChannel() {
                     load += weight;
             }
         }
-        serialPrint("WiFi: Kanal " + String(cand) + " Last=" + String(load));
+        serialPrintf("WiFi: Kanal %d Last=%d", cand, load);
         if(load < bestLoad) {
             bestLoad = load;
             best = cand;
         }
     }
     WiFi.scanDelete();
-    serialPrint("WiFi: bester Kanal=" + String(best));
+    serialPrintf("WiFi: bester Kanal=%d", best);
     return best;
 }
 
@@ -134,12 +134,11 @@ static bool startAccessPoint(const char* tag) {
     esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW_HT40);
     WiFi.setTxPower(WIFI_TX_POWER);
     delay(100);
-    serialPrint("setTxPower=" + String(WiFi.getTxPower()) + " target=" + String(WIFI_TX_POWER));
+    serialPrintf("setTxPower=%d target=%d", (int)WiFi.getTxPower(), (int)WIFI_TX_POWER);
     WiFi.softAPConfig(localIP, localIP, subnetMask);
     const char* pw = strlen(s->internalPW) > 0 ? s->internalPW : nullptr;
     bool ok = WiFi.softAP(s->internalSSID, pw, s_wifiChannel, 0, MAX_CLIENTS);
-    serialPrint(String("softAP(") + tag + ")=" + (ok ? "OK" : "FAIL") + " ch=" + String(s_wifiChannel)
-                + " IP=" + WiFi.softAPIP().toString());
+    serialPrintf("softAP(%s)=%s ch=%d IP=%s", tag, ok ? "OK" : "FAIL", s_wifiChannel, WiFi.softAPIP().toString().c_str());
     return ok;
 }
 
@@ -201,8 +200,8 @@ static void ntpSyncCallback(struct timeval* tv) {
 // Initialisiert den WiFi-Controller einmalig: Zeitzone, DNS, Webserver, Event-Handler
 void initWiFiController(const SystemSettings& settings, const std::vector<Route>& routes, WiFiTestTracker& tracker) {
     serialPrint("Initializing WiFi controller");
-    serialPrint(String("Internal SSID: ") + settings.internalSSID);
-    serialPrint(String("External SSID: ") + settings.externalSSID);
+    serialPrintf("Internal SSID: %s", settings.internalSSID);
+    serialPrintf("External SSID: %s", settings.externalSSID);
 
     g_systemSettings = &settings;
     g_routes = routes;
@@ -220,7 +219,7 @@ void initWiFiController(const SystemSettings& settings, const std::vector<Route>
     bool fromDeepSleep = esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_UNDEFINED;
     if(fromDeepSleep && (s_cachedChannel == 1 || s_cachedChannel == 6 || s_cachedChannel == 11)) {
         s_wifiChannel = s_cachedChannel;
-        serialPrint("WiFi: Kanal " + String(s_wifiChannel) + " aus RTC-Speicher (kein Scan)");
+        serialPrintf("WiFi: Kanal %d aus RTC-Speicher (kein Scan)", s_wifiChannel);
     } else {
         s_wifiChannel = bestChannel();
         s_cachedChannel = s_wifiChannel;
@@ -256,9 +255,8 @@ void wifiLoop() {
             wifi_country_t country = {};
             esp_wifi_get_country(&country);
             char cc[3] = {country.cc[0], country.cc[1], '\0'}; // cc ist nicht null-terminiert
-            serialPrint("WiFi: mode=" + String((int)WiFi.getMode()) + " ch=" + String(primaryCh)
-                        + " IP=" + WiFi.softAPIP().toString() + " clients=" + String(WiFi.softAPgetStationNum())
-                        + " txpwr=" + String(WiFi.getTxPower()) + " country=" + String(cc));
+            serialPrintf("WiFi: mode=%d ch=%u IP=%s clients=%d txpwr=%d country=%s", (int)WiFi.getMode(), (unsigned)primaryCh,
+                         WiFi.softAPIP().toString().c_str(), (int)WiFi.softAPgetStationNum(), (int)WiFi.getTxPower(), cc);
         }
     }
 }
@@ -456,8 +454,8 @@ void startWifi(bool withAP) {
         WiFi.mode(staOn ? WIFI_MODE_APSTA : WIFI_MODE_AP);
         startAccessPoint(staOn ? "APSTA" : "AP");
         startCaptivePortal();
-        serialPrint("AP aktiv — SSID: '" + String(s->internalSSID) + "'  IP: " + WiFi.softAPIP().toString()
-                    + "  mode=" + String(WiFi.getMode()) + "  ch=" + String(s_wifiChannel));
+        serialPrintf("AP aktiv — SSID: '%s'  IP: %s  mode=%d  ch=%d", s->internalSSID, WiFi.softAPIP().toString().c_str(),
+                     (int)WiFi.getMode(), s_wifiChannel);
     } else {
         if(staOn || strlen(s->externalSSID) == 0)
             return; // läuft schon bzw. kein Heimnetz eingetragen
@@ -565,7 +563,7 @@ void initClock() {
     if(saved > 0) {
         struct timeval tv = {.tv_sec = saved, .tv_usec = 0};
         settimeofday(&tv, nullptr);
-        serialPrint("Uhrzeit aus NVS wiederhergestellt: " + String((unsigned long)saved));
+        serialPrintf("Uhrzeit aus NVS wiederhergestellt: %lu", (unsigned long)saved);
     } else {
         serialPrint("Keine Uhrzeit bekannt (noch nie synchronisiert)");
     }
@@ -604,7 +602,7 @@ static void handleStaDisconnected(uint8_t reason) {
     g_wifiTracker->staConfigValid = false;
     if(s_retryCount < 3) {
         // Bis zu 3 direkte Wiederholungsversuche (der WiFi-Stack verbindet selbst neu)
-        serialPrint("Retrying STA connection, attempt " + String(s_retryCount + 1));
+        serialPrintf("Retrying STA connection, attempt %d", s_retryCount + 1);
         s_retryCount++;
         return;
     }
@@ -710,8 +708,8 @@ static void processWifiEvents() {
     }
 }
 
-// WiFi-Event-Handler (läuft im Event-Task!): nur ausgeben und Nachricht einreihen,
-// keine WiFi-Aufrufe, kein Logging, keine Flash-Zugriffe
+// WiFi-Event-Handler (läuft im Event-Task!): nur feste Texte seriell ausgeben (ohne String/Heap) und
+// Nachricht einreihen — keine WiFi-Aufrufe, kein Ereignisprotokoll (logEvent), keine Flash-Zugriffe
 void WiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
     switch(event) {
     case ARDUINO_EVENT_WIFI_STA_STOP:

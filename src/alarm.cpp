@@ -114,7 +114,7 @@ void setActiveAlarm(int index) {
         s_rtc.lastTriggeredDay[activeAlarmId] = dayKey(currentTimeInfo.year, currentTimeInfo.day);
         alarm_start_millis = millis();
     }
-    serialPrint("Active alarm set to: " + String(activeAlarmId));
+    serialPrintf("Active alarm set to: %d", activeAlarmId);
 }
 
 // Stoppt den laufenden Alarm
@@ -139,7 +139,7 @@ void checkAlarmStates(uint16_t durationMinutes) {
 
     // --- Laufenden Alarm stoppen wenn Dauer überschritten ---
     if(activeAlarmId != -1 && runningMs > (unsigned long)durationMinutes * 60 * 1000) {
-        serialPrint("Stopping active alarm after duration here : " + String(activeAlarmId));
+        serialPrintf("Stopping active alarm after duration: %d", activeAlarmId);
         stopActiveAlarm();
     }
 
@@ -163,9 +163,8 @@ void checkAlarmStates(uint16_t durationMinutes) {
         }
         int sinceAlarmMin = nowMinutes - (alarms[i].hour * 60 + alarms[i].minute); // Minuten seit Alarmzeit (heute)
         if(sinceAlarmMin >= 0 && sinceAlarmMin <= ALARM_GRACE_MINUTES && activeAlarmId == -1) {
-            serialPrint("Alarm[" + String(i) + "]: day=" + String(alarms[i].day) + ", hour=" + String(alarms[i].hour)
-                        + ", minute=" + String(alarms[i].minute)
-                        + ", last_triggered=" + String(s_rtc.lastTriggeredDay[i]));
+            serialPrintf("Alarm[%d]: day=%u, hour=%u, minute=%u, last_triggered=%ld", i, (unsigned)alarms[i].day,
+                         (unsigned)alarms[i].hour, (unsigned)alarms[i].minute, (long)s_rtc.lastTriggeredDay[i]);
 
             setActiveAlarm(i);
             break; // Nur einen Alarm gleichzeitig starten

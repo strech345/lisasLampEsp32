@@ -92,9 +92,8 @@ void checkToGoSleep() {
     p.minSleepMs = 2UL * 60 * 1000;
     uint32_t sleepTimeMs = calcSleepMs(p);
 
-    serialPrint("Deep sleep candidate: " + String(sleepTimeMs / 1000) + "s"
-                + " (alarm in " + String(msToNextAlarm / 1000) + "s"
-                + ", celebration in " + String((long)(msToNextCelebration / 1000)) + "s)");
+    serialPrintf("Deep sleep candidate: %lus (alarm in %lds, celebration in %lds)", (unsigned long)(sleepTimeMs / 1000),
+                 (long)(msToNextAlarm / 1000), (long)(msToNextCelebration / 1000));
     if(sleepTimeMs == 0)
         return;
 
@@ -103,7 +102,7 @@ void checkToGoSleep() {
 
 // Versetzt den ESP32 in Deep Sleep mit Timer-Wakeup und GPIO-Wakeup für Encoder-Taster/-Drehung
 void enterDeepSleep(uint64_t sleepTimeMs) {
-    serialPrint("Auto-entering deep sleep (idle) for " + String((unsigned long)(sleepTimeMs / 1000)) + "s");
+    serialPrintf("Auto-entering deep sleep (idle) for %lus", (unsigned long)(sleepTimeMs / 1000));
 
     // Ausstehende (debounced) Config sofort schreiben, sonst geht die letzte Änderung verloren
     flushPendingSave();

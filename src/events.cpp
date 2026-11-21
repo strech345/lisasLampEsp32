@@ -76,7 +76,7 @@ void eventsLoop(const LampState* lampState) {
             snprintf(buf, sizeof(buf), "{\"state\":%d,\"activeSet\":%u,\"brightness\":%u}", s_lastState,
                      (unsigned)activeSet, (unsigned)brightness);
             s_events.send(buf, "lamp");
-            serialPrint(String("SSE lamp: ") + buf);
+            serialPrintf("SSE lamp: %s", buf);
         }
     }
     if(memcmp(&cfg, &s_lastConfig, sizeof(cfg)) != 0) {
@@ -85,7 +85,7 @@ void eventsLoop(const LampState* lampState) {
         if(clients) {
             snprintf(buf, sizeof(buf), "{\"rev\":%lu}", (unsigned long)s_configRev);
             s_events.send(buf, "config");
-            serialPrint(String("SSE config: ") + buf);
+            serialPrintf("SSE config: %s", buf);
         }
     }
     if(logSeq != s_lastLogSeq && millis() - lastLogMs >= SSE_LOG_MIN_INTERVAL_MS) {
@@ -94,7 +94,7 @@ void eventsLoop(const LampState* lampState) {
         if(clients) {
             snprintf(buf, sizeof(buf), "{\"lastSeq\":%lu}", (unsigned long)logSeq);
             s_events.send(buf, "log");
-            serialPrint(String("SSE log: ") + buf);
+            serialPrintf("SSE log: %s", buf);
         }
     }
     if(clients && isTimeForAction(&lastPingMs, SSE_PING_INTERVAL_MS))

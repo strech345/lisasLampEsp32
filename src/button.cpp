@@ -93,8 +93,8 @@ void myRotaryEncoderCallback(RotaryEncoderEventType eventType, int16_t value) {
         // Helligkeit ändern (0–7) mit relativer Steuerung, sofort speichern und anwenden
         int currentBrightness = s_appConfig->brightnessMode;
         int newBrightness = currentBrightness + value;
-        serialPrint("Rotary encoder rotated by " + String(value) + ", changing brightness from "
-                    + String(currentBrightness) + " to " + String(newBrightness));
+        serialPrintf("Rotary encoder rotated by %d, changing brightness from %d to %d", (int)value, currentBrightness,
+                     newBrightness);
 
         // Begrenzungen intern prüfen (0-7)
         if(newBrightness < 0)
@@ -106,7 +106,7 @@ void myRotaryEncoderCallback(RotaryEncoderEventType eventType, int16_t value) {
             break; // Keine Änderung
 
         s_appConfig->brightnessMode = (byte)newBrightness;
-        serialPrint("Brightness mode changed by " + String(value) + " to: " + String(newBrightness));
+        serialPrintf("Brightness mode changed by %d to: %d", (int)value, newBrightness);
         setBrightnessLevel(s_appConfig->brightnessMode); // setzt Helligkeit und zeigt sofort an
         saveFullConfig(*s_appConfig, true);
         // Drehen heißt "Lampe benutzen": Gute-Nacht wirklich beenden, Sleep/Systemwarnung → Default,
@@ -166,7 +166,7 @@ void initRotaryEncoder(byte value, RotaryEncoderCallback callback) {
         s_restClk = HIGH;
     }
     s_lastDetentPos = rotaryEncoder.readEncoder();
-    serialPrint("Encoder: Ruhepegel DT=" + String(s_restDt) + " CLK=" + String(s_restClk));
+    serialPrintf("Encoder: Ruhepegel DT=%d CLK=%d", (int)s_restDt, (int)s_restClk);
 
     // Knopf beim Start noch gedrückt (Aufwecken per Druck, die Lampe ist nach ~0,35 s bereit): Diesen Druck
     // als „schon behandelt“ markieren. Sonst wertete process_button() das Loslassen als kurzen Klick →

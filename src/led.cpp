@@ -165,7 +165,7 @@ void setAnimationMode(uint8_t mode) {
 }
 
 void setAnimationSpeed(uint16_t speed) {
-    serialPrint("Setting animation speed to " + String(speed));
+    serialPrintf("Setting animation speed to %u", (unsigned)speed);
     ws2812fx.setSpeed(speed);
 }
 
@@ -180,7 +180,7 @@ void setBrightnessLevel(uint8_t level) {
     s_level = level;
     applyColorForLevel();
     uint8_t bv = brightnessMap[level];
-    serialPrint("Setting brightness level to " + String(level) + " (mapped to " + String(bv) + ")");
+    serialPrintf("Setting brightness level to %u (mapped to %u)", (unsigned)level, (unsigned)bv);
 
     if(level == 0) {
         applyBrightness(0);

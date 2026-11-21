@@ -91,7 +91,7 @@ void checkAndApplyColorMode(const FullConfig& config) {
     setLedColors(colorHex, boostHex);
     setAnimationMode(set.animationMode);
     setAnimationSpeed(config.animationSpeed);
-    serialPrint("LED color set to " + modeName + " (Hex: " + String(colorHex, HEX) + ")");
+    serialPrintf("LED color set to %s (Hex: %lx)", modeName.c_str(), (unsigned long)colorHex);
 }
 
 // Prüft ob der Zustand ein Kurzzeit-Alert-Zustand ist

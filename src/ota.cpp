@@ -117,7 +117,7 @@ static void handleDone(AsyncWebServerRequest* request) {
         char msg[52];
         snprintf(msg, sizeof(msg), "OTA failed: %.38s", st->error);
         logEvent(msg);
-        serialPrint(String("OTA fehlgeschlagen: ") + st->error);
+        serialPrintf("OTA fehlgeschlagen: %s", st->error);
         request->send(400, "application/json",
                       String("{\"status\":\"error\",\"message\":\"Update fehlgeschlagen: ") + st->error + "\"}");
         return;

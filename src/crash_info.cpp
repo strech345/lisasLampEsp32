@@ -26,7 +26,7 @@ void initCrashInfo() {
             if(summary->ex_info.mcause < 32 && n > 0 && (size_t)n < sizeof(text))
                 snprintf(text + n, sizeof(text) - n, " cause %lu", (unsigned long)summary->ex_info.mcause);
             saveCrashText(text); // NVS-Schreiben nur nach einem Absturz
-            serialPrint(String("Absturz (Core-Dump): ") + text);
+            serialPrintf("Absturz (Core-Dump): %s", text);
             char ev[52];
             snprintf(ev, sizeof(ev), "Crash: %.15s pc %08lx", summary->exc_task, (unsigned long)summary->exc_pc);
             logEvent(ev);

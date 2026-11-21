@@ -173,6 +173,7 @@ void setUpWebserver(AsyncWebServer& server, const IPAddress& localIP, const std:
     // Alle unbekannten URLs zum Portal weiterleiten
     server.onNotFound([localIPURL](AsyncWebServerRequest* request) {
         request->redirect(localIPURL);
-        serialPrint(String("onnotfound [Host: ") + request->host() + "][URL: " + request->url() + "] -> redirect to " + localIPURL);
+        serialPrintf("onnotfound [Host: %s][URL: %s] -> redirect to %s", request->host().c_str(), request->url().c_str(),
+                     localIPURL.c_str());
     });
 }

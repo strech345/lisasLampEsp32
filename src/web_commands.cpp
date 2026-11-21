@@ -94,7 +94,7 @@ static void applyConfigJson(const char* body) {
     if(!parseConfigJson(String(body), tmp, &error)) {
         // Der Handler hat gegen den Schnappschuss geprüft; inzwischen kann sich der Stand geändert haben
         logEvent("Config update rejected");
-        serialPrint("Config-Auftrag verworfen: " + error);
+        serialPrintf("Config-Auftrag verworfen: %s", error.c_str());
         return;
     }
     tmp.brightnessMode = s_appConfig->brightnessMode;
@@ -114,7 +114,7 @@ static void applySystemJson(const char* body) {
     String error;
     if(!parseSystemConfigJson(String(body), neu, &error)) {
         logEvent("System settings rejected");
-        serialPrint("System-Auftrag verworfen: " + error);
+        serialPrintf("System-Auftrag verworfen: %s", error.c_str());
         return;
     }
     SystemSettings& cur = *s_systemSettings;

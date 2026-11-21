@@ -120,7 +120,7 @@ static void handlePing(AsyncWebServerRequest* request, const String&) {
 }
 
 static void handleRoot(AsyncWebServerRequest* request, const String&) {
-    serialPrint("handleRoot: " + request->url());
+    serialPrintf("handleRoot: %s", request->url().c_str());
 
     const char* indexPath = "/index.html.gzip";
     if(!LittleFS.exists(indexPath)) {
@@ -141,18 +141,18 @@ static void handleRoot(AsyncWebServerRequest* request, const String&) {
 }
 
 static void handlePicoCSS(AsyncWebServerRequest* request, const String&) {
-    serialPrint("handlePicoCSS: " + request->url());
+    serialPrintf("handlePicoCSS: %s", request->url().c_str());
     sendGzipFile(request, "/pico.min.css.gzip", "text/css");
 }
 
 static void handleAppJS(AsyncWebServerRequest* request, const String&) {
-    serialPrint("handleAppJS: " + request->url());
+    serialPrintf("handleAppJS: %s", request->url().c_str());
     sendGzipFile(request, "/app.js.gzip", "application/javascript");
 }
 
 static void handleGetConfig(AsyncWebServerRequest* request, const String&) {
 
-    serialPrint(String("handleGetConfig: ") + request->url());
+    serialPrintf("handleGetConfig: %s", request->url().c_str());
     String jsonResponse = createConfigJson(readConfigSnapshot());
     request->send(200, "application/json", jsonResponse);
 }
@@ -166,7 +166,7 @@ static void sendBusy(AsyncWebServerRequest* request) {
 // Auftrag ab. loop() wendet ihn in Reihenfolge auf den dann aktuellen Stand an (Helligkeit bleibt unverändert).
 static void handleSetConfig(AsyncWebServerRequest* request, const String& body) {
 
-    serialPrint(String("handleSetConfig: ") + request->url());
+    serialPrintf("handleSetConfig: %s", request->url().c_str());
     if(body.isEmpty()) {
         sendError(request, 400, "JSON-Body fehlt.");
         return;
@@ -176,7 +176,7 @@ static void handleSetConfig(AsyncWebServerRequest* request, const String& body) 
     String error;
     if(!parseConfigJson(body, newConfig, &error)) {
         sendError(request, 400, error.c_str());
-        serialPrint("Failed to parse /set_config JSON: " + error);
+        serialPrintf("Failed to parse /set_config JSON: %s", error.c_str());
         return;
     }
 
@@ -189,7 +189,7 @@ static void handleSetConfig(AsyncWebServerRequest* request, const String& body) 
 
 static void handleGetSystemConfig(AsyncWebServerRequest* request, const String&) {
 
-    serialPrint(String("handleGetSystemConfig: ") + request->url());
+    serialPrintf("handleGetSystemConfig: %s", request->url().c_str());
     String jsonResponse = createSystemConfigJson(readSystemSettingsSnapshot());
     request->send(200, "application/json", jsonResponse);
 }
@@ -198,7 +198,7 @@ static void handleGetSystemConfig(AsyncWebServerRequest* request, const String&)
 // Auftrag ab (Anwendung in Reihenfolge in loop()). Der Body wird bewusst nicht geloggt (enthält Passwörter).
 static void handleSetSystemConfig(AsyncWebServerRequest* request, const String& body) {
 
-    serialPrint(String("handleSetSystemConfig: ") + request->url());
+    serialPrintf("handleSetSystemConfig: %s", request->url().c_str());
     if(body.isEmpty()) {
         sendError(request, 400, "JSON-Body fehlt.");
         return;
@@ -208,7 +208,7 @@ static void handleSetSystemConfig(AsyncWebServerRequest* request, const String& 
     String error;
     if(!parseSystemConfigJson(body, newSystemSettings, &error)) {
         sendError(request, 400, error.c_str());
-        serialPrint("Failed to parse /set_system_config JSON: " + error);
+        serialPrintf("Failed to parse /set_system_config JSON: %s", error.c_str());
         return;
     }
 
@@ -265,7 +265,7 @@ static void handleGetEventLog(AsyncWebServerRequest* request, const String&) {
     uint32_t since = 0;
     if(request->hasParam("since"))
         since = (uint32_t)strtoul(request->getParam("since")->value().c_str(), nullptr, 10);
-    serialPrint("handleGetEventLog: since=" + String(since) + " lastSeq=" + String(eventLogNewestSeq()));
+    serialPrintf("handleGetEventLog: since=%lu lastSeq=%lu", (unsigned long)since, (unsigned long)eventLogNewestSeq());
     sendEventLog(request, since);
 }
 

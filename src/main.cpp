@@ -62,7 +62,7 @@ static bool applyWakeupReason() {
         serialPrint("Wakeup: Timer");
         return true;
     default:
-        serialPrint("Start ohne Deep Sleep (Grund " + String(reason) + ")");
+        serialPrintf("Start ohne Deep Sleep (Grund %d)", (int)reason);
         return false;
     }
 }
@@ -89,7 +89,7 @@ void setup() {
     setStatusLedEnabled(systemSettings.statusLedEnabled);
     checkAndApplyColorMode(appConfig);
     setBrightnessLevel(timerWakeup ? 0 : appConfig.brightnessMode);
-    serialPrint("Licht gesetzt nach " + String(millis()) + " ms");
+    serialPrintf("Licht gesetzt nach %lu ms", (unsigned long)millis());
 
     // --- Uhr und RTC-Quarz ---
     initClock(); // Zeitzone + Uhrzeit aus NVS, vor den Weckern
@@ -134,7 +134,7 @@ void setup() {
     enableLoopWDT();
 
     logEvent("Boot");
-    serialPrint("Initialized nach " + String(millis()) + " ms");
+    serialPrintf("Initialized nach %lu ms", (unsigned long)millis());
 }
 
 // Hauptschleife — läuft dauerhaft nach setup()

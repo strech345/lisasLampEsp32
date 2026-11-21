@@ -31,7 +31,7 @@ static bool probeCrystal() {
     delay(300);                 // Quarz braucht ~200–300 ms zum Einschwingen
     uint32_t cal = rtc_clk_cal(RTC_CAL_32K_XTAL, 1000);
     s_measuredFreqHz = calcFreqFromCal(cal);
-    serialPrint("RTC: Kalibrierung cal=" + String(cal) + ", freq=" + String(s_measuredFreqHz) + " Hz");
+    serialPrintf("RTC: Kalibrierung cal=%lu, freq=%lu Hz", (unsigned long)cal, (unsigned long)s_measuredFreqHz);
     return cal > 0 && s_measuredFreqHz >= 32000 && s_measuredFreqHz <= 33000;
 }
 
@@ -41,7 +41,7 @@ static bool probeCrystal() {
 // Schreibt in den Flash nur, wenn sich rtcCrystalAvailable geändert hat.
 void initRtcCrystal(SystemSettings* settings, bool fromDeepSleep) {
     g_settings = settings;
-    serialPrint("RTC-Takt beim Start: " + String(rtc_clk_slow_freq_get_hz()) + " Hz");
+    serialPrintf("RTC-Takt beim Start: %lu Hz", (unsigned long)rtc_clk_slow_freq_get_hz());
     const bool previousAvailable = settings->rtcCrystalAvailable; // Stand vor diesem Boot
 
     if(!settings->rtcCrystalEnabled) {
@@ -66,7 +66,7 @@ void initRtcCrystal(SystemSettings* settings, bool fromDeepSleep) {
         rtc_clk_slow_freq_set(RTC_SLOW_FREQ_32K_XTAL);
 #endif
         logEvent("RTC: 32 kHz crystal active");
-        serialPrint("RTC: 32 kHz crystal active (" + String(s_measuredFreqHz) + " Hz)");
+        serialPrintf("RTC: 32 kHz crystal active (%lu Hz)", (unsigned long)s_measuredFreqHz);
     } else {
         // Quarz fehlt oder schwingt nicht → sicher auf RC-Oszillator zurückfallen
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)

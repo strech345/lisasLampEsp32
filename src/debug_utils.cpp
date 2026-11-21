@@ -4,6 +4,7 @@
 #include "debug_utils.h"
 #include <Arduino.h>
 #include <HWCDC.h>
+#include <stdarg.h>
 
 // DEBUG kommt aus den build_flags in platformio.ini (-DDEBUG)
 
@@ -23,6 +24,42 @@ void serialPrint(const String& text) {
         s_usbSerial.println(text);
     else
         Serial.println(text);
+#endif
+}
+
+// Feste Texte: wie oben, nur ohne Umweg über String
+void serialPrint(const char* text) {
+#ifdef DEBUG
+    if(!s_serialEnabled)
+        return;
+    if(s_useUsb)
+        s_usbSerial.println(text);
+    else
+        Serial.println(text);
+#endif
+}
+
+// Formatiert erst, wenn die Ausgabe wirklich stattfindet (Stack-Puffer, kein Heap)
+void serialPrintf(const char* fmt, ...) {
+#ifdef DEBUG
+    if(!s_serialEnabled)
+        return;
+    char buf[SERIAL_PRINTF_BUF];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, args);
+    va_end(args);
+    serialPrint(static_cast<const char*>(buf));
+#else
+    (void)fmt;
+#endif
+}
+
+bool serialLogActive() {
+#ifdef DEBUG
+    return s_serialEnabled;
+#else
+    return false;
 #endif
 }
 

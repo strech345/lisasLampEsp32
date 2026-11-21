@@ -51,10 +51,10 @@ static bool saveStruct(const char* key, const T& data) {
     size_t written = preferences.putBytes(key, &data, sizeof(T));
     preferences.end();
     if(written == sizeof(T)) {
-        serialPrint(String(key) + " saved successfully");
+        serialPrintf("%s saved successfully", key);
         return true;
     }
-    serialPrint(String(key) + " save failed, bytes written: " + String(written));
+    serialPrintf("%s save failed, bytes written: %u", key, (unsigned)written);
     return false;
 }
 
@@ -106,7 +106,7 @@ static bool loadFullConfig(FullConfig& config) {
         serialPrint("FullConfig loaded successfully!");
         return true;
     } else {
-        serialPrint("Failed to load FullConfig. Bytes read: " + String(bytesRead));
+        serialPrintf("Failed to load FullConfig. Bytes read: %u", (unsigned)bytesRead);
         return false;
     }
 }
@@ -238,7 +238,7 @@ static bool loadSystemSettings(SystemSettings& settings) {
         serialPrint("SystemSettings loaded successfully!");
         return true;
     } else {
-        serialPrint("Failed to load SystemSettings. Bytes read: " + String(bytesRead));
+        serialPrintf("Failed to load SystemSettings. Bytes read: %u", (unsigned)bytesRead);
         memset(&settings, 0, sizeof(SystemSettings));
         return false;
     }
