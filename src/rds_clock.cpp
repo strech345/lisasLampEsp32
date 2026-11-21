@@ -250,9 +250,10 @@ static uint16_t nextChannel(uint16_t ch) {
     return ch;
 }
 
-// Speichert den aktuellen Kanal in SystemSettings damit beim nächsten Start direkt dort begonnen wird
+// Speichert den aktuellen Kanal in SystemSettings damit beim nächsten Start direkt dort begonnen wird.
+// Unveränderter Kanal (Normalfall: derselbe Sender wie letztes Mal) → kein NVS-Schreibvorgang.
 static void saveChannel(uint16_t ch) {
-    if (g_settings == nullptr) return;
+    if (g_settings == nullptr || g_settings->rdsLastChannel == ch) return;
     const_cast<SystemSettings*>(g_settings)->rdsLastChannel = ch;
     saveSystemSettings(*g_settings);
 }

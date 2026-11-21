@@ -62,6 +62,7 @@ static unsigned long s_wifiRestartAt = 0;  // WLAN-Neustart nach Netzwerkeinstel
 static bool s_restartAp = false;           // … davon Hotspot betroffen (Name/Passwort geändert)
 static bool s_restartSta = false;          // … davon Heimnetz betroffen (externe WLANs geändert)
 static unsigned long s_restartAt = 0;      // ESP.restart() (ggf. mit vorherigem Werksreset)
+static bool s_settingsDirty = false;       // SystemSettings geändert, am Ende von processWebCommands() speichern
 static bool s_factoryResetOnRestart = false;
 static const unsigned long DEFERRED_ACTION_DELAY_MS = 500;
 
@@ -137,7 +138,7 @@ static void applySystemJson(const char* body) {
     memcpy(cur.lampName, neu.lampName, sizeof(cur.lampName));
     cur.celebrationCount = neu.celebrationCount;
     memcpy(cur.celebrations, neu.celebrations, sizeof(cur.celebrations));
-    saveSystemSettings(cur);
+    s_settingsDirty = true; // gespeichert wird einmal am Ende von processWebCommands()
     // Kein grünes Aufblitzen: die Oberfläche speichert bei jeder Feldänderung
     if(apChanged || staChanged) {
         s_restartAp |= apChanged;
@@ -247,29 +248,29 @@ void processWebCommands() {
         // Reine Flag-Änderungen: nur Flag setzen + speichern, kein WLAN-Neustart, kein Alert
         if(cmd.hasWarnings) {
             s_systemSettings->warningsEnabled = cmd.warnings;
-            saveSystemSettings(*s_systemSettings);
+            s_settingsDirty = true;
             logEvent(cmd.warnings ? "Warnings enabled" : "Warnings disabled");
         }
         if(cmd.hasDeepSleep) {
             s_systemSettings->deepSleepEnabled = cmd.deepSleep;
-            saveSystemSettings(*s_systemSettings);
+            s_settingsDirty = true;
             logEvent(cmd.deepSleep ? "Deep sleep enabled" : "Deep sleep disabled");
         }
         if(cmd.hasTsf) {
             s_systemSettings->tsfFallbackEnabled = cmd.tsf;
-            saveSystemSettings(*s_systemSettings);
+            s_settingsDirty = true;
             logEvent(cmd.tsf ? "TSF fallback enabled" : "TSF fallback disabled");
         }
         if(cmd.hasRds) {
             s_systemSettings->rdsClockEnabled = cmd.rds;
-            saveSystemSettings(*s_systemSettings);
+            s_settingsDirty = true;
             logEvent(cmd.rds ? "RDS clock enabled" : "RDS clock disabled");
         }
         if(cmd.hasLedCount) {
             // LED-Anzahl sofort anwenden und speichern
             setLedCount(cmd.ledCount);
             s_systemSettings->ledCount = cmd.ledCount;
-            saveSystemSettings(*s_systemSettings);
+            s_settingsDirty = true;
             char buf[40];
             snprintf(buf, sizeof(buf), "LED count: %u", cmd.ledCount);
             logEvent(buf);
@@ -287,13 +288,13 @@ void processWebCommands() {
             setStatusLedEnabled(s_systemSettings->statusLedEnabled);
             setSerialLogging(s_systemSettings->serialLogEnabled, s_systemSettings->logToUsb);
             setEventLogEnabled(s_systemSettings->eventLogEnabled);
-            saveSystemSettings(*s_systemSettings);
+            s_settingsDirty = true;
             logEvent("Debug settings changed");
         }
         if(cmd.hasRtc) {
             // Taktquelle ist nur beim Boot umschaltbar → speichern und verzögert neu starten
             s_systemSettings->rtcCrystalEnabled = cmd.rtc;
-            saveSystemSettings(*s_systemSettings);
+            s_settingsDirty = true;
             logEvent("RTC: setting changed, restarting");
             cmd.restart = true;
         }
@@ -310,6 +311,13 @@ void processWebCommands() {
             s_restartAt = millis() + DEFERRED_ACTION_DELAY_MS;
             if(s_restartAt == 0) s_restartAt = 1;
         }
+    }
+
+    // Alle Änderungen dieses Durchlaufs mit EINEM Schreibvorgang sichern (NVS-Schreiben blockiert loop()
+    // jeweils einige ms; mehrere Schalter in einem Durchlauf würden sonst mehrfach komplett geschrieben)
+    if(s_settingsDirty) {
+        s_settingsDirty = false;
+        saveSystemSettings(*s_systemSettings);
     }
 
     // --- Verzögerte Aktionen ---
