@@ -29,11 +29,11 @@ Bedingungen auf oder bremst Erweiterungen) · 🟢 niedrig (Randfall, Aufräumen
 | 7 | ~~Webhandler lesen globalen Zustand ohne Sperre~~ erledigt | 🟠 | ✅ | M |
 | 8 | ~~I²C- und WLAN-Treiberaufrufe aus dem Webserver-Task~~ erledigt | 🟠 | ✅ | S |
 | 9 | ~~Kein Watchdog für `loop()`~~ erledigt (Mutex-Wartezeiten weiter unbegrenzt) | 🟠 | ✅ | S |
-| 10 | RDS-Uhr und Deep Sleep passen nicht zusammen | 🟠 | ✅ | M |
-| 11 | Warnung „Zeit veraltet“ geht mit jedem Deep Sleep verloren | 🟠 | ✅ | S |
-| 12 | Werksreset per BOOT-Taste schon nach 1 s | 🟠 | ✅ | S |
-| 13 | Ereignisprotokoll als ein großer String (Heap-Spitze) | 🟠 | ✅ | M |
-| 14 | Polling statt Push — skaliert schlecht mit mehreren Clients | 🟠 | ✅ | L |
+| 10 | ~~RDS-Uhr und Deep Sleep passen nicht zusammen~~ erledigt | 🟠 | ✅ | M |
+| 11 | ~~Warnung „Zeit veraltet“ geht mit jedem Deep Sleep verloren~~ erledigt | 🟠 | ✅ | S |
+| 12 | ~~Werksreset per BOOT-Taste schon nach 1 s~~ erledigt | 🟠 | ✅ | S |
+| 13 | ~~Ereignisprotokoll als ein großer String (Heap-Spitze)~~ erledigt | 🟠 | ✅ | M |
+| 14 | ~~Polling statt Push — skaliert schlecht mit mehreren Clients~~ erledigt (Systemmonitor pollt weiter) | 🟠 | ✅ | L |
 | 15 | Kein OTA, UI und Firmware getrennt geflasht, keine Versionsprüfung | 🟠 | ✅ | M–L |
 | 16 | Keine Absturzdiagnose über Neustarts hinweg | 🟠 | ✅ | M |
 | 17 | Keine automatischen Tests / CI | 🟠 | ✅ | M–L |
