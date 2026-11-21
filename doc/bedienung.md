@@ -182,7 +182,8 @@ USB-Logs gibt es nur, solange die Lampe wach ist: Im Deep Sleep ist der USB-Ansc
 | Druck | Wirkung |
 |---|---|
 | kurz | ohne Funktion |
-| **lang (≥ 1 s)** | **Werksreset**: alle Einstellungen auf Standard, danach Neustart |
+| gehalten ab 2 s | Countdown: die Lampe blinkt rot (jede Sekunde, ab 7 s schneller) — Loslassen bricht ab |
+| **10 s gehalten** | **Werksreset**: alle Einstellungen auf Standard, danach Neustart |
 
 Nach dem Werksreset gelten die Standard-Zugangsdaten (Hotspot `Lizas-Lamp`, Passwort aus
 `include/secrets.h` bzw. `Erdmaennchen`). Farbe, Wecker und WLAN-Daten sind zurückgesetzt.

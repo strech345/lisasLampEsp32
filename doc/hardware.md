@@ -46,7 +46,7 @@ Stromversorgung der Peripherie:
 | 6 | `PIN_RDS_SCL` | I²C SCL | RDA5807M | OUT | 4,7 kΩ Pullup auf 3V3 empfohlen |
 | 7 | `PIN_RDS_POWER` | Modul-Strom | RDA5807M | OUT | HIGH = an, LOW = stromlos |
 | 8 | `PIN_STATUS_LED` | Status-LED | Onboard (blau) | OUT | invertiert (LOW = an) |
-| 9 | `PIN_BOOT_BUTTON` | Boot-Taster | Onboard | IN | gedrückt = LOW; 1 s halten = Werksreset |
+| 9 | `PIN_BOOT_BUTTON` | Boot-Taster | Onboard | IN | gedrückt = LOW; 10 s halten = Werksreset (rot blinkender Countdown) |
 | 10 | `PIN_LED_STRIP` | LED-Daten | WS2812B GRBW (Anzahl einstellbar, Standard 4) | OUT | 300–500 Ω Serienwiderstand empfohlen |
 | 18 | — | USB D− | USB-JTAG | BIDIR | Aufspielen + USB-Log; im Deep Sleep abgeschaltet · **Reserve-Pin**, siehe unten |
 | 19 | — | USB D+ | USB-JTAG | BIDIR | Aufspielen + USB-Log; im Deep Sleep abgeschaltet · **Reserve-Pin**, siehe unten |

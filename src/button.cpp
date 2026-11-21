@@ -14,6 +14,7 @@
 #include "event_log.h"
 #include "debug_utils.h"
 #include "wifi_controller.h"
+#include "web_commands.h"
 
 static FullConfig* s_appConfig = nullptr;
 static LampState* s_lampState = nullptr;
@@ -25,7 +26,12 @@ static WiFiTestTracker* s_wifiTracker = nullptr;
 
 const unsigned long shortPressAfterMiliseconds = 50;   // kürzer = Prellen, kein Klick
 const unsigned long shortPressMaxMs = 500;             // länger gehalten = kein Klick (bis 2 s: gar nichts)
-const unsigned long longPressAfterMiliseconds = 1000;      // Boot-Taste: Werksreset
+// Boot-Taste: Werksreset erst nach 10 s Halten — ein versehentlicher Druck (Gehäuse, beim Anstecken) darf
+// nicht alle Einstellungen inkl. WLAN löschen. Ab 2 s blinkt die Lampe rot als Countdown, ab 7 s schneller;
+// Loslassen vorher bricht ab.
+const unsigned long longPressAfterMiliseconds = 10000;
+const unsigned long bootCountdownStartMs = 2000; // ab hier rotes Blinken
+const unsigned long bootCountdownFastMs = 7000;  // ab hier schnelles Blinken (gleich ist es so weit)
 const unsigned long rotaryLongPressMs = 2000;              // Drehknopf: Hotspot (nur ohne Drehen)
 
 // Wurde während des aktuellen Drückens am Drehknopf gedreht? (Set-Wechsel → kein kurzer/langer Druck)
@@ -115,15 +121,12 @@ void myRotaryEncoderCallback(RotaryEncoderEventType eventType, int16_t value) {
         serialPrint("ShortBootClick Event!");
         break;
     case RotaryEncoderEventType::LongBootClick:
-        // Langer Boot-Druck: Werkszustand wiederherstellen und neu starten
+        // Boot-Taste 10 s gehalten: Werksreset über denselben verzögerten Weg wie /factory_reset
+        // (web_commands.cpp: Einstellungen zurücksetzen, Neustart nach ~500 ms) — kein delay() in loop()
         serialPrint("LongBootClick Event!");
-        logEvent("Factory reset triggered");
-        serialPrint("Resetting configuration to defaults...");
-        resetFullConfig();
-        resetSystemSettings();
-        serialPrint("Configuration reset. Restarting ESP...");
-        delay(1000);
-        ESP.restart();
+        logEvent("Factory reset (BOOT button)");
+        startAlert(ALERT_ERROR, 2000); // rot bis zum Neustart
+        queueWebCommand(STATE_CHANGE_FACTORY_RESET, nullptr);
         break;
     }
 }
@@ -207,10 +210,26 @@ void handle_rotary_button(unsigned long currentMillis) {
                    RotaryEncoderEventType::LongClick, currentMillis, rotaryLongPressMs, &s_rotatedWhileHeld);
 }
 
+// Boot-Taste: kurzer Druck (ohne Funktion) und Werksreset nach 10 s; während des Haltens rotes Blinken
+// als Countdown (ab 2 s jede Sekunde, ab 7 s viermal pro Sekunde)
 void handle_boot_button(unsigned long currentMillis) {
     static LampButtonState bootState;
-    process_button(digitalRead(PIN_BOOT_BUTTON) == LOW, bootState, RotaryEncoderEventType::ShortBootClick,
-                   RotaryEncoderEventType::LongBootClick, currentMillis, longPressAfterMiliseconds);
+    static unsigned long lastBlinkMs = 0;
+    bool down = digitalRead(PIN_BOOT_BUTTON) == LOW;
+    if(down && bootState.wasButtonDown && !bootState.longPressHandled) {
+        unsigned long held = currentMillis - bootState.lastTimeButtonDown;
+        if(held >= bootCountdownStartMs) {
+            unsigned long interval = held >= bootCountdownFastMs ? 250 : 1000;
+            if(currentMillis - lastBlinkMs >= interval) {
+                lastBlinkMs = currentMillis;
+                flashLeds(0x00FF0000, 120); // rot
+                if(held < bootCountdownStartMs + 50)
+                    logEvent("BOOT held: factory reset countdown");
+            }
+        }
+    }
+    process_button(down, bootState, RotaryEncoderEventType::ShortBootClick, RotaryEncoderEventType::LongBootClick,
+                   currentMillis, longPressAfterMiliseconds);
 }
 
 // Wertet Drehungen rastungsgenau aus: Erst wenn der Knopf wieder in einer Rastung steht (beide Pins
