@@ -31,7 +31,7 @@ geänderter Hotspot-Name/-Passwort → `restartAccessPoint()` (nur wenn er läuf
 |---|---|
 | Hotspot-IP | `4.3.2.1` (öffentlicher Bereich, Samsung-Geräte akzeptieren sonst das Captive Portal nicht) |
 | Max. Geräte im Hotspot | 4 |
-| Sendeleistung / Bandbreite | 17 dBm für Hotspot **und** Heimnetz (`WIFI_TX_POWER`, in `startAccessPoint()` und `beginSta()`) / HT40, WLAN-Schlafmodus aus (aus Messungen ermittelt). Mit der Standardleistung scheitert die Anmeldung am Router mit Grund 2 (Anmeldung abgelaufen) |
+| Sendeleistung / Bandbreite | 17 dBm für Hotspot **und** Heimnetz (`WIFI_TX_POWER`, in `startAccessPoint()` und `beginSta()`) / HT40, WLAN-Schlafmodus aus (aus Messungen ermittelt). Mit der Standardleistung scheitert die Anmeldung am Router mit Grund 2 (Anmeldung abgelaufen). CPU-Takt fest 160 MHz: mit 80 MHz war die Weboberfläche nach jeder Einwahl in den Hotspot erst nach 10–20 s erreichbar (Paketverlust; Begründung und Entscheidung in [hardware.md](hardware.md#cpu-takt-fest-160-mhz)) |
 | Kanal | beim Einschalten der beste aus 1/6/11 per Scan; im RTC-Speicher gemerkt → nach Deep Sleep kein Scan |
 | Standard-Zugangsdaten | aus `include/secrets.h` (siehe [README](../README.md)) |
 

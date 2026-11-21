@@ -86,6 +86,26 @@ Noch nicht belegt. Beide lassen sich als normale GPIOs nutzen, wenn die Pins kna
 
 ---
 
+## CPU-Takt: fest 160 MHz
+
+Der Takt steht fest in `platformio.ini` (`board_build.f_cpu = 160000000L`) und wird zur Laufzeit
+nicht geändert. Der Systemmonitor zeigt ihn unter **System → CPU-Takt** (`cpuMhz` in `/get_system_info`).
+
+- **Warum nicht 80 MHz:** Damit verlor der Hotspot nach jeder Einwahl 10–20 s lang ICMP-/TCP-Pakete,
+  die Weboberfläche lud erst danach – auch am Handy. Mit 160 MHz ist sie nach 0,1–0,5 s erreichbar
+  (Messung mit dem Test-Adapter, [testrig.md](testrig.md); `test_wlan` erlaubt höchstens 5 s).
+- **Warum kein Umschalten (Entscheidung Nov. 2026):**
+  - *Automatisch nach Last* (ESP-IDF-Energieverwaltung) bräuchte `CONFIG_PM_ENABLE`, das im
+    vorkompilierten Arduino-Core aus ist – eigene Framework-Builds und neue Tests von LED-Timing,
+    UART, Encoder und WLAN wären nötig.
+  - *Selbst nach gemessener CPU-Last* käme zu spät: Der Engpass ist eine kurze Spitze direkt nach
+    der Einwahl.
+  - *Nach WLAN-Zustand* (160 MHz nur mit WLAN) wäre einfach, spart aber nur einige mA – gegenüber den
+    LEDs vernachlässigbar, im Deep Sleep spielt der Takt keine Rolle, und die Lampe hängt am Netzteil.
+- Wird der Takt doch einmal geändert: danach `rig test test_wlan` laufen lassen.
+
+---
+
 ## Encoder (KY-040)
 
 - 4 Signalwechsel pro Rastung (voller Quadratur-Zyklus), in der Rastung sind DT und CLK beide HIGH.
