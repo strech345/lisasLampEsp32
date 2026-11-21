@@ -13,6 +13,7 @@
 #include "system_utils.h"
 #include "store.h"
 #include "rtc_crystal.h"
+#include "rds_clock.h"
 
 // Genauigkeit des RTC-Takts in ppm (parts per million), relativ zur Schlafdauer.
 // Interner RC-Oszillator (Super Mini hat standardmäßig keinen Quarz): ca. 5 % Toleranz laut
@@ -77,6 +78,10 @@ void checkToGoSleep() {
         return;
 
     if(isWiFiActive())
+        return;
+
+    // Laufender RDS-Abgleich (Sender suchen, auf Uhrzeitpaket warten) — höchstens 3 min pro Wachphase
+    if(isRdsBusy())
         return;
 
     // Standardmäßig bis zum nächsten Zeitabgleich schlafen (nach dem Aufwachen startet setup() den

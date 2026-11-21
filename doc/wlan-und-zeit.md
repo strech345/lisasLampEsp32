@@ -186,6 +186,12 @@ DONE       → Modul aus; nach 24 h erneuter Abgleich
 NO_SIGNAL  → Modul aus; nach 1 h neuer Versuch
 ```
 
+- **Deep Sleep:** Ein laufender Abgleich hält die Lampe höchstens **3 min pro Wachphase** wach
+  (`isRdsBusy()` in `checkToGoSleep()`). Danach darf sie schlafen; der Bandscan macht nach dem Aufwachen
+  am gemerkten Kanal weiter (`s_resumeCh`). Der Zeitplan (nächster Versuch nach 24 h bzw. 1 h) liegt als
+  Unix-Zeit im RTC-Speicher (`s_nextAttemptAt`) und gilt damit auch über den Deep Sleep hinweg. Ohne
+  gültige Uhrzeit wird sofort versucht.
+
 - Beim Einschalten (nicht nach Deep Sleep) wird das Modul kurz eingeschaltet und per I²C angefragt.
   Antwortet es nicht, läuft RDS nicht und der Schalter in der Weboberfläche ist gesperrt.
 - Läuft nur ohne NTP und ohne externe WLAN-Verbindung; pausiert im APSTA-Modus.

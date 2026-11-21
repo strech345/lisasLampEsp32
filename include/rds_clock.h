@@ -11,6 +11,9 @@
 void initRdsClock(const SystemSettings* settings, WiFiTestTracker* tracker, bool fromDeepSleep);
 // Muss in loop() aufgerufen werden: steuert die RDS-Zustandsmaschine (Ein/Aus, Scan, Lock, Zeitsetzung)
 void rdsClockLoop();
+// true, solange ein RDS-Abgleich läuft — höchstens 3 min pro Wachphase. Der Deep Sleep wartet darauf;
+// danach darf die Lampe schlafen, der Scan macht nach dem Aufwachen am gemerkten Kanal weiter.
+bool isRdsBusy();
 // Gibt den aktuellen RDS-Status (Kanal, RSSI, Zustand, letzte Synchronisation) als JSON zurück
 String getRdsStatusJson();
 

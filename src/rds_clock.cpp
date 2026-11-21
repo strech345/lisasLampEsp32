@@ -60,16 +60,60 @@ static unsigned long g_idleSinceMs = 0;
 static volatile uint8_t g_lastRssi = 0;
 
 // Modul vorhanden? Beim Einschalten per I2C geprüft; im RTC-Speicher, übersteht so den Deep Sleep
-RTC_DATA_ATTR static bool s_modulePresent = false; // Zeitpunkt des Wechsels nach DONE/NO_SIGNAL
+RTC_DATA_ATTR static bool s_modulePresent = false;
 
 #define RDS_RETRY_NO_SIGNAL_MS (60UL * 60UL * 1000UL)       // nach "kein Signal": in 1 h erneut versuchen
 #define RDS_RESYNC_AFTER_DONE_MS (24UL * 60UL * 60UL * 1000UL) // nach Erfolg: nach 24 h neu abgleichen
+// So lange hält ein laufender RDS-Abgleich die Lampe pro Wachphase vom Deep Sleep ab (isRdsBusy). Danach
+// darf sie schlafen; der Scan macht nach dem Aufwachen am gemerkten Kanal weiter (s_resumeCh).
+#define RDS_WAKE_BUDGET_MS (3UL * 60UL * 1000UL)
+#define MIN_VALID_EPOCH 1577836800L // 2020-01-01: davor gilt die Uhr als unbekannt
+
+// Zeitplan im RTC-Speicher (übersteht den Deep Sleep — jedes Aufwachen ist ein Neustart, millis() beginnt
+// bei 0): Ohne ihn startete RDS bei jedem Aufwachen neu und würde nach wenigen Sekunden vom Deep Sleep
+// abgebrochen.
+RTC_DATA_ATTR static time_t s_nextAttemptAt = 0;   // nächster Versuch (Unix-Sekunden); 0 = sofort
+RTC_DATA_ATTR static uint16_t s_resumeCh = 0;      // unterbrochener Scan: hier weitermachen; 0 = keiner
+RTC_DATA_ATTR static uint16_t s_resumeStartCh = 0; // … und dessen Startkanal (Ende des Bandscans erkennen)
+
+static unsigned long g_activeSinceMs = 0; // Beginn des Abgleichs in dieser Wachphase (für das Budget)
+
+// true, wenn die Systemuhr plausibel ist (dann gelten die Unix-Zeitpunkte im RTC-Speicher)
+static bool timeValid() {
+    return time(nullptr) >= MIN_VALID_EPOCH;
+}
 
 // Wechselt in einen Ruhezustand (DONE/NO_SIGNAL): Modul aus, Zeitpunkt für den nächsten Versuch merken
+// (in dieser Wachphase per millis(), über Deep Sleep hinweg als Unix-Zeit), Bandscan abgeschlossen
 static void enterIdle(RdsState state) {
     digitalWrite(PIN_RDS_POWER, LOW);
     g_state = state;
     g_idleSinceMs = millis();
+    unsigned long waitMs = state == RDS_STATE_DONE ? RDS_RESYNC_AFTER_DONE_MS : RDS_RETRY_NO_SIGNAL_MS;
+    s_nextAttemptAt = timeValid() ? time(nullptr) + (time_t)(waitMs / 1000UL) : 0;
+    s_resumeCh = 0;
+}
+
+// Merkt sich den aktuellen Kanal für die Fortsetzung nach einem Deep Sleep
+static void rememberScanPosition() {
+    s_resumeCh = g_currentCh;
+    s_resumeStartCh = g_scanStartCh;
+}
+
+// Ist ein neuer Versuch fällig? Mit gültiger Uhr nach dem Zeitplan im RTC-Speicher, sonst (ohne Uhrzeit
+// ist RDS am nützlichsten) sofort — in einem Ruhezustand aber frühestens nach der Wartezeit dieser Wachphase.
+static bool attemptDue(bool fromIdle) {
+    if(timeValid() && s_nextAttemptAt != 0)
+        return time(nullptr) >= s_nextAttemptAt;
+    if(!fromIdle)
+        return true;
+    unsigned long waitMs = g_state == RDS_STATE_DONE ? RDS_RESYNC_AFTER_DONE_MS : RDS_RETRY_NO_SIGNAL_MS;
+    return millis() - g_idleSinceMs >= waitMs;
+}
+
+bool isRdsBusy() {
+    bool active = g_state == RDS_STATE_POWERING || g_state == RDS_STATE_TUNING || g_state == RDS_STATE_LOCKED;
+    return active && millis() - g_activeSinceMs < RDS_WAKE_BUDGET_MS;
 }
 
 // Schreibt ein 16-Bit-Register des RDA5807M per I2C (Big-Endian)
@@ -265,10 +309,12 @@ void rdsClockLoop() {
 
     switch (g_state) {
     case RDS_STATE_OFF:
+        if (!attemptDue(false)) break; // Zeitplan aus dem RTC-Speicher (z. B. nach Erfolg erst in 24 h)
         digitalWrite(PIN_RDS_POWER, HIGH);
         g_stateMs = millis();
+        g_activeSinceMs = g_stateMs;
         g_state = RDS_STATE_POWERING;
-        logEvent("RDS: scan started");
+        logEvent(s_resumeCh ? "RDS: scan resumed" : "RDS: scan started");
         break;
 
     case RDS_STATE_POWERING:
@@ -278,10 +324,17 @@ void rdsClockLoop() {
             enterIdle(RDS_STATE_NO_SIGNAL);
             break;
         }
-        g_currentCh = (g_settings->rdsLastChannel > 0)
-                      ? g_settings->rdsLastChannel
-                      : FM_START_10KHZ;
-        g_scanStartCh = g_currentCh;
+        if (s_resumeCh != 0) {
+            // Vor dem Deep Sleep unterbrochener Bandscan: am gemerkten Kanal weitermachen
+            g_currentCh = s_resumeCh;
+            g_scanStartCh = s_resumeStartCh;
+        } else {
+            g_currentCh = (g_settings->rdsLastChannel > 0)
+                          ? g_settings->rdsLastChannel
+                          : FM_START_10KHZ;
+            g_scanStartCh = g_currentCh;
+        }
+        rememberScanPosition();
         chipTune(g_currentCh);
         resetCtPlausibility(); // neuer Kanal: altes CT-Paket verwerfen
         g_stateMs = millis();
@@ -306,6 +359,7 @@ void rdsClockLoop() {
                 logEvent("RDS: no signal found");
             } else {
                 g_currentCh = next;
+                rememberScanPosition();
                 chipTune(g_currentCh);
                 resetCtPlausibility(); // neuer Kanal: altes CT-Paket verwerfen
                 g_stateMs = millis();
@@ -337,6 +391,7 @@ void rdsClockLoop() {
                 logEvent("RDS: no signal found");
             } else {
                 g_currentCh = next;
+                rememberScanPosition();
                 chipTune(g_currentCh);
                 resetCtPlausibility(); // neuer Kanal: altes CT-Paket verwerfen
                 g_stateMs = millis();
@@ -348,11 +403,11 @@ void rdsClockLoop() {
 
     case RDS_STATE_DONE:
         // Erneut abgleichen, damit die Uhr bei dauerhaft wacher Lampe ohne WLAN nicht wegdriftet
-        if (millis() - g_idleSinceMs >= RDS_RESYNC_AFTER_DONE_MS) g_state = RDS_STATE_OFF;
+        if (attemptDue(true)) g_state = RDS_STATE_OFF;
         break;
     case RDS_STATE_NO_SIGNAL:
         // Später erneut versuchen (Empfang kann sich ändern)
-        if (millis() - g_idleSinceMs >= RDS_RETRY_NO_SIGNAL_MS) g_state = RDS_STATE_OFF;
+        if (attemptDue(true)) g_state = RDS_STATE_OFF;
         break;
     }
 }
