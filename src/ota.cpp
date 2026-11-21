@@ -5,6 +5,7 @@
 // stabilen Phase bestätigt. Startet sie vorher neu (Absturz, Watchdog), nimmt der Bootloader die alte Version.
 #include "ota.h"
 #include <Update.h>
+#include <LittleFS.h>
 #include <esp_attr.h>
 #include <esp_ota_ops.h>
 #include "captive_portal.h"
@@ -34,6 +35,23 @@ struct OtaState {
 static volatile bool s_busy = false; // ein Update läuft
 static volatile unsigned long s_lastChunkMs = 0; // letztes empfangenes Stück (abgebrochene Uploads erkennen)
 #define OTA_STALE_MS 20000 // so lange ohne neues Stück → Upload gilt als abgebrochen
+// Dateisystem während eines Oberflächen-Updates ausgehängt (seine Partition wird gerade überschrieben).
+// LittleFS benutzt nur der async_tcp-Task (Datei-Routen, Systemmonitor) — derselbe Task wie der Upload,
+// daher kein gleichzeitiger Zugriff beim Aus- und Einhängen.
+static volatile bool s_fsUnmounted = false;
+
+bool fsAvailable() {
+    return !s_fsUnmounted;
+}
+
+// Hängt das Dateisystem nach einem gescheiterten/abgebrochenen Oberflächen-Update wieder ein
+static void remountFs() {
+    if(!s_fsUnmounted)
+        return;
+    if(!LittleFS.begin())
+        serialPrint("OTA: LittleFS lässt sich nicht wieder einhängen");
+    s_fsUnmounted = false;
+}
 
 // Überschreibt die schwache Funktion der Arduino-Core: Die neue Firmware NICHT schon vor setup() als gültig
 // markieren — das übernimmt otaConfirmIfPending() nach dem Probelauf
@@ -109,6 +127,7 @@ static void handleUpload(AsyncWebServerRequest* request, const String& filename,
             return;
         }
         s_busy = false; // ggf. Rest eines abgerissenen Uploads (Verbindung weg, handleDone nie aufgerufen)
+        remountFs();    // dito, falls dieser Rest ein Oberflächen-Update war
         bool fs = request->hasParam("target") && request->getParam("target")->value() == "fs";
         // Dateisystem-Image darf keine Firmware sein (Firmware beginnt mit 0xE9; die App-Partition prüft das selbst)
         if(fs && len > 0 && data[0] == 0xE9) {
@@ -117,8 +136,13 @@ static void handleUpload(AsyncWebServerRequest* request, const String& filename,
         }
         if(Update.isRunning())
             Update.abort(); // Rest eines abgebrochenen Uploads
+        if(fs) {
+            LittleFS.end(); // nicht eingehängt lassen, während die Partition überschrieben wird
+            s_fsUnmounted = true;
+        }
         if(!Update.begin(UPDATE_SIZE_UNKNOWN, fs ? U_SPIFFS : U_FLASH)) {
             fail(st, Update.errorString());
+            remountFs();
             return;
         }
         s_busy = true;
@@ -138,13 +162,16 @@ static void handleUpload(AsyncWebServerRequest* request, const String& filename,
         fail(st, Update.errorString());
         Update.abort();
         s_busy = false;
+        remountFs(); // Partition halb beschrieben — einhängen klappt evtl. nicht, die Lampe läuft trotzdem
         return;
     }
     if(index % (64 * 1024) < len)
         noteWebActivity(); // langer Upload: Hotspot-Laufzeit nicht ablaufen lassen
     if(final) {
-        if(!Update.end(true))
+        if(!Update.end(true)) {
             fail(st, Update.errorString());
+            remountFs();
+        }
         s_busy = false;
     }
 }
@@ -159,6 +186,7 @@ static void handleDone(AsyncWebServerRequest* request) {
     if(st->owner && s_busy) { // Verbindung vor dem letzten Stück abgerissen
         Update.abort();
         s_busy = false;
+        remountFs();
         fail(st, "Upload unvollständig.");
     }
     if(st->failed) {

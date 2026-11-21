@@ -623,7 +623,7 @@ Neu gefunden bzw. bisher nicht beachtet:
 | 29 | ~~Fehlerhaftes OTA-Update wird nicht zurückgerollt~~ erledigt | 🟠 | ✅ | S |
 | 30 | ~~Aufblitzen setzt eine gerade gedrehte Helligkeit zurück~~ erledigt | 🟢 | ✅ | S |
 | 31 | ~~Abgleich-Zeitpunkte gehen bei Neustart/Absturz verloren~~ erledigt | 🟢 | ✅ | S |
-| 32 | Dateisystem-Update bei eingehängtem LittleFS | 🟢 | ✅ | S |
+| 32 | ~~Dateisystem-Update bei eingehängtem LittleFS~~ erledigt | 🟢 | ✅ | S |
 | 33 | Wecker 2:00–2:49 am Tag der Sommerzeit-Umstellung klingelt nicht | 🟢 | ✅ | S |
 | 34 | Firmware nimmt unmögliche Party-Tage an (31.04.) | 🟢 | ✅ | S |
 | 35 | Offener Hotspot erlaubt — dann darf jeder in Reichweite flashen | 🟢 | ✅ | S |
@@ -699,6 +699,11 @@ im schlechten Fall Fehler im Dateisystem-Code.
 
 **Lösung:** Vor `Update.begin(U_SPIFFS)` `LittleFS.end()` und ein Flag setzen; Datei-Routen und
 `usedBytes()` liefern währenddessen 503. Schlägt das Update fehl, `LittleFS.begin()` erneut.
+
+> **Erledigt:** `ota.cpp` hängt LittleFS vor `Update.begin(U_SPIFFS)` aus; `fsAvailable()` ist dann false,
+> Datei-Routen (`/`, `/app.js`, `/meerkat.avif` …) antworten 503 mit `Retry-After`, der Systemmonitor meldet
+> 0 KB. Bei Fehler, Abbruch oder abgerissenem Upload wird wieder eingehängt; nach Erfolg folgt ohnehin der
+> Neustart. Ein- und Aushängen laufen im async_tcp-Task, demselben, der LittleFS liest.
 
 ### 33. 🟢 Wecker 2:00–2:49 am Tag der Sommerzeit-Umstellung klingelt nicht
 

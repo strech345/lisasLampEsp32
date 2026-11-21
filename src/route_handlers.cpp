@@ -5,6 +5,7 @@
 // POST-Header-Prüfung (Content-Type/Origin) und Body-Limit liegen in captive_portal.cpp.
 #include "route_handlers.h"
 #include <LittleFS.h>
+#include "ota.h"
 #include <ESPAsyncWebServer.h>
 #include "debug_utils.h"
 #include "json_utils.h"
@@ -99,8 +100,19 @@ static void handleSetLedCount(AsyncWebServerRequest* request, const String& body
     request->send(200, "application/json", "{\"status\":\"ok\"}");
 }
 
+// 503 während eines Oberflächen-Updates (LittleFS ausgehängt, ota.cpp); der Browser versucht es später erneut
+static void sendFsBusy(AsyncWebServerRequest* request) {
+    AsyncWebServerResponse* response = request->beginResponse(503, "text/plain", "Update läuft");
+    response->addHeader("Retry-After", "10");
+    request->send(response);
+}
+
 // Sendet eine gzip-komprimierte Datei aus LittleFS mit korrekten Cache-Headern
 static void sendGzipFile(AsyncWebServerRequest* request, const char* path, const char* mimeType) {
+    if(!fsAvailable()) {
+        sendFsBusy(request);
+        return;
+    }
     if(!LittleFS.exists(path)) {
         request->send(404, "text/plain", "Not Found");
         return;
@@ -123,6 +135,10 @@ static void handleRoot(AsyncWebServerRequest* request, const String&) {
     serialPrintf("handleRoot: %s", request->url().c_str());
 
     const char* indexPath = "/index.html.gzip";
+    if(!fsAvailable()) {
+        sendFsBusy(request);
+        return;
+    }
     if(!LittleFS.exists(indexPath)) {
         serialPrint("index.html.gz not found");
         request->send(404, "text/plain", "index.html.gz not found");
@@ -252,6 +268,10 @@ static void handleGetStatus(AsyncWebServerRequest* request, const String&) {
 
 static void handleMeerkatImage(AsyncWebServerRequest* request, const String&) {
     const char* imagePath = "/meerkat.avif";
+    if(!fsAvailable()) {
+        sendFsBusy(request);
+        return;
+    }
     if(!LittleFS.exists(imagePath)) {
         serialPrint("meerkat.avif not found");
         request->send(404, "text/plain", "Image Not Found");

@@ -24,6 +24,9 @@ void otaLoop();
 // beim nächsten Start zurückrollen, z. B. beim zweiten Teil-Update kurz nach dem ersten)
 void otaConfirmIfPending();
 
+// false, solange ein Oberflächen-Update läuft (LittleFS ist dann ausgehängt) — Datei-Routen antworten 503
+bool fsAvailable();
+
 // true (einmalig), wenn dieser Start der Neustart nach einem OTA-Update ist → Hotspot gleich wieder an
 bool otaRestartStartsHotspot();
 

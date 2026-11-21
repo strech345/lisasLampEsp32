@@ -2,6 +2,7 @@
 #include "system_info.h"
 #include <ArduinoJson.h>
 #include <LittleFS.h>
+#include "ota.h"
 #include <WiFi.h>
 #include <esp_system.h>
 #include <esp_wifi.h>
@@ -165,8 +166,9 @@ String getSystemInfoJson(IPAddress requesterIp) {
     doc["heapFree"] = ESP.getFreeHeap();
     doc["heapMinFree"] = ESP.getMinFreeHeap();
     doc["heapMaxAlloc"] = ESP.getMaxAllocHeap();
-    doc["fsTotal"] = LittleFS.totalBytes();
-    doc["fsUsed"] = LittleFS.usedBytes();
+    const bool fs = fsAvailable(); // während eines Oberflächen-Updates ausgehängt (ota.cpp)
+    doc["fsTotal"] = fs ? LittleFS.totalBytes() : 0;
+    doc["fsUsed"] = fs ? LittleFS.usedBytes() : 0;
     doc["sketchSize"] = sketchSize;
     doc["sketchFree"] = sketchFree;
     doc["flashSize"] = flashSize;
