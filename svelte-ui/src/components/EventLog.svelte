@@ -6,6 +6,8 @@
   import { messageStore } from "../stores/messageStore.js";
   import { t, lang } from "../lib/i18n.js";
   import { translateEvent } from "../lib/logTranslations.js";
+  import { get } from "svelte/store";
+  import { sseConnected, LOG_EVENT } from "../lib/events.js";
 
   const MAX_EVENTS = 200; // wie der Ringpuffer der Lampe (event_log.cpp)
   let logData = null;
@@ -39,6 +41,10 @@
       if (!hadError) messageStore.show("error", error);
     } finally {
       loading = false;
+      if (logEventPending) {
+        logEventPending = false;
+        loadLog(true);
+      }
     }
   }
 
@@ -91,12 +97,24 @@
 
   onMount(() => {
     loadLog();
-    refreshInterval = setInterval(() => loadLog(true), 10000);
+    // Mit Push-Verbindung meldet die Lampe neue Einträge selbst (LOG_EVENT); Polling nur ohne sie
+    refreshInterval = setInterval(() => {
+      if (!get(sseConnected)) loadLog(true);
+    }, 10000);
+    window.addEventListener(LOG_EVENT, onLogEvent);
   });
 
   onDestroy(() => {
     if (refreshInterval) clearInterval(refreshInterval);
+    window.removeEventListener(LOG_EVENT, onLogEvent);
   });
+
+  // Push-Nachricht: neue Einträge → nur das Neue nachladen; läuft gerade ein Abruf, danach noch einmal
+  let logEventPending = false;
+  function onLogEvent() {
+    if (loading) logEventPending = true;
+    else loadLog(true);
+  }
 </script>
 
 <div class="event-log">

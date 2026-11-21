@@ -7,6 +7,7 @@
 #include "route_handlers.h"
 #include "debug_utils.h"
 #include "wifi_controller.h"
+#include "events.h"
 
 // Zählt eine Anfrage als Bedienung (verlängert die Hotspot-Laufzeit). Ausgenommen sind automatische
 // Abfragen der geöffneten Weboberfläche (Polling): Die UI kennzeichnet sie mit dem Header
@@ -156,6 +157,9 @@ void setUpWebserver(AsyncWebServer& server, const IPAddress& localIP, const std:
             });
         }
     }
+
+    // Push-Nachrichten an die Weboberfläche (/events, Server-Sent Events)
+    setUpEvents(server);
 
     // Alle unbekannten URLs zum Portal weiterleiten
     server.onNotFound([localIPURL](AsyncWebServerRequest* request) {

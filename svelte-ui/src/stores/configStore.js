@@ -113,6 +113,13 @@ function createConfigStore() {
       } catch {}
     },
 
+    // Übernimmt die aktive Szene aus einer Push-Nachricht der Lampe (lib/events.js); während eigene POSTs
+    // laufen, wird sie ignoriert (das Neuladen danach bringt den richtigen Stand)
+    applyRemoteActiveSet(activeSet) {
+      if (pendingPosts > 0 || typeof activeSet !== "number") return;
+      update((config) => (activeSet !== config.activeSet ? { ...config, activeSet } : config));
+    },
+
     // Macht Set i zum aktiven Set
     setActiveSet(i) {
       update((config) => ({ ...config, activeSet: i }));

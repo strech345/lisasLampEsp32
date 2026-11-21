@@ -19,6 +19,7 @@
 #include "route_handlers.h"
 #include "rtc_crystal.h"
 #include "sleep_manager.h"
+#include "events.h"
 #include "shared_state.h"
 #include "store.h"
 #include "system_info.h"
@@ -153,6 +154,7 @@ void loop() {
     checkToSave();
     systemInfoLoop(); // Treiberwerte für den Systemmonitor (WLAN, Hotspot-Geräte, Temperatur)
     sharedStateLoop(); // geänderte Config/Einstellungen und Status für die Webhandler veröffentlichen
+    eventsLoop(&lampState); // Änderungen an offene Weboberflächen pushen (Server-Sent Events)
     checkToGoSleep();
 
     // --- Takt: Rest der Taktzeit schlafen, damit der Leerlauf-Task (und damit die CPU-Ruhe) drankommt ---

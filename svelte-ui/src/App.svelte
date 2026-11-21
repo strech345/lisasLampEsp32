@@ -8,6 +8,7 @@
   import { configStore } from "./stores/configStore.js";
   import { lampName, loadLampName } from "./stores/systemStore.js";
   import { messageStore } from "./stores/messageStore.js";
+  import { connectEvents, disconnectEvents, sseConnected } from "./lib/events.js";
   import { t } from "./lib/i18n.js";
 
   let page = "main"; // 'main' | 'settings'
@@ -33,8 +34,9 @@
       messageStore.hide();
       configStore.load();
       loadLampName();
-    } else if (ok && page === "main") {
-      configStore.syncActiveSet(); // Set-Wechsel am Drehknopf sichtbar machen
+    } else if (ok && page === "main" && !$sseConnected) {
+      // Set-Wechsel am Drehknopf sichtbar machen — nur ohne Push-Verbindung (sonst meldet die Lampe ihn selbst)
+      configStore.syncActiveSet();
     } else if (!ok && wasOnline) {
       messageStore.showPersistent("error", $t("app.connLost"));
     }
@@ -46,9 +48,13 @@
   onMount(() => {
     checkConnectivity(); // sofort beim Start
     pingInterval = setInterval(checkConnectivity, 10000);
+    connectEvents(); // Push-Nachrichten der Lampe (Szene, Konfiguration, Protokoll)
   });
 
-  onDestroy(() => clearInterval(pingInterval));
+  onDestroy(() => {
+    clearInterval(pingInterval);
+    disconnectEvents();
+  });
 </script>
 
 {#if page === "main"}

@@ -79,6 +79,12 @@ FullConfig readConfigSnapshot() {
     return c;
 }
 
+void copyConfigSnapshot(FullConfig& out) {
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    memcpy(&out, &s_config, sizeof(FullConfig));
+    xSemaphoreGive(s_mutex);
+}
+
 SystemSettings readSystemSettingsSnapshot() {
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     SystemSettings s = s_settings;

@@ -31,6 +31,8 @@ void publishSharedStateNow();
 
 // Kopien für den Webserver-Task (aus jedem Task erlaubt)
 FullConfig readConfigSnapshot();
+// Wie readConfigSnapshot(), aber als Rohkopie (memcpy, auch die Füllbytes) — für Vergleiche per memcmp
+void copyConfigSnapshot(FullConfig& out);
 SystemSettings readSystemSettingsSnapshot();
 StatusSnapshot readStatusSnapshot();
 
