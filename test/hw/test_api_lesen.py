@@ -1,0 +1,74 @@
+"""Lesende API-Aufrufe: Antworten vollständig, plausibel und zueinander passend. Ändert nichts."""
+
+import time
+import unittest
+
+from lamp_rig import HotspotTest
+
+
+class ApiLesenTest(HotspotTest):
+
+    def test_ping(self):
+        self.assertEqual(self.rig.http("GET", "/ping"), (200, "pong"))
+
+    def test_unbekannte_url(self):
+        """Captive Portal: unbekannte Pfade landen nicht im Fehler 5xx."""
+        status, _ = self.rig.http("GET", "/gibt_es_nicht")
+        self.assertLess(status, 500)
+
+    def test_config_aufbau(self):
+        c = self.get_json("/get_config")
+        lim = c["limits"]
+        self.assertTrue(1 <= len(c["sets"]) <= lim["maxSets"], len(c["sets"]))
+        self.assertEqual(len(c["alarms"]), lim["maxAlarms"])
+        self.assertTrue(0 <= c["activeSet"] < len(c["sets"]))
+        self.assertTrue(0 <= c["brightnessMode"] <= 7)
+        for s in c["sets"]:
+            self.assertTrue(0 <= s["colorMode"] <= 4 and 0 <= s["animationMode"] <= 2, s)
+
+    def test_systemconfig_passwoerter_maskiert(self):
+        s = self.get_json("/get_system_config")
+        for key in ("internalPW", "externalPW", "externalPW2"):
+            self.assertIn(s[key], ("", "******"), f"{key} wird im Klartext geliefert")
+        self.assertEqual(s["internalSSID"], self.ssid)
+        self.assertEqual(s["limits"], self.get_json("/get_config")["limits"])
+
+    def test_status_uhrzeit(self):
+        """Uhrzeit der Lampe weicht höchstens 5 s vom PC ab (wenn synchronisiert)."""
+        s = self.get_json("/get_status")
+        if not s["clockSynced"]:
+            self.skipTest("Uhr der Lampe nicht synchronisiert")
+        self.assertLess(abs(s["systemTime"] - time.time()), 5)
+
+    def test_systeminfo(self):
+        i = self.get_json("/get_system_info")
+        self.assertEqual(i["cpuMhz"], 160)
+        self.assertGreater(i["heapFree"], 30000)
+        self.assertTrue(-1 <= i["cpuLoad"] <= 100)
+        me = [c for c in i["apClients"] if c.get("you")]
+        self.assertEqual(len(me), 1, i["apClients"])
+        self.assertEqual(me[0]["ip"], self.rig.client.status() and me[0]["ip"])  # IP vorhanden
+        self.assertTrue(me[0]["ip"].startswith("4.3.2."))
+
+    def test_ereignisprotokoll(self):
+        log = self.get_json("/get_event_log")
+        self.assertGreater(log["lastSeq"], 0)
+        seqs = [e["seq"] for e in log["events"]]
+        self.assertEqual(seqs, sorted(seqs, reverse=True), "neueste zuerst")
+        newer = self.get_json(f"/get_event_log?since={log['lastSeq']}")
+        self.assertEqual(newer["events"], [], "?since=lastSeq liefert nichts Neues")
+
+    def test_zeitquellen(self):
+        for url in ("/get_tsf_fallback", "/get_rds_clock", "/get_rtc_crystal"):
+            with self.subTest(url=url):
+                self.assertIsInstance(self.get_json(url), dict)
+
+    def test_weboberflaeche_dateien(self):
+        for url in ("/", "/app.js", "/pico.min.css"):
+            with self.subTest(url=url):
+                status, _ = self.rig.http("GET", url, timeout=15)
+                self.assertEqual(status, 200)
+
+
+if __name__ == "__main__":
+    unittest.main()

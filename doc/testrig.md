@@ -118,7 +118,7 @@ Die Tests liegen in [`test/hw/`](../test/hw) und laufen gegen die echte Lampe (P
 keine weiteren Pakete):
 
 ```bash
-rig test                        # alle (~40 s)
+rig test                        # alle (~3 min)
 rig test test_wlan              # ein Modul
 rig test -k drehen              # nur Tests, deren Name "drehen" enthält
 rig test -f                     # beim ersten Fehler abbrechen
@@ -129,8 +129,22 @@ rig test -f                     # beim ersten Fehler abbrechen
 | `test_verkabelung` | Adapter antwortet; Taster/Drehgeber/Boot in Ruhe HIGH; Durchgang jeder Leitung (Pull-down des C6 gegen Pull-up der Lampe); Status-LED blinkt; serielles Log kommt an | keine (nur lesen) |
 | `test_drehknopf` | +1 Raste → „Rotary encoder rotated by 1“ und eine Stufe heller, −1 zurück; kurzer Druck → „ShortClick Event!“ | Helligkeit kurz ±1; ein gestartetes Gute Nacht wird mit zweitem Druck beendet |
 | `test_wlan` | 2 s Druck → „AP aktiv“; Hotspot im Scan; Einwahl mit Passwort aus `secrets.h`; `/ping`, `/get_status` (JSON), `/` (erscheint als „handleRoot“ im seriellen Log), `/events` sendet „hello“; **Einwahldauer** 3× neu einwählen: Anmeldung höchstens 4 s, Weboberfläche danach höchstens 2 s (`JOIN_MAX_S`, `WEB_READY_MAX_S` in `test_wlan.py`) | Hotspot an (geht nach der eingestellten Laufzeit von selbst aus) |
+| `test_api_lesen` | `/ping`, unbekannte URL, Aufbau von `/get_config`, Passwörter maskiert, Uhrzeit ±5 s zum PC, `/get_system_info` (160 MHz, Adapter als „du“ in der Geräteliste), Ereignisprotokoll inkl. `?since`, Zeitquellen, Dateien der Oberfläche | keine |
+| `test_api_config` | Szene wechseln (Log + Push `lamp`), eigene Farbe (Log zeigt genau diese Farbe), 1…6 Szenen, Helligkeit nicht per API, Dauern/Geschwindigkeit (Push `config`), Wecker speichern, 13 ungültige Eingaben → 400 und unverändert | wird wiederhergestellt |
+| `test_api_system` | Name der Lampe, Party-Tage, Hotspot-Laufzeit und Abgleich-Intervalle mit Grenzen, maskiertes Passwort startet den Hotspot nicht neu, LED-Anzahl, Status-LED per Option aus (der Adapter misst: kein Blinken) und wieder an, unbekannte Option | wird wiederhergestellt |
+| `test_wecker` | Wecker für die nächste Minute per API → löst aus (Log, Push Zustand „Wecker“) → kurzer Druck stoppt ihn (~70 s) | wird wiederhergestellt |
+| `test_neustart` | Werte ändern, `POST /restart`, Hotspot neu öffnen: Werte erhalten, Neustartgrund `software`, „Boot“ im Ereignisprotokoll | Neustart; Werte werden wiederhergestellt |
 
 - Schläft die Lampe, weckt die Basisklasse sie mit einem kurzen Druck (wird beim Aufwachen ignoriert).
+- **API-Tests** erben von `HotspotTest` ([`lamp_rig.py`](../test/hw/lamp_rig.py)): Hotspot bei Bedarf per
+  langem Druck starten, einwählen, `get_json`/`post_ok`/`post_rejected`/`wait_json`. Vorher wird die
+  Konfiguration gesichert und am Ende zurückgeschrieben; scheitert das, schlägt die Testklasse laut fehl.
+  Push-Nachrichten: `self.rig.sse_open("/events")`, danach als `[evt] sse <event> <data>` im Log.
+- Nach einem Neustart erst `wait_boot_done()`: Ein Druck während des Starts zählt als Aufweck-Druck und
+  wird ignoriert, und der Uhrzeit-Abgleich übers Heimnetz verlegt den Hotspot auf dessen Kanal.
+- **Beobachtung:** Wird innerhalb von ~30 ms nach dem Trennen eines Geräts (Start der Hotspot-Animation)
+  schnell gedreht (2 ms je Flanke), geht die Raste gelegentlich verloren. Von Hand nicht beobachtet;
+  die Drehtests warten deshalb 1 s Ruhe ab.
 - Neue Tests: von `LampTest` aus [`test/hw/lamp_rig.py`](../test/hw/lamp_rig.py) ableiten; `self.rig` ist
   die Python-API von esp-testrig (`press`, `turn`, `level`, `expect`, `wait`, `wifi_join`, `http`, `sse` …).
   Muster für „Aktion → Reaktion im Log“:

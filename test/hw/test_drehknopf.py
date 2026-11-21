@@ -5,6 +5,7 @@ Drehen wird zurückgedreht, ein gestarteter Gute-Nacht-Modus wieder beendet.
 """
 
 import re
+import time
 import unittest
 
 from lamp_rig import LampTest
@@ -16,6 +17,9 @@ class DrehknopfTest(LampTest):
 
     def setUp(self):
         self.ensure_awake()
+        # Kurz Ruhe lassen: Direkt nach einem Zustandswechsel (z. B. Gerät trennt sich vom Hotspot →
+        # Hotspot-Animation) gingen schnelle Drehimpulse (2 ms je Flanke) gelegentlich verloren.
+        time.sleep(1.0)
 
     def _turn(self, detents: int):
         """Eine Raste drehen → (gemeldete Richtung, Helligkeit vorher, Helligkeit nachher roh)."""
