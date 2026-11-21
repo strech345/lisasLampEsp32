@@ -26,12 +26,12 @@ Smarte Nachttischlampe mit Wecker, Gute-Nacht-Modus und Weboberfläche über ein
 
 | | Standardwert |
 |---|---|
-| **WLAN-Name (SSID)** | `Lizas-Lamp` |
+| **WLAN-Name (SSID)** | `Lampe-XXXX` (XXXX = letzte 4 Hex-Stellen der MAC) bzw. der Name aus der eigenen `secrets.h` (z. B. `Lizas-Lamp`) |
 | **WLAN-Passwort** | **`Erdmaennchen`** |
 | Weboberfläche | http://4.3.2.1 (öffnet sich als Captive Portal meist automatisch) |
 
 - Der Hotspot startet **nur per langem Druck auf den Drehknopf** (2 s halten, ohne zu drehen) und geht wieder aus, sobald 1 Minute kein Gerät verbunden ist **oder** 10 Minuten lang niemand die Weboberfläche bedient hat (auch wenn ein Handy noch verbunden ist). Beim Einschalten verbindet sich die Lampe nur mit dem Heim-WLAN (falls eingetragen), ohne Hotspot.
-- **Ersteinrichtung:** Lampe einschalten, Drehknopf 2 s gedrückt halten, mit `Lizas-Lamp` verbinden, unter **Einstellungen → WLAN** das Heim-WLAN eintragen.
+- **Ersteinrichtung:** Lampe einschalten, Drehknopf 2 s gedrückt halten, mit dem Hotspot der Lampe (`Lampe-XXXX` bzw. eigener Name) verbinden, unter **Einstellungen → WLAN** das Heim-WLAN eintragen.
 - Das Passwort ist bewusst ohne Umlaut geschrieben („ae“ statt „ä“): WPA2 erlaubt nur ASCII-Zeichen, Umlaute funktionieren auf vielen Handys nicht.
 - Name und Passwort lassen sich in der Weboberfläche unter **Einstellungen → WLAN** ändern (Passwort 8–63 Zeichen; Feld leeren = offener Hotspot).
 - Der Standardwert gilt nach der Erstinstallation und nach einem **Werksreset**. Geräte, die schon vorher eingerichtet waren, behalten ihre gespeicherten Einstellungen (bisher: offener Hotspot ohne Passwort).

@@ -10,10 +10,12 @@
 //
 // Regeln (werden beim Kompilieren geprüft, siehe src/store.cpp):
 //   - SSIDs höchstens 32 Zeichen, Hotspot-SSID nicht leer
+//   - Hotspot-SSID darf "{mac}" enthalten: wird durch die letzten 4 Hex-Stellen der MAC ersetzt
+//     (z. B. "Lampe-3A4F") — so reicht ein Build für mehrere Lampen
 //   - Passwörter leer oder 8–63 Zeichen, nur ASCII (WPA2 erlaubt keine Umlaute)
 
 // Eigener Hotspot der Lampe
-#define SECRET_AP_SSID "Lizas-Lamp"
+#define SECRET_AP_SSID "Lampe-{mac}"
 #define SECRET_AP_PASSWORD "Erdmaennchen"
 
 // Externes WLAN (für NTP-Uhrzeit); leer = keins
@@ -25,8 +27,9 @@
 #define SECRET_EXT_PASSWORD2 ""
 
 // Persönliches (Standardwerte, in der Weboberfläche änderbar)
-#define SECRET_LAMP_NAME "Liza" // höchstens 20 Zeichen
-// Party-Tage (Feier-Modus ab 7:00 Uhr), {Monat, Tag}; höchstens 8
-#define SECRET_CELEBRATIONS {{1, 1}, {8, 8}, {9, 2}, {12, 24}}
+#define SECRET_LAMP_NAME "Lampe" // höchstens 20 Zeichen
+// Party-Tage (Feier-Modus ab 7:00 Uhr), {Monat, Tag}; höchstens 8 — persönliche Tage (Geburtstage) in der
+// Weboberfläche eintragen oder in der eigenen secrets.h
+#define SECRET_CELEBRATIONS {{1, 1}, {12, 24}}
 
 #endif // SECRETS_H

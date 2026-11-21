@@ -4,7 +4,7 @@ _Stand: November 2026_
 
 Die Lampe hat zwei Bedienelemente: den **Drehknopf** (KY-040, drehen und drücken) und die
 **Boot-Taste** auf dem ESP32-Board. Alles Weitere läuft über die Weboberfläche
-(Hotspot `Lizas-Lamp`, siehe [README](../README.md)).
+(Hotspot `Lampe-XXXX` bzw. eigener Name aus `secrets.h`, siehe [README](../README.md)).
 
 ---
 
@@ -185,7 +185,7 @@ USB-Logs gibt es nur, solange die Lampe wach ist: Im Deep Sleep ist der USB-Ansc
 | gehalten ab 2 s | Countdown: die Lampe blinkt rot (jede Sekunde, ab 7 s schneller) — Loslassen bricht ab |
 | **10 s gehalten** | **Werksreset**: alle Einstellungen auf Standard, danach Neustart |
 
-Nach dem Werksreset gelten die Standard-Zugangsdaten (Hotspot `Lizas-Lamp`, Passwort aus
+Nach dem Werksreset gelten die Standard-Zugangsdaten (Hotspot `Lampe-XXXX` mit den letzten 4 Hex-Stellen der MAC bzw. der Name aus `secrets.h`, Passwort aus
 `include/secrets.h` bzw. `Erdmaennchen`). Farbe, Wecker und WLAN-Daten sind zurückgesetzt.
 
 ---

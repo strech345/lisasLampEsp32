@@ -3,6 +3,7 @@
 #include "store.h"
 
 #include <Preferences.h>
+#include <esp_mac.h>
 
 #include "debug_utils.h"
 #include "event_log.h"
@@ -170,10 +171,27 @@ static bool ensureConfigExistsAndResetIfNot() {
 
 const char* SYSTEM_SETTINGS_KEY = "systemSettings";
 
-// Gibt Systemeinstellungen mit Standardwerten zurück; Zugangsdaten aus secrets.h (siehe oben)
+// Kopiert tmpl nach dst und ersetzt den Platzhalter "{mac}" durch die letzten 2 Byte der Hotspot-MAC
+// (4 Hex-Ziffern, z. B. "Lampe-{mac}" → "Lampe-3A4F"). So hat jede Lampe aus demselben Build einen eigenen
+// Hotspot-Namen; zwei Lampen nebeneinander sind am Handy unterscheidbar.
+static void expandMacPlaceholder(char* dst, size_t dstSize, const char* tmpl) {
+    const char* pos = strstr(tmpl, "{mac}");
+    if(pos == nullptr) {
+        strlcpy(dst, tmpl, dstSize);
+        return;
+    }
+    uint8_t mac[6] = {0};
+    esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
+    char hex[5];
+    snprintf(hex, sizeof(hex), "%02X%02X", mac[4], mac[5]);
+    snprintf(dst, dstSize, "%.*s%s%s", (int)(pos - tmpl), tmpl, hex, pos + 5);
+}
+
+// Gibt Systemeinstellungen mit Standardwerten zurück; Zugangsdaten aus secrets.h (siehe oben).
+// Der Hotspot-Name darf "{mac}" enthalten (expandMacPlaceholder).
 SystemSettings getDefaultSystemSettings() {
     SystemSettings defaultSettings;
-    strlcpy(defaultSettings.internalSSID, SECRET_AP_SSID, sizeof(defaultSettings.internalSSID));
+    expandMacPlaceholder(defaultSettings.internalSSID, sizeof(defaultSettings.internalSSID), SECRET_AP_SSID);
     strlcpy(defaultSettings.internalPW, SECRET_AP_PASSWORD, sizeof(defaultSettings.internalPW));
     strlcpy(defaultSettings.externalSSID, SECRET_EXT_SSID, sizeof(defaultSettings.externalSSID));
     strlcpy(defaultSettings.externalPW, SECRET_EXT_PASSWORD, sizeof(defaultSettings.externalPW));
