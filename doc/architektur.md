@@ -29,6 +29,7 @@ _Stand: November 2026_
 | `src/rtc_crystal.cpp` | optionaler 32-kHz-Uhrenquarz |
 | `src/clock_sync.cpp` | Zeitpunkte der letzten Uhr-Abgleiche je Quelle (NTP, RDS, TSF) im RTC-Speicher, für den Systemmonitor |
 | `src/crash_info.cpp` | Absturzdiagnose: Core-Dump beim nächsten Start zusammenfassen (Task, PC, RA, Ursache) → Protokoll, NVS (`lastCrash`), Systemmonitor |
+| `src/ota.cpp` | Update über die Weboberfläche (`/update`), Hotspot nach dem Neustart wieder an |
 | `src/events.cpp` | Push-Nachrichten an die Weboberfläche (Server-Sent Events `/events`): Zustand/Szene, Konfiguration, neue Protokolleinträge |
 | `src/shared_state.cpp` | Schnappschüsse von `FullConfig`, `SystemSettings` und WLAN-/Uhr-Status für die Webhandler (siehe unten) |
 | `src/system_utils.cpp`, `src/debug_utils.cpp` | `isTimeForAction()`, `serialPrint()` |
@@ -173,6 +174,7 @@ POSTs ohne Nutzdaten senden `{}`.
 | `/get_wifi_scan` | GET | `{"status":"idle\|running\|done\|failed","networks":[{ssid,rssi,secure}]}`, stärkstes zuerst, max. 20 |
 | `/test_wifi` | POST | `{"slot":1\|2,"ssid":…,"password":…}` Verbindungstest; `******` = gespeichertes Passwort des Feldes |
 | `/get_wifi_test` | GET | `{"status":"idle\|running\|done","result":"ok\|wrong_password\|not_found\|timeout\|failed"}` |
+| `/update` | POST (multipart) | OTA: `?target=firmware` (firmware.bin) oder `?target=fs` (littlefs.bin); nur über den Hotspot, Origin muss passen; danach Neustart, Hotspot bleibt an (siehe [build-und-deploy.md](build-und-deploy.md)) |
 | `/restart`, `/factory_reset` | POST | Neustart bzw. Werksreset (verzögert) |
 
 Der Webserver ist ohne Login erreichbar; Schutz bietet das Hotspot-Passwort.

@@ -21,6 +21,7 @@
 #include "rtc_crystal.h"
 #include "sleep_manager.h"
 #include "events.h"
+#include "ota.h"
 #include "shared_state.h"
 #include "store.h"
 #include "system_info.h"
@@ -115,6 +116,9 @@ void setup() {
     // Beim Start nur das Heim-WLAN (Uhrzeit per NTP), kein Hotspot — den schaltet nur ein langer
     // Druck auf den Drehknopf dazu. Ohne eingetragenes Heim-WLAN bleibt das WLAN aus.
     startWifi(false);
+    // Neustart nach einem OTA-Update: Hotspot gleich wieder an, damit das zweite Teil-Update folgen kann
+    if(otaRestartStartsHotspot())
+        startWifi(true);
 
     // --- Drehknopf (Ruhepegel lernen) ---
     initRotaryEncoder(appConfig.brightnessMode, myRotaryEncoderCallback);

@@ -55,6 +55,26 @@ Das serielle Log läuft standardmäßig über UART0 (TX = GPIO21, z. B. FTDI-Ada
 
 ---
 
+## Update ohne Kabel (OTA)
+
+Unter **Einstellungen → System → Update** lassen sich Firmware und Oberfläche über den Hotspot der Lampe
+einspielen (`src/ota.cpp`, `POST /update?target=firmware|fs`, multipart-Upload):
+
+1. Bauen: `./build.sh all` (Firmware) und `pio run -e esp32c3 -t buildfs` (Dateisystem-Image).
+2. Mit dem Hotspot der Lampe verbinden, Weboberfläche öffnen.
+3. Erst **Firmware** (`.pio/build/esp32c3/firmware.bin`), dann **Oberfläche**
+   (`.pio/build/esp32c3/littlefs.bin`) hochladen. Nach jedem Teil startet die Lampe neu; der Hotspot geht
+   danach von selbst wieder an (Merker im RTC-Speicher).
+
+Sicherheit: nur über den Hotspot (lokale Adresse 4.3.2.1) und nur von der eigenen Seite (Origin = Host).
+Die Firmware landet in der jeweils anderen App-Partition (`min_spiffs.csv`: zwei OTA-Slots); ist der Upload
+unvollständig oder kaputt, bleibt die alte Firmware aktiv. Ein Dateisystem-Image, das mit `0xE9` beginnt
+(= Firmware), wird abgelehnt.
+
+**Version:** Firmware und Oberfläche tragen dieselbe Build-Version aus git (`scripts/version.py`,
+`vite.config.js`). Passt sie nicht zusammen (z. B. nur eines von beiden eingespielt), zeigt die UI beim
+Verbinden eine Warnung; beide Versionen stehen im Systemmonitor.
+
 ## Dateien in `data/`
 
 | Datei | Herkunft | Im Git |

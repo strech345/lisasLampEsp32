@@ -5,6 +5,7 @@
   import CheckButton from "./components/CheckButton.svelte";
   import { WIFI_KEYS, systemStore, lampName, celebrations } from "./stores/systemStore.js";
   import { getJson, postJson } from "./lib/api.js";
+  import { isMockEnabled } from "./lib/mockData.js";
   import SystemMonitor from "./components/SystemMonitor.svelte";
   import EventLog from "./components/EventLog.svelte";
   import { online } from "./stores/connectionStore.js";
@@ -527,6 +528,50 @@
     testBusy = false;
   }
 
+  // --- Update über die Weboberfläche (POST /update?target=firmware|fs, siehe src/ota.cpp) ---
+  let otaTarget = "firmware"; // "firmware" (firmware.bin) oder "fs" (littlefs.bin = Oberfläche)
+  let otaFile = null;
+  let otaProgress = -1; // -1 = kein Upload, sonst 0–100
+  let otaStatus = "";   // "" | "done" | Fehlermeldung
+
+  // Lädt die gewählte Datei per XMLHttpRequest hoch (fetch kennt keinen Upload-Fortschritt)
+  function handleOtaUpload() {
+    if (!otaFile || otaProgress >= 0) return;
+    otaStatus = "";
+    otaProgress = 0;
+    if (isMockEnabled()) {
+      // Mock: Fortschritt simulieren
+      const timer = setInterval(() => {
+        otaProgress = Math.min(100, otaProgress + 20);
+        if (otaProgress >= 100) { clearInterval(timer); otaProgress = -1; otaStatus = "done"; }
+      }, 200);
+      return;
+    }
+    const form = new FormData();
+    form.append("file", otaFile, otaFile.name);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `/update?target=${otaTarget}`);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) otaProgress = Math.round((100 * e.loaded) / e.total);
+    };
+    xhr.onload = () => {
+      otaProgress = -1;
+      if (xhr.status === 200) {
+        otaStatus = "done";
+        setTimeout(() => location.reload(), 10000); // Lampe startet neu, der Hotspot kommt wieder
+      } else {
+        let msg = xhr.statusText || `HTTP ${xhr.status}`;
+        try { msg = JSON.parse(xhr.responseText).message || msg; } catch {}
+        otaStatus = msg;
+      }
+    };
+    xhr.onerror = () => {
+      otaProgress = -1;
+      otaStatus = $t("api.noConn", { msg: "" });
+    };
+    xhr.send(form);
+  }
+
   // Setzt das Gerät nach Rückfrage auf Werkseinstellungen zurück
   async function handleFactoryReset() {
     if (!confirm($t("set.confirm.reset"))) return;
@@ -1007,6 +1052,26 @@
             <option value="usb">{$t("set.debug.usb")}</option>
           </select>
           <small>{$t("set.debug.outputHint")}</small>
+        </section>
+
+        <section class="warnings-section group">
+          <span class="sub-label">{$t("set.ota.title")}</span>
+          <select id="otaTarget" bind:value={otaTarget} disabled={otaProgress >= 0}>
+            <option value="firmware">{$t("set.ota.firmware")}</option>
+            <option value="fs">{$t("set.ota.fs")}</option>
+          </select>
+          <input type="file" accept=".bin" disabled={otaProgress >= 0}
+            on:change={(e) => { otaFile = e.target.files[0] || null; otaStatus = ""; }} />
+          <button class="btn-small" type="button" disabled={!otaFile || otaProgress >= 0 || !$online}
+            on:click={handleOtaUpload}>
+            {otaProgress >= 0 ? $t("set.ota.progress", { p: otaProgress }) : $t("set.ota.start")}
+          </button>
+          {#if otaStatus === "done"}
+            <small class="test-result ok">{$t("set.ota.done")}</small>
+          {:else if otaStatus}
+            <small class="test-result bad">{$t("set.ota.failed", { msg: otaStatus })}</small>
+          {/if}
+          <small>{$t("set.ota.hint")}</small>
         </section>
 
         <div class="acc-actions group">

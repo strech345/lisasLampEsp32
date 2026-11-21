@@ -286,4 +286,12 @@ export default {
   "set.sys.ledCount": "Anzahl LEDs",
   "set.sys.factory": "Werkseinstellungen",
   "set.sys.resetting": "Wird zurückgesetzt…",
+  "set.ota.title": "Update",
+  "set.ota.firmware": "Firmware (firmware.bin)",
+  "set.ota.fs": "Oberfläche (littlefs.bin)",
+  "set.ota.start": "Hochladen",
+  "set.ota.progress": "Lade hoch… {p} %",
+  "set.ota.done": "Update fertig – die Lampe startet neu, der Hotspot bleibt an. Die Seite lädt gleich neu.",
+  "set.ota.failed": "Update fehlgeschlagen: {msg}",
+  "set.ota.hint": "Dateien aus .pio/build/esp32c3/ (nach ./build.sh all bzw. pio run -t buildfs). Erst die Firmware, dann die Oberfläche – dazwischen startet die Lampe neu. Nur über den Hotspot der Lampe.",
 };

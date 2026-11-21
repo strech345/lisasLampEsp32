@@ -10,6 +10,8 @@
 
 // Konfiguriert den DNS-Server (TTL, NoError-Antwort für Portal-Erkennung)
 void setUpDNSServer(DNSServer& dnsServer, const IPAddress& localIP);
+// true, wenn der Request keinen Origin-Header hat oder dieser zum Host passt (Schutz vor Cross-Site-Requests)
+bool originMatchesHost(AsyncWebServerRequest* request);
 // Registriert Captive-Portal-Weiterleitungen, App-Routen und Catch-all auf dem Webserver
 void setUpWebserver(AsyncWebServer& server, const IPAddress& localIP, const std::vector<Route>& routes);
 

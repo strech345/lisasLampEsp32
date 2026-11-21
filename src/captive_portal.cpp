@@ -8,6 +8,7 @@
 #include "debug_utils.h"
 #include "wifi_controller.h"
 #include "events.h"
+#include "ota.h"
 
 // Zählt eine Anfrage als Bedienung (verlängert die Hotspot-Laufzeit). Ausgenommen sind automatische
 // Abfragen der geöffneten Weboberfläche (Polling): Die UI kennzeichnet sie mit dem Header
@@ -23,6 +24,18 @@ static void markActivity(AsyncWebServerRequest* request) {
 // Maximale Größe eines POST-Bodys in Bytes
 static const size_t MAX_BODY_SIZE = 4096;
 
+bool originMatchesHost(AsyncWebServerRequest* request) {
+    if(!request->hasHeader("Origin"))
+        return true;
+    String origin = request->header("Origin");
+    int schemeEnd = origin.indexOf("://");
+    String originHost = (schemeEnd >= 0) ? origin.substring(schemeEnd + 3) : origin;
+    originHost.toLowerCase();
+    String host = request->host();
+    host.toLowerCase();
+    return originHost == host;
+}
+
 // Prüft Content-Type und Origin eines POST-Requests. Sendet bei Fehler die Antwort (415/403)
 // und gibt false zurück.
 static bool checkPostHeaders(AsyncWebServerRequest* request) {
@@ -35,18 +48,10 @@ static bool checkPostHeaders(AsyncWebServerRequest* request) {
         return false;
     }
     // Origin (falls vorhanden) muss dem Host-Header entsprechen -> Schutz vor Cross-Site-Requests
-    if(request->hasHeader("Origin")) {
-        String origin = request->header("Origin");
-        int schemeEnd = origin.indexOf("://");
-        String originHost = (schemeEnd >= 0) ? origin.substring(schemeEnd + 3) : origin;
-        originHost.toLowerCase();
-        String host = request->host();
-        host.toLowerCase();
-        if(originHost != host) {
-            request->send(403, "application/json",
-                          "{\"status\":\"error\",\"message\":\"Origin passt nicht zum Host.\"}");
-            return false;
-        }
+    if(!originMatchesHost(request)) {
+        request->send(403, "application/json",
+                      "{\"status\":\"error\",\"message\":\"Origin passt nicht zum Host.\"}");
+        return false;
     }
     return true;
 }
@@ -160,6 +165,8 @@ void setUpWebserver(AsyncWebServer& server, const IPAddress& localIP, const std:
 
     // Push-Nachrichten an die Weboberfläche (/events, Server-Sent Events)
     setUpEvents(server);
+    // Update über die Weboberfläche (/update, multipart-Upload)
+    setUpOta(server);
 
     // Alle unbekannten URLs zum Portal weiterleiten
     server.onNotFound([localIPURL](AsyncWebServerRequest* request) {
