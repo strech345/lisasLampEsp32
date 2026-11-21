@@ -102,7 +102,7 @@ nicht geändert. Der Systemmonitor zeigt ihn unter **System → CPU-Takt** (`cpu
     der Einwahl.
   - *Nach WLAN-Zustand* (160 MHz nur mit WLAN) wäre einfach, spart aber nur einige mA – gegenüber den
     LEDs vernachlässigbar, im Deep Sleep spielt der Takt keine Rolle, und die Lampe hängt am Netzteil.
-- Wird der Takt doch einmal geändert: danach `rig test test_wlan` laufen lassen.
+- Wird der Takt doch einmal geändert: danach `rig test test_wlan` laufen lassen (`test_6_einwahl_dauer` prüft die Grenzen).
 
 ---
 

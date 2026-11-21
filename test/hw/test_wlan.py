@@ -16,11 +16,15 @@ from testrig.api import RigError
 from lamp_rig import LampTest
 
 PROFILE = "lamp"
-WEB_READY_MAX_S = 5  # so lange darf die Weboberfläche nach der Einwahl auf sich warten lassen
+# Obergrenzen für die Einwahl (gemessen 21.11.2026 bei 160 MHz: Einwahl 1,4–2,4 s, Weboberfläche
+# danach 0,1–0,5 s; mit 80 MHz lag Letzteres bei 10–20 s, siehe doc/testrig.md)
+JOIN_MAX_S = 4.0       # Anmeldung + DHCP, bis der Adapter eine IP hat
+WEB_READY_MAX_S = 2.0  # danach, bis /ping antwortet
+JOIN_REPEAT = 3        # so oft misst test_6
 
 
 class WlanTest(LampTest):
-    """Reihenfolge über die Namen test_1 … test_5 (unittest sortiert alphabetisch)."""
+    """Reihenfolge über die Namen test_1 … test_6 (unittest sortiert alphabetisch)."""
 
     @classmethod
     def setUpClass(cls):
@@ -42,6 +46,29 @@ class WlanTest(LampTest):
         if WlanTest.joined is None:
             self.skipTest("Adapter nicht im Hotspot (test_1 fehlgeschlagen)")
 
+    def _join_and_wait_web(self) -> tuple[float, float]:
+        """Einwählen und warten, bis /ping antwortet → (Sekunden Einwahl, Sekunden bis Web).
+        Bricht ab, sobald eine Obergrenze überschritten ist."""
+        t0 = time.monotonic()
+        joined = self.rig.wifi_join(PROFILE, timeout=JOIN_MAX_S + 6)
+        join_s = time.monotonic() - t0
+        self.assertTrue(joined.get("ip", "").startswith("4.3.2."), joined)
+        self.assertLessEqual(join_s, JOIN_MAX_S, f"Einwahl dauerte {join_s:.1f} s (erlaubt {JOIN_MAX_S} s)")
+        t1 = time.monotonic()
+        while True:
+            try:
+                if self.rig.http("GET", "/ping", timeout=1)[0] == 200:
+                    break
+            except RigError:
+                pass
+            web_s = time.monotonic() - t1
+            self.assertLess(web_s, WEB_READY_MAX_S,
+                            f"Weboberfläche {web_s:.1f} s nach der Einwahl noch nicht erreichbar "
+                            f"(erlaubt {WEB_READY_MAX_S} s)")
+            time.sleep(0.2)
+        WlanTest.joined = joined
+        return join_s, time.monotonic() - t1
+
     def test_1_hotspot_per_langem_druck(self):
         """2 s halten startet den Hotspot; der Adapter sieht ihn und wählt sich ein."""
         self.ensure_awake()
@@ -54,21 +81,8 @@ class WlanTest(LampTest):
             if net:
                 break
         self.assertIsNotNone(net, f"Hotspot '{self.ssid}' im Scan nicht gefunden")
-        joined = self.rig.wifi_join(PROFILE)
-        self.assertTrue(joined.get("ip", "").startswith("4.3.2."), joined)
-        # Befund (21.11.2026): Mit 80 MHz CPU-Takt gingen nach der Einwahl 10–20 s lang Pakete
-        # verloren, seit 160 MHz nicht mehr (doc/testrig.md). Wartezeit weiter messen und ausgeben.
-        t0 = time.monotonic()
-        while True:
-            try:
-                if self.rig.http("GET", "/ping", timeout=2)[0] == 200:
-                    break
-            except RigError:
-                pass
-            self.assertLess(time.monotonic() - t0, WEB_READY_MAX_S, "Weboberfläche nach Einwahl nicht erreichbar")
-            time.sleep(1)
-        print(f"\n    Weboberfläche {time.monotonic() - t0:.1f} s nach der Einwahl erreichbar", file=sys.stderr)
-        WlanTest.joined = joined
+        join_s, web_s = self._join_and_wait_web()
+        print(f"\n    Einwahl {join_s:.1f} s, Weboberfläche {web_s:.1f} s danach", file=sys.stderr)
 
     def test_2_ping(self):
         self._ensure_joined()
@@ -95,6 +109,19 @@ class WlanTest(LampTest):
         self._ensure_joined()
         lines = self.rig.sse("/events", seconds=3)
         self.assertIn("event: hello", lines)
+
+
+    def test_6_einwahl_dauer(self):
+        """Mehrfach neu einwählen: Einwahl höchstens JOIN_MAX_S, Weboberfläche danach höchstens
+        WEB_READY_MAX_S – schützt vor Rückfällen wie dem 80-MHz-Problem."""
+        self._ensure_joined()
+        times = []
+        for i in range(JOIN_REPEAT):
+            with self.subTest(einwahl=i + 1):
+                self.rig.wifi_off()
+                time.sleep(1)  # Lampe registriert das Abmelden (Hotspot-Animation)
+                times.append(self._join_and_wait_web())
+        print("\n    " + "  ".join(f"{j:.1f}+{w:.1f}s" for j, w in times), file=sys.stderr)
 
 
 if __name__ == "__main__":

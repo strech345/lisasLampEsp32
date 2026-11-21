@@ -128,7 +128,7 @@ rig test -f                     # beim ersten Fehler abbrechen
 |---|---|---|
 | `test_verkabelung` | Adapter antwortet; Taster/Drehgeber/Boot in Ruhe HIGH; Durchgang jeder Leitung (Pull-down des C6 gegen Pull-up der Lampe); Status-LED blinkt; serielles Log kommt an | keine (nur lesen) |
 | `test_drehknopf` | +1 Raste → „Rotary encoder rotated by 1“ und eine Stufe heller, −1 zurück; kurzer Druck → „ShortClick Event!“ | Helligkeit kurz ±1; ein gestartetes Gute Nacht wird mit zweitem Druck beendet |
-| `test_wlan` | 2 s Druck → „AP aktiv“; Hotspot im Scan; Einwahl mit Passwort aus `secrets.h`; `/ping`, `/get_status` (JSON), `/` (erscheint als „handleRoot“ im seriellen Log), `/events` sendet „hello“ | Hotspot an (geht nach der eingestellten Laufzeit von selbst aus) |
+| `test_wlan` | 2 s Druck → „AP aktiv“; Hotspot im Scan; Einwahl mit Passwort aus `secrets.h`; `/ping`, `/get_status` (JSON), `/` (erscheint als „handleRoot“ im seriellen Log), `/events` sendet „hello“; **Einwahldauer** 3× neu einwählen: Anmeldung höchstens 4 s, Weboberfläche danach höchstens 2 s (`JOIN_MAX_S`, `WEB_READY_MAX_S` in `test_wlan.py`) | Hotspot an (geht nach der eingestellten Laufzeit von selbst aus) |
 
 - Schläft die Lampe, weckt die Basisklasse sie mit einem kurzen Druck (wird beim Aufwachen ignoriert).
 - Neue Tests: von `LampTest` aus [`test/hw/lamp_rig.py`](../test/hw/lamp_rig.py) ableiten; `self.rig` ist
@@ -142,7 +142,7 @@ rig test -f                     # beim ersten Fehler abbrechen
   den Hotspot 10–20 s lang ICMP- und TCP-Pakete (DNS über UDP ging sofort) – die Weboberfläche lud
   erst danach, auch am Handy. Seit **160 MHz** (`board_build.f_cpu` in `platformio.ini`) ist sie nach
   0,1–0,5 s erreichbar (10 von 10 Einwahlen; vorher 16 von 18 verzögert). HT20 am Hotspot hatte nichts
-  gebracht. `test_wlan` misst die Zeit weiterhin und gibt sie aus.
+  gebracht. `test_wlan` (`test_6_einwahl_dauer`) schlägt fehl, wenn die Einwahl wieder langsamer wird.
 
 ## Beispiele
 
