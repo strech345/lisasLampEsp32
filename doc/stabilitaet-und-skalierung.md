@@ -620,7 +620,7 @@ Neu gefunden bzw. bisher nicht beachtet:
 
 | # | Thema | Prio | Befund | Aufwand |
 |---|---|---|---|---|
-| 29 | Fehlerhaftes OTA-Update wird nicht zurückgerollt | 🟠 | ✅ | S |
+| 29 | ~~Fehlerhaftes OTA-Update wird nicht zurückgerollt~~ erledigt | 🟠 | ✅ | S |
 | 30 | Aufblitzen setzt eine gerade gedrehte Helligkeit zurück | 🟢 | ✅ | S |
 | 31 | Abgleich-Zeitpunkte gehen bei Neustart/Absturz verloren | 🟢 | ✅ | S |
 | 32 | Dateisystem-Update bei eingehängtem LittleFS | 🟢 | ✅ | S |
@@ -646,6 +646,13 @@ die Firmware erst nach einer stabilen Phase selbst bestätigen, z. B. in `loop()
 Hotspot nach dem OTA-Neustart wieder läuft: `esp_ota_mark_app_valid_cancel_rollback()` (nur wenn der Zustand
 `ESP_OTA_IMG_PENDING_VERIFY` ist). Ein Absturz vorher → Bootloader nimmt beim nächsten Start die alte Version.
 Ins Ereignisprotokoll: „OTA: neue Firmware bestätigt“ bzw. nach Rückfall „OTA: zurückgerollt“.
+
+> **Erledigt:** `verifyRollbackLater()` liefert true (`src/ota.cpp`). `otaBootCheck()` erkennt beim Start den
+> Probelauf („OTA: neue Firmware im Probelauf“), `otaLoop()` bestätigt nach 60 s („OTA: Firmware bestätigt“).
+> Vor geordnetem Neustart (z. B. zweites Teil-Update) und vor Deep Sleep wird sofort bestätigt
+> (`otaConfirmIfPending()`), sonst würde genau dieser Neustart zurückrollen. Eine Kennung in `RTC_NOINIT`
+> lässt die alte Version nach dem Rückfall „OTA: zurückgerollt“ protokollieren. Achtung: Auch Stromausfall
+> in den ersten 60 s nach einem Update führt zum Rückfall (gewollt: lieber alte Firmware als unbestätigte).
 
 ### 30. 🟢 Aufblitzen setzt eine gerade gedrehte Helligkeit zurück
 

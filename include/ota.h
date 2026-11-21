@@ -5,12 +5,24 @@
 // nur von der eigenen Seite (Origin passt zum Host). Nach Erfolg startet die Lampe neu; der Hotspot wird
 // danach automatisch wieder eingeschaltet (otaRestartStartsHotspot), damit gleich das zweite Teil-Update
 // folgen kann. Die Partitionstabelle (min_spiffs.csv) hat zwei App-Partitionen, die alte Firmware bleibt bis
-// zum erfolgreichen Abschluss aktiv.
+// zum erfolgreichen Abschluss aktiv. Eine neue Firmware läuft zuerst im Probelauf: Erst nach 60 s stabilem
+// Lauf (oder einem geordneten Neustart/Deep Sleep) wird sie bestätigt; stürzt sie vorher ab, startet der
+// Bootloader wieder die alte Version (Rollback, im Ereignisprotokoll „OTA: zurückgerollt“).
 
 #include <ESPAsyncWebServer.h>
 
 // Registriert /update am Webserver (in setUpWebserver(), vor onNotFound)
 void setUpOta(AsyncWebServer& server);
+
+// Beim Start (nach eventLogBoot): Probelauf einer neuen Firmware bzw. einen erfolgten Rückfall erkennen
+void otaBootCheck();
+
+// In loop(): bestätigt eine neue Firmware nach OTA_CONFIRM_AFTER_MS stabilem Lauf
+void otaLoop();
+
+// Bestätigt eine neue Firmware sofort (vor geordnetem Neustart und Deep Sleep — sonst würde der Bootloader
+// beim nächsten Start zurückrollen, z. B. beim zweiten Teil-Update kurz nach dem ersten)
+void otaConfirmIfPending();
 
 // true (einmalig), wenn dieser Start der Neustart nach einem OTA-Update ist → Hotspot gleich wieder an
 bool otaRestartStartsHotspot();

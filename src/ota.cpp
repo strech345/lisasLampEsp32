@@ -1,9 +1,12 @@
 // Update über die Weboberfläche (OTA) — Implementierung (siehe ota.h)
 // Der Upload läuft im async_tcp-Task und schreibt Stück für Stück mit Update.write() in die freie
 // App-Partition bzw. die Dateisystem-Partition. loop() wird nur für den Neustart beauftragt.
+// Rückfall: Eine neue Firmware startet im Probelauf (ESP_OTA_IMG_PENDING_VERIFY) und wird erst nach einer
+// stabilen Phase bestätigt. Startet sie vorher neu (Absturz, Watchdog), nimmt der Bootloader die alte Version.
 #include "ota.h"
 #include <Update.h>
 #include <esp_attr.h>
+#include <esp_ota_ops.h>
 #include "captive_portal.h"
 #include "debug_utils.h"
 #include "event_log.h"
@@ -13,6 +16,13 @@
 // Neustart nach OTA: Hotspot gleich wieder einschalten (RTC_NOINIT übersteht ESP.restart())
 #define OTA_RESTART_MAGIC 0x07A0B001u
 RTC_NOINIT_ATTR static uint32_t s_otaRestartMagic;
+
+// Probelauf einer neuen Firmware: Kennung übersteht Absturz und Rückfall → die alte Version erkennt so,
+// dass sie zurückgerollt wurde
+#define OTA_VERIFY_MAGIC 0x07A0B002u
+RTC_NOINIT_ATTR static uint32_t s_otaVerifyMagic;
+static bool s_pendingVerify = false;   // diese Firmware ist noch nicht bestätigt
+#define OTA_CONFIRM_AFTER_MS 60000     // so lange muss eine neue Firmware stabil laufen
 
 // Zustand eines Uploads (in request->_tempObject, die Bibliothek gibt ihn mit free() frei)
 struct OtaState {
@@ -24,6 +34,44 @@ struct OtaState {
 static volatile bool s_busy = false; // ein Update läuft
 static volatile unsigned long s_lastChunkMs = 0; // letztes empfangenes Stück (abgebrochene Uploads erkennen)
 #define OTA_STALE_MS 20000 // so lange ohne neues Stück → Upload gilt als abgebrochen
+
+// Überschreibt die schwache Funktion der Arduino-Core: Die neue Firmware NICHT schon vor setup() als gültig
+// markieren — das übernimmt otaConfirmIfPending() nach dem Probelauf
+extern "C" bool verifyRollbackLater() {
+    return true;
+}
+
+void otaBootCheck() {
+    esp_ota_img_states_t state;
+    const esp_partition_t* running = esp_ota_get_running_partition();
+    if(running != nullptr && esp_ota_get_state_partition(running, &state) == ESP_OK &&
+       state == ESP_OTA_IMG_PENDING_VERIFY) {
+        s_pendingVerify = true;
+        s_otaVerifyMagic = OTA_VERIFY_MAGIC;
+        logEvent("OTA: neue Firmware im Probelauf");
+        serialPrint("OTA: neue Firmware im Probelauf, Bestätigung nach 60 s");
+    } else if(s_otaVerifyMagic == OTA_VERIFY_MAGIC) {
+        // Die vorige (neue) Firmware war im Probelauf und ist abgestürzt → Bootloader hat diese alte gewählt
+        s_otaVerifyMagic = 0;
+        logEvent("OTA: zurückgerollt");
+        serialPrint("OTA: neue Firmware abgestürzt, alte Version läuft wieder");
+    }
+}
+
+void otaConfirmIfPending() {
+    if(!s_pendingVerify)
+        return;
+    s_pendingVerify = false;
+    s_otaVerifyMagic = 0;
+    esp_ota_mark_app_valid_cancel_rollback();
+    logEvent("OTA: Firmware bestätigt");
+    serialPrint("OTA: neue Firmware bestätigt");
+}
+
+void otaLoop() {
+    if(s_pendingVerify && millis() >= OTA_CONFIRM_AFTER_MS)
+        otaConfirmIfPending();
+}
 
 bool otaRestartStartsHotspot() {
     bool pending = s_otaRestartMagic == OTA_RESTART_MAGIC;

@@ -72,6 +72,7 @@ void setup() {
     debugInit();
     // Ereignisprotokoll: Einträge der vorigen Laufzeit übernehmen, Neustart-Grund — vor jedem logEvent()
     eventLogBoot(resetReasonName());
+    otaBootCheck(); // neue Firmware im Probelauf? Oder wurde gerade zurückgerollt?
     if(!LittleFS.begin()) {
         serialPrint("LittleFS mount failed");
     }
@@ -141,6 +142,7 @@ void setup() {
 void loop() {
     // --- Aufträge vom Webserver abarbeiten (hier im Arduino-Task, nicht im async_tcp-Task) ---
     processWebCommands();
+    otaLoop(); // neue Firmware nach stabiler Phase bestätigen (sonst Rückfall beim nächsten Start)
 
     // --- Hardware-Eingaben und Verbindungen ---
     wifiLoop();

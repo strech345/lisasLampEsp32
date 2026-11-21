@@ -9,6 +9,7 @@
 #include <freertos/semphr.h>
 #include "alarm.h"
 #include "debug_utils.h"
+#include "ota.h"
 #include "event_log.h"
 #include "json_utils.h"
 #include "lamp_state.h"
@@ -336,6 +337,7 @@ void processWebCommands() {
         } else {
             flushPendingSave(); // ausstehende Config sofort schreiben
         }
+        otaConfirmIfPending(); // geordneter Neustart: neue Firmware läuft → nicht zurückrollen
         ESP.restart();
     }
 }

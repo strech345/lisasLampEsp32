@@ -10,6 +10,7 @@
 #include "alarm.h"
 #include "celebration.h"
 #include "debug_utils.h"
+#include "ota.h"
 #include "system_utils.h"
 #include "store.h"
 #include "rtc_crystal.h"
@@ -140,6 +141,7 @@ void enterDeepSleep(uint64_t sleepTimeMs) {
 
     gpio_deep_sleep_hold_en(); // Hold gilt im Deep Sleep global; wird in initSleepManager() gelöst
 
+    otaConfirmIfPending(); // Aufwachen ist ein Neustart: neue Firmware vorher bestätigen
     Serial.flush();
     statusLedOff();
     esp_deep_sleep_start();
