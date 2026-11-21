@@ -142,8 +142,9 @@ wird deshalb im Sync-Callback gesetzt, nicht gepollt.
 
 Ist **LEDs → LED-Warnungen aktiv** eingeschaltet und die Lampe an (Helligkeit > 0), zeigt sie:
 - **rot**: keine gültige Uhrzeit (vor 2020),
-- **gelb**: letzte erfolgreiche Zeitquelle (NTP, TSF oder RDS) über 24 h her bzw. seit dem Start
-  nach 30 min noch keine.
+- **gelb**: letzte erfolgreiche Zeitquelle (NTP, TSF oder RDS) über 24 h her bzw. seit dem Einschalten
+  nach 30 min noch keine. Gerechnet wird mit den Abgleich-Zeitpunkten im RTC-Speicher (`clock_sync.cpp`),
+  damit die Warnung auch im Deep-Sleep-Betrieb erscheint (`millis()` beginnt nach jedem Aufwachen bei 0).
 
 Eine ausgeschaltete Lampe wird durch Warnungen nie eingeschaltet.
 

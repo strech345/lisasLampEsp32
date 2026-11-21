@@ -60,7 +60,7 @@ wird danach wieder Sleep.
 | `startAlert(…)` | Hinweis | `alerts.cpp` |
 | Hinweis abgelaufen oder kurzer Druck | Zustand vor dem Hinweis | `lamp_state.cpp` |
 | Warnungen an, Lampe an, Uhrzeit vor 2020 | Systemfehler | `lamp_state.cpp` |
-| Warnungen an, Lampe an, letzte Zeitquelle > 24 h (bzw. 30 min nach Start keine) | Systemwarnung | `lamp_state.cpp` |
+| Warnungen an, Lampe an, letzte Zeitquelle > 24 h (bzw. 30 min nach dem Einschalten keine; Zeitpunkte im RTC-Speicher) | Systemwarnung | `lamp_state.cpp` |
 
 Eine Konfigurationsänderung über die Weboberfläche beendet einen laufenden Wecker nur, wenn genau dieser
 Wecker deaktiviert oder zeitlich geändert wurde.

@@ -12,6 +12,7 @@
 #include "debug_utils.h"
 #include "event_log.h"
 #include "wifi_controller.h"
+#include "clock_sync.h"
 
 // Farben für Hinweise, Warnungen und Tasten-Aufblitzen (0x00RRGGBB)
 #define COLOR_GREEN 0x0000FF00
@@ -190,15 +191,20 @@ void checkLampState() {
             *s_lampState = LAMP_STATE_SYS_ERROR;
             return;
         }
-        unsigned long sinceSyncMs;
-        if(s_wifiTracker->lastSucceededTestTime == 0) {
-            // Noch nie synchronisiert → nach 30 Min. Schonfrist als veraltet markieren
-            sinceSyncMs = (millis() > 30UL * 60 * 1000) ? (25UL * 60 * 60 * 1000) : 0;
-        } else {
-            sinceSyncMs = millis() - s_wifiTracker->lastSucceededTestTime;
-        }
-        if(sinceSyncMs > 24UL * 60 * 60 * 1000) {
-            // Letzter NTP-Sync mehr als 24h her
+        // Alter der letzten Zeitquelle aus den Abgleich-Zeitpunkten im RTC-Speicher (clock_sync): Sie
+        // überstehen den Deep Sleep — millis() beginnt nach jedem Aufwachen bei 0, darüber erschiene die
+        // Warnung im Schlafbetrieb nie. Nach dem Einschalten (Speicher leer) gilt eine Schonfrist von 30 min.
+        time_t lastSync = lastClockSyncAt(CLOCK_SYNC_NTP);
+        if(lastClockSyncAt(CLOCK_SYNC_RDS) > lastSync)
+            lastSync = lastClockSyncAt(CLOCK_SYNC_RDS);
+        if(lastClockSyncAt(CLOCK_SYNC_TSF) > lastSync)
+            lastSync = lastClockSyncAt(CLOCK_SYNC_TSF);
+        bool stale;
+        if(lastSync == 0)
+            stale = millis() > 30UL * 60 * 1000; // seit dem Einschalten noch kein Abgleich
+        else
+            stale = now - lastSync > 24L * 60 * 60; // letzte Zeitquelle über 24 h her
+        if(stale) {
             *s_lampState = LAMP_STATE_SYS_WARNING;
             return;
         }
