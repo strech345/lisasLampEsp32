@@ -4,6 +4,7 @@
 #include <Arduino.h>
 #include <LittleFS.h>
 #include <esp_sleep.h>
+#include <esp_task_wdt.h>
 
 #include "alarm.h"
 #include "alerts.h"
@@ -27,6 +28,11 @@
 // Taktzeit der Hauptschleife in ms (Tick-Rate 1000 Hz): genug für LED-Animationen (≈ 10–20 ms je Bild),
 // Drehknopf läuft über Interrupts
 static const uint32_t LOOP_PERIOD_MS = 2;
+
+// Watchdog für loop(): hängt ein Durchlauf länger, startet die Lampe neu (Reset-Grund "task_wdt").
+// Ohne ihn bliebe eine hängende Lampe stumm, bis der Stecker gezogen wird — für einen Wecker der schlimmste
+// Fall. Längste gewollte Blockaden in loop(): WLAN-Moduswechsel, NVS-Schreiben, Werksreset (1 s).
+static const uint32_t LOOP_WDT_TIMEOUT_MS = 15000;
 
 // --- Globaler Zustand (die Module erhalten Zeiger darauf) ---
 static FullConfig appConfig;
@@ -102,6 +108,16 @@ void setup() {
 
     // --- Drehknopf (Ruhepegel lernen) ---
     initRotaryEncoder(appConfig.brightnessMode, myRotaryEncoderCallback);
+
+    // --- Watchdog für loop() (erst jetzt: setup() darf länger dauern, z. B. Kanal-Scan) ---
+    // Arduino zieht den Watchdog nach jedem loop()-Durchlauf selbst nach (loopTaskWDTEnabled).
+    esp_task_wdt_config_t wdtConfig = {
+        .timeout_ms = LOOP_WDT_TIMEOUT_MS, // gilt für alle überwachten Tasks (Standard wären 5 s)
+        .idle_core_mask = 0,               // Leerlauf-Task nicht überwachen (wie bisher)
+        .trigger_panic = true,             // Neustart mit Reset-Grund task_wdt
+    };
+    esp_task_wdt_reconfigure(&wdtConfig);
+    enableLoopWDT();
 
     logEvent("Boot");
     serialPrint("Initialized nach " + String(millis()) + " ms");

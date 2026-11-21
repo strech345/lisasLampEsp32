@@ -100,6 +100,11 @@ Der Takt am Ende verhindert, dass `loop()` ohne Pause kreist (vorher ~98 % CPU-L
 als 2 ms dauert, wird nicht zusätzlich verzögert. So bekommt der Leerlauf-Task Rechenzeit, ohne die Lampe unter
 Last zu bremsen.
 
+**Watchdog:** Am Ende von `setup()` wird `loop()` beim Task-Watchdog angemeldet (`enableLoopWDT()`, Timeout
+15 s für alle überwachten Tasks). Arduino zieht ihn nach jedem Durchlauf nach; hängt `loop()` länger, startet
+die Lampe neu (Reset-Grund `task_wdt` im Systemmonitor). In `loop()` daher nichts einbauen, das länger als
+ein paar Sekunden blockiert.
+
 ---
 
 ## Persistenz (NVS-Namespace `lisas_lamp_cfg`)
