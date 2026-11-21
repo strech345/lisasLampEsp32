@@ -263,6 +263,7 @@ static void handleGetEventLog(AsyncWebServerRequest* request, const String&) {
     uint32_t since = 0;
     if(request->hasParam("since"))
         since = (uint32_t)strtoul(request->getParam("since")->value().c_str(), nullptr, 10);
+    serialPrint("handleGetEventLog: since=" + String(since) + " lastSeq=" + String(eventLogNewestSeq()));
     sendEventLog(request, since);
 }
 

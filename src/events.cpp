@@ -6,6 +6,7 @@
 #include "event_log.h"
 #include "shared_state.h"
 #include "system_utils.h"
+#include "debug_utils.h"
 
 #define MAX_SSE_CLIENTS 4               // je Gerät am Hotspot eine Verbindung
 #define SSE_RECONNECT_MS 5000           // Wartezeit des Browsers vor dem Wiederverbinden
@@ -17,10 +18,20 @@ static AsyncEventSource s_events("/events");
 
 void setUpEvents(AsyncWebServer& server) {
     // Zu viele offene Verbindungen ablehnen (jede belegt einen Socket); die UI fragt dann per Polling
-    s_events.authorizeConnect([](AsyncWebServerRequest*) { return s_events.count() < MAX_SSE_CLIENTS; });
+    s_events.authorizeConnect([](AsyncWebServerRequest*) {
+        bool ok = s_events.count() < MAX_SSE_CLIENTS;
+        if(!ok)
+            serialPrint("SSE: Verbindung abgelehnt (zu viele)");
+        return ok;
+    });
+    // Achtung: Die Bibliothek ruft onConnect mit gesperrter Client-Liste auf — hier nie s_events.count()
+    // oder s_events.send() aufrufen (gleicher, nicht rekursiver Mutex → Selbstblockade des Webserver-Tasks,
+    // nach 15 s Watchdog-Neustart)
     s_events.onConnect([](AsyncEventSourceClient* client) {
         client->send("{}", "hello", 0, SSE_RECONNECT_MS); // setzt die Wiederverbindungszeit des Browsers
+        serialPrint("SSE: Client verbunden");
     });
+    s_events.onDisconnect([](AsyncEventSourceClient*) { serialPrint("SSE: Client getrennt"); });
     server.addHandler(&s_events);
 }
 
@@ -65,6 +76,7 @@ void eventsLoop(const LampState* lampState) {
             snprintf(buf, sizeof(buf), "{\"state\":%d,\"activeSet\":%u,\"brightness\":%u}", s_lastState,
                      (unsigned)activeSet, (unsigned)brightness);
             s_events.send(buf, "lamp");
+            serialPrint(String("SSE lamp: ") + buf);
         }
     }
     if(memcmp(&cfg, &s_lastConfig, sizeof(cfg)) != 0) {
@@ -73,6 +85,7 @@ void eventsLoop(const LampState* lampState) {
         if(clients) {
             snprintf(buf, sizeof(buf), "{\"rev\":%lu}", (unsigned long)s_configRev);
             s_events.send(buf, "config");
+            serialPrint(String("SSE config: ") + buf);
         }
     }
     if(logSeq != s_lastLogSeq && millis() - lastLogMs >= SSE_LOG_MIN_INTERVAL_MS) {
@@ -81,6 +94,7 @@ void eventsLoop(const LampState* lampState) {
         if(clients) {
             snprintf(buf, sizeof(buf), "{\"lastSeq\":%lu}", (unsigned long)logSeq);
             s_events.send(buf, "log");
+            serialPrint(String("SSE log: ") + buf);
         }
     }
     if(clients && isTimeForAction(&lastPingMs, SSE_PING_INTERVAL_MS))
