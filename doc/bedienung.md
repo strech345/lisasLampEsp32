@@ -136,7 +136,7 @@ Der **Systemmonitor** zeigt (alle 5 s aktualisiert, solange er offen ist) CPU-La
 | Speicher | RAM frei/gesamt, RAM-Minimum, größter freier Block, Dateisystem, Firmware, Flash-Chip |
 | System | CPU-Last, CPU-Takt, Temperatur, Laufzeit, letzter Neustartgrund |
 
-Die Abgleich-Zeitpunkte überstehen den Deep Sleep, nach Reset/Stromausfall steht dort „noch nie“. Der Verlauf liegt nur im Browser und ist nach einem Seiten-Reload leer.
+Die Abgleich-Zeitpunkte überstehen Deep Sleep, Neustart und Absturz; nach einem Stromausfall steht dort „noch nie“. Der Verlauf liegt nur im Browser und ist nach einem Seiten-Reload leer.
 
 **WLAN:** `******` im Passwortfeld steht für das gespeicherte Passwort. Wer das Feld leert, löscht das
 Passwort beim Speichern (Hotspot dann offen). Die Sektion ist in die Rubriken **Hotspot**, **Externes WLAN** und **Externes WLAN Fallback** gegliedert, je eine Zeile SSID und Passwort. Einen allgemeinen Speichern-Knopf gibt es nicht: Jede Zeilengruppe speichert über ihren eigenen **Haken** (`CheckButton.svelte`).

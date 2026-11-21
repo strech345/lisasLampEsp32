@@ -622,7 +622,7 @@ Neu gefunden bzw. bisher nicht beachtet:
 |---|---|---|---|---|
 | 29 | ~~Fehlerhaftes OTA-Update wird nicht zurückgerollt~~ erledigt | 🟠 | ✅ | S |
 | 30 | ~~Aufblitzen setzt eine gerade gedrehte Helligkeit zurück~~ erledigt | 🟢 | ✅ | S |
-| 31 | Abgleich-Zeitpunkte gehen bei Neustart/Absturz verloren | 🟢 | ✅ | S |
+| 31 | ~~Abgleich-Zeitpunkte gehen bei Neustart/Absturz verloren~~ erledigt | 🟢 | ✅ | S |
 | 32 | Dateisystem-Update bei eingehängtem LittleFS | 🟢 | ✅ | S |
 | 33 | Wecker 2:00–2:49 am Tag der Sommerzeit-Umstellung klingelt nicht | 🟢 | ✅ | S |
 | 34 | Firmware nimmt unmögliche Party-Tage an (31.04.) | 🟢 | ✅ | S |
@@ -683,6 +683,10 @@ obwohl die Uhr stimmt; der Systemmonitor zeigt „noch nie abgeglichen“.
 
 **Lösung:** Wie bei Wecker und Feier `RTC_NOINIT_ATTR` mit Kennung (Magic) verwenden; nach dem Einschalten
 (Kennung fehlt) auf 0 setzen. `s_failsSincePowerOn` (Backoff) gleich mit umstellen.
+
+> **Erledigt:** Zeitpunkte und Fehlerzähler liegen zusammen in einer `RTC_NOINIT`-Struktur mit Kennung
+> (`clock_sync.cpp`). `initClockSync()` (in `setup()` nach `initClock()`) übernimmt sie oder setzt sie auf 0 —
+> auch dann, wenn die Uhr ungültig ist oder hinter einem gespeicherten Zeitpunkt liegt.
 
 ### 32. 🟢 Dateisystem-Update bei eingehängtem LittleFS
 

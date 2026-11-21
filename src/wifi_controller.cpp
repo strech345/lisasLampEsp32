@@ -103,9 +103,8 @@ static void dropStaAfterSync();
 // Nach gescheitertem NTP-Versuch: Heimnetz erst abschalten, wenn der TSF-Fallback gerechnet hat
 static bool s_syncFailPending = false;
 
-// Gescheiterte Abgleiche seit dem Einschalten, solange noch keine Quelle die Uhr gestellt hat.
-// Im RTC-Speicher, damit der Backoff (nextSyncIntervalMs) auch über Deep Sleep weiterzählt.
-RTC_DATA_ATTR static uint8_t s_failsSincePowerOn = 0;
+// Gescheiterte Abgleiche seit dem Einschalten: clockSyncFailsSincePowerOn() (clock_sync.cpp, RTC_NOINIT —
+// der Backoff zählt über Deep Sleep und Neustart weiter).
 // Wartezeiten (min) nach dem Einschalten, solange die Uhr nur aus dem NVS stammt: Nach einem Stromausfall
 // startet meist auch der Router neu (1–3 min), der erste Versuch scheitert dann. Ohne Backoff käme der
 // nächste erst nach syncRetryMin (Standard 5 h) — mit falscher Uhrzeit für Wecker und Feier-Modus.
@@ -371,7 +370,8 @@ unsigned long nextSyncIntervalMs() {
     uint16_t minutes = retry ? g_systemSettings->syncRetryMin : g_systemSettings->syncIntervalMin;
     if(retry && !clockSyncedSincePowerOn()) {
         const uint8_t steps = sizeof(POWER_ON_BACKOFF_MIN) / sizeof(POWER_ON_BACKOFF_MIN[0]);
-        uint8_t idx = s_failsSincePowerOn == 0 ? 0 : s_failsSincePowerOn - 1;
+        const uint8_t fails = clockSyncFailsSincePowerOn();
+        uint8_t idx = fails == 0 ? 0 : fails - 1;
         if(idx >= steps)
             idx = steps - 1;
         if(POWER_ON_BACKOFF_MIN[idx] < minutes)
@@ -626,8 +626,7 @@ static void syncFailed(const char* why) {
     logEvent(why);
     serialPrint(why);
     s_lastSyncOk = false;
-    if(!clockSyncedSincePowerOn() && s_failsSincePowerOn < UINT8_MAX)
-        s_failsSincePowerOn++; // Backoff nach dem Einschalten (nextSyncIntervalMs)
+    noteClockSyncFailed(); // Backoff nach dem Einschalten (nextSyncIntervalMs)
     g_wifiTracker->staConfigValid = false;
     s_syncFailPending = true;
     WiFi.disconnect(false); // kein weiteres Verbinden, STA-Modus (Funkteil) bleibt für die Beacon-Erfassung
@@ -699,8 +698,7 @@ static void processWifiEvents() {
                 logEvent("NTP sync successful");
             g_wifiTracker->clockSynced = true;
             s_lastSyncOk = true; // nächster Abgleich nach syncIntervalMin
-            noteClockSync(CLOCK_SYNC_NTP); // Systemmonitor + Zeit im NVS sichern
-            s_failsSincePowerOn = 0;
+            noteClockSync(CLOCK_SYNC_NTP); // Systemmonitor + Zeit im NVS sichern, Fehlerzähler auf 0
             g_wifiTracker->lastSucceededTestTime = millis();
             onNtpSynced();
             s_dropStaPending = true; // Heimnetz nach dem TSF-Snapshot trennen (dropStaAfterSync)

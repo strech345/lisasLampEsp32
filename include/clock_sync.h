@@ -3,12 +3,22 @@
 // Zeitpunkte der letzten Uhr-Abgleiche je Quelle (für den Systemmonitor).
 // Absolut: NTP (Internet) und RDS (UKW-Radio) liefern die echte Uhrzeit.
 // Relativ: TSF rechnet die Uhrzeit aus den Beacon-Zählern bekannter WLANs hoch.
-// Die Zeitpunkte liegen im RTC-Speicher: Sie überstehen den Deep Sleep, nicht aber Reset/Stromausfall.
+// Die Zeitpunkte liegen im RTC_NOINIT-Speicher: Sie überstehen Deep Sleep, Neustart, Watchdog und Absturz
+// (die Systemzeit läuft dabei weiter), nicht aber einen Stromausfall.
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
 
 enum ClockSyncSource : uint8_t { CLOCK_SYNC_NTP = 0, CLOCK_SYNC_RDS = 1, CLOCK_SYNC_TSF = 2 };
+
+// In setup() direkt nach initClock(): nach dem Einschalten (oder wenn die Uhr zurückgesprungen ist) alle
+// Zeitpunkte und den Fehlerzähler auf 0 setzen, sonst die Werte der vorigen Laufzeit übernehmen
+void initClockSync();
+
+// Gescheiterte Abgleiche seit dem Einschalten, solange noch keine Quelle die Uhr gestellt hat
+// (Backoff in nextSyncIntervalMs); ein erfolgreicher Abgleich setzt den Zähler zurück
+uint8_t clockSyncFailsSincePowerOn();
+void noteClockSyncFailed();
 
 // Direkt nach settimeofday() aufrufen: merkt sich die (neue) Uhrzeit als Zeitpunkt des Abgleichs
 void noteClockSync(ClockSyncSource source);

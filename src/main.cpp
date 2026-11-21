@@ -22,6 +22,7 @@
 #include "sleep_manager.h"
 #include "events.h"
 #include "ota.h"
+#include "clock_sync.h"
 #include "shared_state.h"
 #include "store.h"
 #include "system_info.h"
@@ -94,6 +95,7 @@ void setup() {
 
     // --- Uhr und RTC-Quarz ---
     initClock(); // Zeitzone + Uhrzeit aus NVS, vor den Weckern
+    initClockSync(); // Abgleich-Zeitpunkte der vorigen Laufzeit übernehmen (nach dem Einschalten: 0)
     // Hardware-Prüfungen (Quarz, RDS-Modul) nur beim Einschalten, nicht nach Deep Sleep
     bool fromDeepSleep = esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_UNDEFINED;
     initRtcCrystal(&systemSettings, fromDeepSleep); // Taktquelle nur beim Boot umschaltbar
