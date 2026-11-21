@@ -8,12 +8,13 @@
 #include "debug_utils.h"
 #include "wifi_controller.h"
 
-// Zählt eine Anfrage als Bedienung (verlängert die Hotspot-Laufzeit). Ausgenommen sind die
-// Endpunkte, die die geöffnete Weboberfläche automatisch alle paar Sekunden abfragt — sonst liefe der
-// Hotspot ewig, solange irgendwo ein Tab offen ist. Captive-Portal-Prüfungen der Handys laufen nicht
+// Zählt eine Anfrage als Bedienung (verlängert die Hotspot-Laufzeit). Ausgenommen sind automatische
+// Abfragen der geöffneten Weboberfläche (Polling): Die UI kennzeichnet sie mit dem Header
+// "X-Background" (svelte-ui/src/lib/api.js) — sonst liefe der Hotspot ewig, solange irgendwo ein Tab
+// offen ist, und die Lampe käme nie in den Deep Sleep. Captive-Portal-Prüfungen der Handys laufen nicht
 // über die App-Routen und zählen daher ebenfalls nicht.
-static void markActivity(const char* uri) {
-    if(strcmp(uri, "/ping") == 0 || strcmp(uri, "/get_event_log") == 0 || strcmp(uri, "/get_rds_clock") == 0)
+static void markActivity(AsyncWebServerRequest* request) {
+    if(request->hasHeader("X-Background"))
         return;
     noteWebActivity();
 }
@@ -102,7 +103,7 @@ void setUpWebserver(AsyncWebServer& server, const IPAddress& localIP, const std:
                 // Request‑Callback – wird sofort ausgeführt, wenn kein Body kommt
                 [r](AsyncWebServerRequest* request) {
                     if(request->contentLength() == 0 && checkPostHeaders(request)) {
-                        markActivity(r.uri);
+                        markActivity(request);
                         r.handler(request, String(""));
                     }
                 },
@@ -144,13 +145,13 @@ void setUpWebserver(AsyncWebServer& server, const IPAddress& localIP, const std:
                         body.concat((const char*)buf, total);
                         free(buf);
                         request->_tempObject = nullptr;
-                        markActivity(r.uri);
+                        markActivity(request);
                         r.handler(request, body);
                     }
                 });
         } else {
             server.on(r.uri, r.method, [r](AsyncWebServerRequest* request) {
-                markActivity(r.uri);
+                markActivity(request);
                 r.handler(request, String(""));
             });
         }

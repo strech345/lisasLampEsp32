@@ -63,8 +63,10 @@ nächsten Prüfung, ohne WLAN-Neustart. Den Stand (letzte Abgleiche je Quelle, n
 - **Hotspot-Laufzeit:** `apTimeoutMin` ohne Bedienung → Hotspot aus, auch wenn ein Gerät verbunden bleibt.
   Handys bleiben oft im Hintergrund verbunden; ohne dieses Limit liefe der Hotspot ewig und verhinderte
   den Deep Sleep. Jede echte Anfrage an die Weboberfläche startet die Laufzeit neu (`noteWebActivity()`
-  in `captive_portal.cpp`); automatisches Nachfragen der geöffneten Seite (`/ping`, `/get_event_log`,
-  `/get_rds_clock`) und Captive-Portal-Prüfungen zählen nicht. Bei **0** gelten weder die Laufzeit noch
+  in `captive_portal.cpp`); automatisches Nachfragen der geöffneten Seite (Polling: Verbindungsprüfung,
+  aktive Szene, Systemmonitor, Ereignisprotokoll, RDS — von der UI mit dem Header `X-Background`
+  gekennzeichnet, siehe `getJson(url, { background: true })` in `svelte-ui/src/lib/api.js`) und
+  Captive-Portal-Prüfungen zählen nicht. Bei **0** gelten weder die Laufzeit noch
   die 1-min-Regel für den Hotspot: er bleibt an, bis er per Drehknopf ausgeschaltet wird — solange gibt
   es keinen Deep Sleep.
 - **Zeitabgleich (unabhängig vom Hotspot):** `checkWifiStart()` ist der einzige Zeitgeber fürs Heimnetz.

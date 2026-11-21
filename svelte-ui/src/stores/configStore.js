@@ -68,7 +68,7 @@ function createConfigStore() {
     // anzufassen — so wird nichts überschrieben, was gerade bearbeitet wird
     async syncActiveSet() {
       try {
-        const remote = await getJson("/get_config");
+        const remote = await getJson("/get_config", { background: true });
         update((config) =>
           remote.activeSet !== undefined && remote.activeSet !== config.activeSet
             ? { ...config, activeSet: remote.activeSet }

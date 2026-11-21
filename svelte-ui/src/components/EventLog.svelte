@@ -11,13 +11,13 @@
   let error = null;
   let refreshInterval = null;
 
-  // Lädt das Event-Log vom Gerät
-  async function loadLog() {
+  // Lädt das Event-Log vom Gerät; background = automatisches Nachladen (zählt nicht als Bedienung)
+  async function loadLog(background = false) {
     loading = true;
     const hadError = error !== null;
     error = null;
     try {
-      logData = await getJson("/get_event_log");
+      logData = await getJson("/get_event_log", { background });
     } catch (e) {
       error = $t("log.loadFailed", { msg: e.message });
       // Meldung nur beim ersten Fehler, nicht alle 10 s erneut
@@ -76,7 +76,7 @@
 
   onMount(() => {
     loadLog();
-    refreshInterval = setInterval(loadLog, 10000);
+    refreshInterval = setInterval(() => loadLog(true), 10000);
   });
 
   onDestroy(() => {
@@ -86,7 +86,7 @@
 
 <div class="event-log">
   <div class="log-header">
-    <button class="btn-blue refresh-btn" type="button" on:click={loadLog} disabled={loading}
+    <button class="btn-blue refresh-btn" type="button" on:click={() => loadLog()} disabled={loading}
       aria-label={$t("log.refresh")} title={$t("log.refresh")}>
       <svg class:spin={loading} viewBox="0 0 24 24" width="22" height="22" fill="none"
         stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">

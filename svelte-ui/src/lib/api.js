@@ -35,9 +35,13 @@ async function request(url, options) {
   return res;
 }
 
-// GET und Antwort als JSON parsen
-export async function getJson(url) {
-  const res = await request(url);
+// Kennzeichnet automatische Abfragen (Polling): Die Lampe zählt sie nicht als Bedienung, damit eine offene
+// Seite die Hotspot-Laufzeit (apTimeoutMin) nicht endlos verlängert (captive_portal.cpp, markActivity)
+const BACKGROUND_HEADERS = { "X-Background": "1" };
+
+// GET und Antwort als JSON parsen; background: true = automatische Abfrage (keine Bedienung)
+export async function getJson(url, { background = false } = {}) {
+  const res = await request(url, background ? { headers: BACKGROUND_HEADERS } : undefined);
   return res.json();
 }
 
@@ -60,7 +64,7 @@ export async function ping() {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 5000);
   try {
-    await request("/ping", { signal: controller.signal });
+    await request("/ping", { signal: controller.signal, headers: BACKGROUND_HEADERS });
     return true;
   } catch {
     return false;

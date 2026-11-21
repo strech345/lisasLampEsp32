@@ -25,7 +25,7 @@
     if (busy) return; // läuft noch eine Anfrage: überspringen
     busy = true;
     try {
-      const d = await getJson("/get_system_info");
+      const d = await getJson("/get_system_info", { background: true }); // Polling zählt nicht als Bedienung
       info = d;
       offline = false;
       // Eigenes Gerät am Hotspot (you=true); fehlt es, ist man über den Router verbunden

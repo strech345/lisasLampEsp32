@@ -75,7 +75,7 @@
   // Startet das RDS-Status-Polling (nie doppelt)
   function startRdsPolling() {
     if (rdsRefreshInterval) return;
-    rdsRefreshInterval = setInterval(loadRdsStatus, 10000);
+    rdsRefreshInterval = setInterval(() => loadRdsStatus(true), 10000);
   }
 
   // Stoppt das RDS-Status-Polling
@@ -295,10 +295,11 @@
     }
   }
 
-  // Lädt Zustand und Status der RDS-Uhr; startet das Polling, wenn RDS aktiv ist
-  async function loadRdsStatus() {
+  // Lädt Zustand und Status der RDS-Uhr; startet das Polling, wenn RDS aktiv ist.
+  // background = automatisches Nachladen (zählt nicht als Bedienung)
+  async function loadRdsStatus(background = false) {
     try {
-      const data = await getJson("/get_rds_clock");
+      const data = await getJson("/get_rds_clock", { background });
       rdsClockEnabled = data.enabled;
       rdsStatus = data;
       if (rdsClockEnabled) startRdsPolling();
