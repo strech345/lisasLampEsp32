@@ -337,7 +337,7 @@ void processWebCommands() {
         } else {
             flushPendingSave(); // ausstehende Config sofort schreiben
         }
-        otaConfirmIfPending(); // geordneter Neustart: neue Firmware läuft → nicht zurückrollen
+        otaBeforeRestart(); // Firmware bestätigen, ggf. "Hotspot nach Neustart" ins NVS
         ESP.restart();
     }
 }

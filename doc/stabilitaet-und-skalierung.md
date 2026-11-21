@@ -650,8 +650,13 @@ Ins Ereignisprotokoll: „OTA: neue Firmware bestätigt“ bzw. nach Rückfall �
 > **Erledigt:** `verifyRollbackLater()` liefert true (`src/ota.cpp`). `otaBootCheck()` erkennt beim Start den
 > Probelauf („OTA: neue Firmware im Probelauf“), `otaLoop()` bestätigt nach 60 s („OTA: Firmware bestätigt“).
 > Vor geordnetem Neustart (z. B. zweites Teil-Update) und vor Deep Sleep wird sofort bestätigt
-> (`otaConfirmIfPending()`), sonst würde genau dieser Neustart zurückrollen. Eine Kennung in `RTC_NOINIT`
-> lässt die alte Version nach dem Rückfall „OTA: zurückgerollt“ protokollieren. Achtung: Auch Stromausfall
+> (`otaBeforeRestart()` / `otaConfirmIfPending()`), sonst würde genau dieser Neustart zurückrollen. Die
+> Merker „Probelauf läuft“ und „Hotspot nach Neustart“ liegen im NVS (Namensraum `ota`): Im Test lag der
+> zunächst verwendete `RTC_NOINIT`-Merker in der neuen Firmware an anderer Adresse und wurde beim Start von
+> initialisierten RTC-Daten der IDF überschrieben — RTC_NOINIT taugt nur innerhalb derselben Firmware. Nach
+> dem Rückfall protokolliert die alte Version „OTA: zurückgerollt“ und schaltet den Hotspot wieder ein.
+> **Am Gerät geprüft** (Test-Adapter + absichtlich abstürzende Firmware): Probelauf → nach 60 s bestätigt,
+> Hotspot nach Update wieder da; Absturz → Rückfall in < 1 s, Protokolleintrag, Hotspot wieder da. Achtung: Auch Stromausfall
 > in den ersten 60 s nach einem Update führt zum Rückfall (gewollt: lieber alte Firmware als unbestätigte).
 
 ### 30. 🟢 Aufblitzen setzt eine gerade gedrehte Helligkeit zurück
@@ -704,6 +709,7 @@ im schlechten Fall Fehler im Dateisystem-Code.
 > Datei-Routen (`/`, `/app.js`, `/meerkat.avif` …) antworten 503 mit `Retry-After`, der Systemmonitor meldet
 > 0 KB. Bei Fehler, Abbruch oder abgerissenem Upload wird wieder eingehängt; nach Erfolg folgt ohnehin der
 > Neustart. Ein- und Aushängen laufen im async_tcp-Task, demselben, der LittleFS liest.
+> Am Gerät geprüft: während des Uploads `GET /` → 503 und 0 KB, nach dem Neustart wieder 200.
 
 ### 33. 🟢 Wecker 2:00–2:49 am Tag der Sommerzeit-Umstellung klingelt nicht
 
@@ -733,7 +739,8 @@ gefeiert. Gleiches Muster wie Punkt 24, nur für Party-Tage.
 
 **Lösung:** `day <= daysInMonth(2024, month)` (Schaltjahr → 29.02. erlaubt) aus `date_utils.h`.
 
-> **Erledigt:** `parseSystemConfigJson` lehnt 31.04., 30.02. usw. mit 400 ab; 29.02. bleibt erlaubt.
+> **Erledigt:** `parseSystemConfigJson` lehnt 31.04., 30.02. usw. mit 400 ab; 29.02. bleibt erlaubt
+> (am Gerät geprüft).
 
 ### 35. 🟢 Offener Hotspot erlaubt — dann darf jeder in Reichweite flashen
 

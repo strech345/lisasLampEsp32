@@ -3,10 +3,13 @@
 // App-Partition bzw. die Dateisystem-Partition. loop() wird nur für den Neustart beauftragt.
 // Rückfall: Eine neue Firmware startet im Probelauf (ESP_OTA_IMG_PENDING_VERIFY) und wird erst nach einer
 // stabilen Phase bestätigt. Startet sie vorher neu (Absturz, Watchdog), nimmt der Bootloader die alte Version.
+// Merker über den Neustart hinweg liegen im NVS, nicht im RTC_NOINIT-Speicher: Alte und neue Firmware
+// belegen den RTC-Speicher unterschiedlich (die IDF lädt dort beim Start sogar initialisierte Daten hin) —
+// ein RTC-Merker der einen Version wäre für die andere verloren oder Datenmüll.
 #include "ota.h"
 #include <Update.h>
 #include <LittleFS.h>
-#include <esp_attr.h>
+#include <Preferences.h>
 #include <esp_ota_ops.h>
 #include "captive_portal.h"
 #include "debug_utils.h"
@@ -14,16 +17,27 @@
 #include "web_commands.h"
 #include "wifi_controller.h"
 
-// Neustart nach OTA: Hotspot gleich wieder einschalten (RTC_NOINIT übersteht ESP.restart())
-#define OTA_RESTART_MAGIC 0x07A0B001u
-RTC_NOINIT_ATTR static uint32_t s_otaRestartMagic;
-
-// Probelauf einer neuen Firmware: Kennung übersteht Absturz und Rückfall → die alte Version erkennt so,
-// dass sie zurückgerollt wurde
-#define OTA_VERIFY_MAGIC 0x07A0B002u
-RTC_NOINIT_ATTR static uint32_t s_otaVerifyMagic;
+// NVS-Merker (Namensraum "ota"), geschrieben nur aus loop()/setup():
+//   "hotspot" = 1: nach dem Neustart Hotspot gleich wieder an (zweites Teil-Update folgt)
+//   "verify"  = 1: eine neue Firmware ist im Probelauf → findet ihn eine nicht wartende Firmware beim
+//                  Start, wurde zurückgerollt
+#define OTA_NVS_NAMESPACE "ota"
+static bool s_startHotspot = false;           // beim Start aus dem NVS gelesen
+static volatile bool s_hotspotAfterRestart = false; // Upload ok → vor dem Neustart ins NVS schreiben
 static bool s_pendingVerify = false;   // diese Firmware ist noch nicht bestätigt
 #define OTA_CONFIRM_AFTER_MS 60000     // so lange muss eine neue Firmware stabil laufen
+
+// Setzt (value = true) oder löscht einen Merker im NVS
+static void setNvsFlag(const char* key, bool value) {
+    Preferences p;
+    if(!p.begin(OTA_NVS_NAMESPACE, false))
+        return;
+    if(value)
+        p.putUChar(key, 1);
+    else if(p.isKey(key))
+        p.remove(key);
+    p.end();
+}
 
 // Zustand eines Uploads (in request->_tempObject, die Bibliothek gibt ihn mit free() frei)
 struct OtaState {
@@ -60,17 +74,27 @@ extern "C" bool verifyRollbackLater() {
 }
 
 void otaBootCheck() {
+    bool verifyFlag = false;
+    Preferences p;
+    if(p.begin(OTA_NVS_NAMESPACE, true)) { // fehlt der Namensraum noch, scheitert das (kein Merker)
+        s_startHotspot = p.getUChar("hotspot", 0) == 1;
+        verifyFlag = p.getUChar("verify", 0) == 1;
+        p.end();
+    }
+
     esp_ota_img_states_t state;
     const esp_partition_t* running = esp_ota_get_running_partition();
     if(running != nullptr && esp_ota_get_state_partition(running, &state) == ESP_OK &&
        state == ESP_OTA_IMG_PENDING_VERIFY) {
         s_pendingVerify = true;
-        s_otaVerifyMagic = OTA_VERIFY_MAGIC;
+        if(!verifyFlag)
+            setNvsFlag("verify", true);
         logEvent("OTA: neue Firmware im Probelauf");
         serialPrint("OTA: neue Firmware im Probelauf, Bestätigung nach 60 s");
-    } else if(s_otaVerifyMagic == OTA_VERIFY_MAGIC) {
+    } else if(verifyFlag) {
         // Die vorige (neue) Firmware war im Probelauf und ist abgestürzt → Bootloader hat diese alte gewählt
-        s_otaVerifyMagic = 0;
+        setNvsFlag("verify", false);
+        s_startHotspot = true; // wer gerade über den Hotspot aktualisiert hat, soll gleich wieder dran
         logEvent("OTA: zurückgerollt");
         serialPrint("OTA: neue Firmware abgestürzt, alte Version läuft wieder");
     }
@@ -80,8 +104,8 @@ void otaConfirmIfPending() {
     if(!s_pendingVerify)
         return;
     s_pendingVerify = false;
-    s_otaVerifyMagic = 0;
     esp_ota_mark_app_valid_cancel_rollback();
+    setNvsFlag("verify", false);
     logEvent("OTA: Firmware bestätigt");
     serialPrint("OTA: neue Firmware bestätigt");
 }
@@ -91,10 +115,20 @@ void otaLoop() {
         otaConfirmIfPending();
 }
 
+void otaBeforeRestart() {
+    otaConfirmIfPending();
+    if(s_hotspotAfterRestart)
+        setNvsFlag("hotspot", true);
+}
+
 bool otaRestartStartsHotspot() {
-    bool pending = s_otaRestartMagic == OTA_RESTART_MAGIC;
-    s_otaRestartMagic = 0;
-    return pending;
+    bool start = s_startHotspot;
+    s_startHotspot = false;
+    // Erst hier löschen, nicht schon in otaBootCheck(): Stürzt die neue Firmware vorher ab, braucht die
+    // zurückgerollte alte den Merker noch
+    if(start)
+        setNvsFlag("hotspot", false);
+    return start;
 }
 
 // Merkt einen Fehler im Zustand des Requests (erste Meldung gewinnt)
@@ -199,7 +233,7 @@ static void handleDone(AsyncWebServerRequest* request) {
         return;
     }
     logEvent("OTA ok, restarting");
-    s_otaRestartMagic = OTA_RESTART_MAGIC; // nach dem Neustart Hotspot wieder an
+    s_hotspotAfterRestart = true; // nach dem Neustart Hotspot wieder an (otaBeforeRestart schreibt ins NVS)
     request->send(200, "application/json", "{\"status\":\"ok\"}");
     queueWebCommand(STATE_CHANGE_RESTART, nullptr); // verzögerter Neustart in loop()
 }
