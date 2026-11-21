@@ -38,8 +38,8 @@ static_assert(SECRET_PW_OK(SECRET_AP_PASSWORD) && SECRET_PW_OK(SECRET_EXT_PASSWO
 
 static Preferences preferences;
 
-const char* PREF_NAMESPACE = "lisas_lamp_cfg";
-const char* CONFIG_KEY = "fullConfig";
+static const char* const PREF_NAMESPACE = "lisas_lamp_cfg";
+static const char* const CONFIG_KEY = "fullConfig";
 
 // Generischer Helfer: speichert ein beliebiges Struct in den Flash-Speicher
 template<typename T>
@@ -169,7 +169,7 @@ static bool ensureConfigExistsAndResetIfNot() {
     return ensureStructExists(CONFIG_KEY, sizeof(FullConfig), resetFullConfig);
 }
 
-const char* SYSTEM_SETTINGS_KEY = "systemSettings";
+static const char* const SYSTEM_SETTINGS_KEY = "systemSettings";
 
 // Kopiert tmpl nach dst und ersetzt den Platzhalter "{mac}" durch die letzten 2 Byte der Hotspot-MAC
 // (4 Hex-Ziffern, z. B. "Lampe-{mac}" → "Lampe-3A4F"). So hat jede Lampe aus demselben Build einen eigenen

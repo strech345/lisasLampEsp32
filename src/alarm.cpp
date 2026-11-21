@@ -30,7 +30,7 @@ static bool isSystemTimeValid() {
     return time(nullptr) >= 1577836800L;
 }
 
-Alarm alarms[MAX_ALARMS];
+static Alarm alarms[MAX_ALARMS];
 
 // --- Alarmstatus ---
 

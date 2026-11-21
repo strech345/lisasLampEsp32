@@ -19,7 +19,7 @@ static unsigned long s_flashEndMs = 0; // Zeitpunkt wann der Flash-Effekt endet 
 static LedState      s_preFlashState;  // Gespeicherter Zustand vor dem Flash
 
 // Startlänge = Maximum; die tatsächliche Anzahl setzt ledInit()/setLedCount() per setLength()
-WS2812FX ws2812fx = WS2812FX(MAX_LED_COUNT, PIN_LED_STRIP, NEO_GRBW + NEO_KHZ800);
+static WS2812FX ws2812fx = WS2812FX(MAX_LED_COUNT, PIN_LED_STRIP, NEO_GRBW + NEO_KHZ800);
 static uint8_t s_ledCount = DEFAULT_LED_COUNT; // aktuell angesteuerte Anzahl
 
 // --- Flammen-Effekt (eigener WS2812FX-Modus) ---

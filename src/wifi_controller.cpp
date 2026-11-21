@@ -142,8 +142,8 @@ static bool startAccessPoint(const char* tag) {
     return ok;
 }
 
-DNSServer dnsServer;
-AsyncWebServer server(80);
+static DNSServer dnsServer;
+static AsyncWebServer server(80);
 static bool serverStarted = false; // server.begin() darf nur einmal aufgerufen werden
 
 // --- Nachrichten aus fremden Tasks (WiFi-Event-Task, lwIP-Task) an den Hauptthread -------------

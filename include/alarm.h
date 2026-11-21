@@ -6,8 +6,6 @@
 #include "types.h"
 #include <time.h> // For time_t
 
-extern Alarm alarms[MAX_ALARMS];
-
 void setAlarms(const Alarm newAlarms[MAX_ALARMS]); // Alarme übernehmen (laufender Alarm/Auslösetage bleiben erhalten, außer bei Änderung)
 void resetAlarms();
 

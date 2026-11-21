@@ -41,7 +41,7 @@ static RotaryEncoderCallback _rotaryEncoderCallback;
 
 // Schrittweite 1 = Rohflanken; letzter Parameter false = interne Pullups statt Pulldowns
 // (das KY-040-Modul hat eigene Pullups, interne Pulldowns würden dagegen arbeiten)
-AiEsp32RotaryEncoder rotaryEncoder = AiEsp32RotaryEncoder(PIN_ENCODER_DT, PIN_ENCODER_CLK,
+static AiEsp32RotaryEncoder rotaryEncoder = AiEsp32RotaryEncoder(PIN_ENCODER_DT, PIN_ENCODER_CLK,
                                                           PIN_ENCODER_SW, -1, 1, false);
 
 // Zustand für die Drucktaster-Erkennung
