@@ -152,14 +152,14 @@ Standard zurückgesetzt — siehe TODO in der [README](../README.md).
 ## HTTP-API
 
 Alle POSTs: `Content-Type: application/json` (sonst 415), passender `Origin` falls gesendet (sonst 403),
-Body höchstens 4096 Bytes (sonst 413). Fehler: `{"status":"error","message":"…"}`.
+Body höchstens `MAX_BODY_SIZE` = 4096 Bytes (sonst 413; `static_assert` in `types.h`: eine volle `/set_config`-Anfrage muss hineinpassen). Fehler: `{"status":"error","message":"…"}`.
 POSTs ohne Nutzdaten senden `{}`.
 
 | Endpunkt | Methode | Inhalt |
 |---|---|---|
 | `/`, `/app.js`, `/pico.min.css`, `/meerkat.avif` | GET | Weboberfläche (gzip aus LittleFS) |
 | `/ping` | GET | `pong` (Verbindungsprüfung der UI) |
-| `/get_config` | GET | `FullConfig` als JSON |
+| `/get_config` | GET | `FullConfig` als JSON, dazu `limits` (Grenzwerte der Firmware: `maxAlarms`, `maxSets`, `maxLeds`, `maxCelebrations`, `lampNameMax`, `durationMax`, `apTimeoutMax`, `syncMin`, `syncMax`, `maxBody`; auch in `/get_system_config`) — die UI liest sie statt eigener Konstanten (`limitsStore.js`) |
 | `/set_config` | POST | Teil-Update der `FullConfig`; fehlende Felder bleiben, `brightnessMode` wird ignoriert (Drehknopf ist Master), Wertebereiche geprüft |
 | `/get_system_config` | GET | Hotspot/WLAN (Passwörter maskiert `******`), alle Schalter, `ledCount`, `lampName`, `celebrations` (`[{month, day}]`), Debug-Schalter (`statusLedEnabled`, `serialLogEnabled`, `eventLogEnabled`, `logToUsb`) |
 | `/set_system_config` | POST | Hotspot/WLAN; SSID 1–32; Passwort `******` (= unverändert), leer (= entfernen) oder 8–63; `lampName` (1–20 Zeichen), `celebrations` (0–8, ersetzt die Liste), `apTimeoutMin` (0–1440, 0 = unbegrenzt), `syncIntervalMin` und `syncRetryMin` (je 5–720) optional; neu gestartet wird nur der betroffene Modus (Hotspot-Daten → `restartAccessPoint()`, externe WLANs → `restartStaSync()`) |

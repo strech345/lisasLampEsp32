@@ -21,8 +21,7 @@ static void markActivity(AsyncWebServerRequest* request) {
     noteWebActivity();
 }
 
-// Maximale Größe eines POST-Bodys in Bytes
-static const size_t MAX_BODY_SIZE = 4096;
+// Maximale Größe eines POST-Bodys: MAX_BODY_SIZE (types.h)
 
 bool originMatchesHost(AsyncWebServerRequest* request) {
     if(!request->hasHeader("Origin"))
@@ -119,8 +118,11 @@ void setUpWebserver(AsyncWebServer& server, const IPAddress& localIP, const std:
                     if(index == 0) {
                         // Header- und Größenprüfung einmalig beim ersten Datenblock
                         if(total > MAX_BODY_SIZE) {
-                            request->send(413, "application/json",
-                                          "{\"status\":\"error\",\"message\":\"Anfrage zu groß (max. 4096 Bytes).\"}");
+                            char msg[96];
+                            snprintf(msg, sizeof(msg),
+                                     "{\"status\":\"error\",\"message\":\"Anfrage zu groß (max. %d Bytes).\"}",
+                                     MAX_BODY_SIZE);
+                            request->send(413, "application/json", msg);
                             return;
                         }
                         if(!checkPostHeaders(request)) {

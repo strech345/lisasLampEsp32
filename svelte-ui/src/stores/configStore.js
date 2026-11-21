@@ -4,12 +4,13 @@ import { get, writable } from "svelte/store";
 import { getJson, postJson } from "../lib/api.js";
 import { messageStore } from "./messageStore.js";
 import { t } from "../lib/i18n.js";
+import { limits, applyLimits } from "./limitsStore.js";
 
-export const MAX_ALARMS = 16; // muss zur Firmware passen (include/types.h)
+// Startwert bis zur ersten Antwort der Lampe; danach gilt limits.maxAlarms (limitsStore.js)
+const DEFAULT_MAX_ALARMS = 16;
 
 // Freier Wecker-Platz: weder wöchentlich (day > 0) noch einmalig (once)
 const EMPTY_ALARM = { day: 0, hour: 0, minute: 0, active: false, once: false };
-export const MAX_LIGHT_SETS = 6; // muss zur Firmware passen (include/types.h)
 
 // Neues Set beim Hinzufügen: Neutralweiß, statisch
 const NEW_SET = { colorMode: 1, animationMode: 0, color: { r: 255, g: 255, b: 255 } };
@@ -22,7 +23,7 @@ const defaultConfig = {
     { colorMode: 4, animationMode: 2, color: { r: 255, g: 255, b: 255 } },
   ],
   activeSet: 1,
-  alarms: Array(MAX_ALARMS)
+  alarms: Array(DEFAULT_MAX_ALARMS)
     .fill(null)
     .map(() => ({
       ...EMPTY_ALARM,
@@ -65,7 +66,8 @@ function createConfigStore() {
     async load() {
       const gen = editGen;
       try {
-        const config = await getJson("/get_config");
+        const { limits: deviceLimits, ...config } = await getJson("/get_config");
+        applyLimits(deviceLimits);
         if (gen !== editGen || pendingPosts > 0) return;
         originalConfig = JSON.parse(JSON.stringify(config));
         set(config);
@@ -135,10 +137,10 @@ function createConfigStore() {
       this.post(["sets"]);
     },
 
-    // Hängt ein neues Set an (max. MAX_LIGHT_SETS)
+    // Hängt ein neues Set an (höchstens limits.maxSets)
     addSet() {
       update((config) => {
-        if (config.sets.length >= MAX_LIGHT_SETS) return config;
+        if (config.sets.length >= get(limits).maxSets) return config;
         return { ...config, sets: [...config.sets, { ...NEW_SET, color: { ...NEW_SET.color } }] };
       });
       this.post(["sets"]);
@@ -178,7 +180,7 @@ function createConfigStore() {
     addAlarm(date = null) {
       update((config) => {
         const alarms = [...config.alarms];
-        for (let i = 0; i < MAX_ALARMS; i++) {
+        for (let i = 0; i < alarms.length; i++) {
           if (alarms[i].day === 0 && !alarms[i].once) {
             alarms[i] = date
               ? { day: 0, hour: 7, minute: 0, active: true, once: true, date }

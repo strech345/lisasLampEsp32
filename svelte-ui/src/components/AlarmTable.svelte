@@ -1,6 +1,7 @@
 <!-- Weckerliste: je Wecker eine Zeile mit Aktiv-Schalter, Wochentag oder Datum (einmalig), Uhrzeit, Löschen. -->
 <script>
-  import { configStore, MAX_ALARMS } from '../stores/configStore.js';
+  import { configStore } from '../stores/configStore.js';
+  import { limits } from '../stores/limitsStore.js';
   import { getJson } from '../lib/api.js';
   import { t } from '../lib/i18n.js';
 
@@ -152,8 +153,8 @@
     </div>
   {/each}
 
-  <!-- Beim Maximum der Firmware (MAX_ALARMS) ausgegraut -->
-  <button class="btn-small btn-blue add" type="button" disabled={activeAlarms.length >= MAX_ALARMS} on:click={addAlarm}>
+  <!-- Beim Maximum der Firmware (limits.maxAlarms) ausgegraut -->
+  <button class="btn-small btn-blue add" type="button" disabled={activeAlarms.length >= $limits.maxAlarms} on:click={addAlarm}>
     {$t("alarm.add")}
   </button>
 </div>

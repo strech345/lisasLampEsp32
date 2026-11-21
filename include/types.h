@@ -26,6 +26,13 @@ struct CelebrationDay {
 
 #define MAX_CELEBRATIONS 8
 #define LAMP_NAME_MAX_LEN 20
+#define MAX_DURATION_MIN 1440 // Gute-Nacht- und Weckdauer höchstens 24 h
+
+// Größte erlaubte POST-Anfrage (captive_portal.cpp). Die UI schickt bei /set_config höchstens alle Wecker
+// (≈ 80 Byte je Wecker) und alle Szenen (≈ 70 Byte je Szene) plus ≈ 200 Byte Rest — das muss hineinpassen.
+#define MAX_BODY_SIZE 4096
+static_assert(MAX_ALARMS * 80 + MAX_LIGHT_SETS * 70 + 200 <= MAX_BODY_SIZE,
+              "MAX_BODY_SIZE zu klein für eine volle /set_config-Anfrage (MAX_ALARMS/MAX_LIGHT_SETS erhöht?)");
 
 // Hotspot-Laufzeit und Zeitabgleich (Minuten, in der Weboberfläche einstellbar).
 // Standardwerte = bisheriges festes Verhalten: Hotspot 10 min ohne Bedienung, Zeitabgleich alle 5 h.

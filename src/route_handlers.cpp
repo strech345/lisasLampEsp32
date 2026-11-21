@@ -89,7 +89,9 @@ static void handleSetLedCount(AsyncWebServerRequest* request, const String& body
     }
     int count = doc["count"];
     if(count < 1 || count > MAX_LED_COUNT) {
-        sendError(request, 400, "LED-Anzahl muss 1–16 sein.");
+        char msg[48];
+        snprintf(msg, sizeof(msg), "LED-Anzahl muss 1–%d sein.", MAX_LED_COUNT);
+        sendError(request, 400, msg);
         return;
     }
     uint8_t value = (uint8_t)count;

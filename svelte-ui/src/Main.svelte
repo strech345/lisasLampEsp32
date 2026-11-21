@@ -11,6 +11,7 @@
   import Snowfall from "./components/Snowfall.svelte";
   import Balloons from "./components/Balloons.svelte";
   import { t } from "./lib/i18n.js";
+  import { limits } from "./stores/limitsStore.js";
 
   const now = new Date();
   const month = now.getMonth(); // 0-11
@@ -27,10 +28,10 @@
   $: goodNightDuration = $configStore.goodNightDuration || 30;
   $: alarmDuration = $configStore.alarmDuration || 30;
 
-  // Dauer muss eine ganze Zahl von 1 bis 1440 Minuten sein, sonst Meldung und kein Senden
+  // Dauer muss eine ganze Zahl von 1 bis limits.durationMax (1440) Minuten sein, sonst Meldung und kein Senden
   function validDuration(raw, label, inputEl) {
     const value = Number(raw);
-    if (raw === "" || !Number.isInteger(value) || value < 1 || value > 1440) {
+    if (raw === "" || !Number.isInteger(value) || value < 1 || value > $limits.durationMax) {
       messageStore.show("error", $t("main.durationInvalid", { label }));
       // Anzeige auf den gespeicherten Wert zurücksetzen
       if (inputEl) inputEl.value = inputEl.id === "goodNightDuration" ? goodNightDuration : alarmDuration;
@@ -106,7 +107,7 @@
           value={goodNightDuration}
           on:change={handleGoodNightChange}
           min="1"
-          max="1440"
+          max={$limits.durationMax}
         />
         <span class="unit">{$t("main.min")}</span>
 
@@ -117,7 +118,7 @@
           value={alarmDuration}
           on:change={handleAlarmChange}
           min="1"
-          max="1440"
+          max={$limits.durationMax}
         />
         <span class="unit">{$t("main.min")}</span>
       </div>

@@ -6,6 +6,7 @@
   import { WIFI_KEYS, systemStore, lampName, celebrations } from "./stores/systemStore.js";
   import { getJson, postJson } from "./lib/api.js";
   import { isMockEnabled } from "./lib/mockData.js";
+  import { limits, applyLimits } from "./stores/limitsStore.js";
   import SystemMonitor from "./components/SystemMonitor.svelte";
   import EventLog from "./components/EventLog.svelte";
   import { online } from "./stores/connectionStore.js";
@@ -29,7 +30,6 @@
   let warningsEnabled = true;
   let deepSleepEnabled = true;
   let ledCount = 4;        // Anzahl der LEDs im Streifen
-  const MAX_LED_COUNT = 16; // muss zur Firmware passen (include/types.h)
   let tsfFallbackEnabled = true;
   let tsfStatus = null;
   let rdsClockEnabled = false;
@@ -41,8 +41,7 @@
   let restarting = false;
 
   // Persönliches: Name der Lampe und Party-Tage (eigener Speichern-Knopf)
-  const MAX_CELEBRATIONS = 8;   // muss zur Firmware passen (include/types.h)
-  const NAME_MAX_LEN = 20;      // muss zur Firmware passen (LAMP_NAME_MAX_LEN)
+  // Grenzen (Anzahl Party-Tage, Namenslänge, LEDs, Zeiten) kommen aus der Firmware: $limits (limitsStore.js)
   let personalName = "";
   let personalDays = [];        // [{month, day}], Monat 1–12
   let personalOriginal = "";    // gespeicherter Stand als JSON (Änderungsanzeige)
@@ -97,6 +96,7 @@
   async function loadSwitches() {
     try {
       const s = await getJson("/get_system_config");
+      applyLimits(s.limits);
       warningsEnabled = s.warningsEnabled;
       deepSleepEnabled = s.deepSleepEnabled;
       if (s.ledCount) ledCount = s.ledCount;
@@ -115,8 +115,8 @@
   // Speichert die LED-Anzahl (wirkt sofort); ungültige Eingaben werden zurückgesetzt
   async function handleLedCountChange(event) {
     const value = parseInt(event.target.value, 10);
-    if (!Number.isInteger(value) || value < 1 || value > MAX_LED_COUNT) {
-      messageStore.show("error", $t("set.msg.ledRange", { max: MAX_LED_COUNT }));
+    if (!Number.isInteger(value) || value < 1 || value > $limits.maxLeds) {
+      messageStore.show("error", $t("set.msg.ledRange", { max: $limits.maxLeds }));
       loadSwitches();
       return;
     }
@@ -147,7 +147,7 @@
 
   // Fügt einen Party-Tag hinzu (heute als Vorschlag)
   function addPartyDay() {
-    if (personalDays.length >= MAX_CELEBRATIONS) return;
+    if (personalDays.length >= $limits.maxCelebrations) return;
     const now = new Date();
     personalDays = [...personalDays, { month: now.getMonth() + 1, day: now.getDate() }];
     savePersonal();
@@ -181,8 +181,8 @@
       personalName = o.n;
       personalDays = o.d;
     };
-    if (name.length < 1 || byteLength(name) > NAME_MAX_LEN) {
-      messageStore.show("error", $t("set.val.lampName", { max: NAME_MAX_LEN }));
+    if (name.length < 1 || byteLength(name) > $limits.lampNameMax) {
+      messageStore.show("error", $t("set.val.lampName", { max: $limits.lampNameMax }));
       restore();
       return;
     }
@@ -679,7 +679,7 @@
         <fieldset class="plain" disabled={!$online}>
         <div class="group">
           <label for="lampName">{$t("set.personal.name")}</label>
-          <input type="text" id="lampName" maxlength={NAME_MAX_LEN} bind:value={personalName} on:change={savePersonal} />
+          <input type="text" id="lampName" maxlength={$limits.lampNameMax} bind:value={personalName} on:change={savePersonal} />
         </div>
 
         <div class="group">
@@ -700,7 +700,7 @@
           {:else}
             <small class="hint">{$t("set.personal.none")}</small>
           {/each}
-          <button type="button" class="btn-small btn-blue add-day" disabled={personalDays.length >= MAX_CELEBRATIONS}
+          <button type="button" class="btn-small btn-blue add-day" disabled={personalDays.length >= $limits.maxCelebrations}
             on:click={addPartyDay}>{$t("set.personal.add")}</button>
         </div>
         </fieldset>
@@ -737,7 +737,7 @@
 
               <!-- Laufzeit im selben Raster wie SSID/Passwort; „min“ steht in der Spalte der Haken -->
               <label for="apTimeoutMin">{$t("set.wifi.apTimeout")}</label>
-              <input type="number" id="apTimeoutMin" min="0" max="1440" step="1" value={$systemStore.apTimeoutMin}
+              <input type="number" id="apTimeoutMin" min="0" max={$limits.apTimeoutMax} step="1" value={$systemStore.apTimeoutMin}
                 on:change={(e) => saveMinutes("apTimeoutMin", 0, 1440, $t("set.wifi.apTimeout"), e)} />
               <span class="unit wunit">{$t("main.min")}</span>
             </div>
@@ -830,12 +830,12 @@
         <div class="group">
           <div class="nrow nrow-unit">
             <label for="syncIntervalMin">{$t("set.wifi.syncInterval")}</label>
-            <input type="number" id="syncIntervalMin" min="5" max="720" step="1" value={$systemStore.syncIntervalMin}
+            <input type="number" id="syncIntervalMin" min={$limits.syncMin} max={$limits.syncMax} step="1" value={$systemStore.syncIntervalMin}
               on:change={(e) => saveMinutes("syncIntervalMin", 5, 720, $t("set.wifi.syncInterval"), e)} />
             <span class="unit">{$t("main.min")}</span>
 
             <label for="syncRetryMin">{$t("set.wifi.syncRetry")}</label>
-            <input type="number" id="syncRetryMin" min="5" max="720" step="1" value={$systemStore.syncRetryMin}
+            <input type="number" id="syncRetryMin" min={$limits.syncMin} max={$limits.syncMax} step="1" value={$systemStore.syncRetryMin}
               on:change={(e) => saveMinutes("syncRetryMin", 5, 720, $t("set.wifi.syncRetry"), e)} />
             <span class="unit">{$t("main.min")}</span>
           </div>
@@ -986,7 +986,7 @@
         <div class="group">
           <div class="nrow">
             <label for="ledCount">{$t("set.sys.ledCount")}</label>
-            <input id="ledCount" type="number" min="1" max={MAX_LED_COUNT} value={ledCount}
+            <input id="ledCount" type="number" min="1" max={$limits.maxLeds} value={ledCount}
               on:change={handleLedCountChange} />
           </div>
         </div>

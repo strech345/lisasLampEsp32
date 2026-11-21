@@ -1,7 +1,8 @@
 <script>
   // Szenen: bis zu 6 Kombinationen aus Lichtfarbe und Animation. Eines ist aktiv; am Drehknopf
   // wechselt "gedrückt halten + drehen" zwischen den Sets.
-  import { configStore, MAX_LIGHT_SETS } from "../stores/configStore.js";
+  import { configStore } from "../stores/configStore.js";
+  import { limits } from "../stores/limitsStore.js";
   import { t } from "../lib/i18n.js";
 
   // Lichtfarben; Reihenfolge = Anzeige, id = colorMode in der Firmware
@@ -124,11 +125,11 @@
     </div>
   {/each}
 
-  <!-- Bei MAX_LIGHT_SETS Sets ausgegraut -->
+  <!-- Beim Maximum der Firmware (limits.maxSets) ausgegraut -->
   <button
     type="button"
     class="btn-small btn-blue add"
-    disabled={sets.length >= MAX_LIGHT_SETS}
+    disabled={sets.length >= $limits.maxSets}
     on:click={() => configStore.addSet()}
   >
     {$t("sets.add")}

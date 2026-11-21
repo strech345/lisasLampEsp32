@@ -1,6 +1,11 @@
 // JSON-Serialisierung/-Deserialisierung — Implementierung
 #include "json_utils.h"
 #include "date_utils.h"
+
+// MIN_SYNC_INTERVAL_MIN als Text für Meldungen mit zwei Grenzwerten
+#define STR_(x) #x
+#define STR(x) STR_(x)
+#define STR_SYNC_MIN STR(MIN_SYNC_INTERVAL_MIN)
 #include "system_info.h"
 
 String createConfigJson(const FullConfig& config) {
@@ -40,6 +45,7 @@ String createConfigJson(const FullConfig& config) {
         }
     }
 
+    fillLimitsJson(doc["limits"].to<JsonObject>()); // Grenzwerte für die UI (statt eigener Konstanten)
     String jsonResponse;
     serializeJson(doc, jsonResponse);
     return jsonResponse;
@@ -50,6 +56,26 @@ static bool fail(String* error, const char* msg) {
     if(error)
         *error = msg;
     return false;
+}
+
+// Wie fail(), mit printf-Format — für Meldungen, die Grenzwerte aus types.h nennen
+static bool failf(String* error, const char* fmt, long value) {
+    char buf[96];
+    snprintf(buf, sizeof(buf), fmt, value);
+    return fail(error, buf);
+}
+
+void fillLimitsJson(JsonObject obj) {
+    obj["maxAlarms"] = MAX_ALARMS;
+    obj["maxSets"] = MAX_LIGHT_SETS;
+    obj["maxLeds"] = MAX_LED_COUNT;
+    obj["maxCelebrations"] = MAX_CELEBRATIONS;
+    obj["lampNameMax"] = LAMP_NAME_MAX_LEN;
+    obj["durationMax"] = MAX_DURATION_MIN;
+    obj["apTimeoutMax"] = MAX_AP_TIMEOUT_MIN;
+    obj["syncMin"] = MIN_SYNC_INTERVAL_MIN;
+    obj["syncMax"] = MAX_SYNC_INTERVAL_MIN;
+    obj["maxBody"] = MAX_BODY_SIZE;
 }
 
 // Liest eine Ganzzahl aus JSON; fehlt das Feld (oder ist es keine Zahl), bleibt `current`.
@@ -77,7 +103,7 @@ bool parseConfigJson(const String& jsonString, FullConfig& config, String* error
     JsonArrayConst setsArray = doc["sets"].as<JsonArrayConst>();
     if(!setsArray.isNull()) {
         if(setsArray.size() < 1 || setsArray.size() > MAX_LIGHT_SETS)
-            return fail(error, "Es muss 1–6 Sets geben.");
+            return failf(error, "Es muss 1–%ld Szenen geben.", MAX_LIGHT_SETS);
         LightSet sets[MAX_LIGHT_SETS];
         memset(sets, 0, sizeof(sets));
         int i = 0;
@@ -105,11 +131,11 @@ bool parseConfigJson(const String& jsonString, FullConfig& config, String* error
         v = tmp.setCount - 1; // Liste wurde gekürzt → letztes Set
     }
     tmp.activeSet = v;
-    if(!readIntRange(doc["goodNightDuration"], tmp.goodNightDuration, 1, 1440, v))
-        return fail(error, "Gute-Nacht-Dauer muss 1–1440 Minuten sein.");
+    if(!readIntRange(doc["goodNightDuration"], tmp.goodNightDuration, 1, MAX_DURATION_MIN, v))
+        return failf(error, "Gute-Nacht-Dauer muss 1–%ld Minuten sein.", MAX_DURATION_MIN);
     tmp.goodNightDuration = v;
-    if(!readIntRange(doc["alarmDuration"], tmp.alarmDuration, 1, 1440, v))
-        return fail(error, "Weckdauer muss 1–1440 Minuten sein.");
+    if(!readIntRange(doc["alarmDuration"], tmp.alarmDuration, 1, MAX_DURATION_MIN, v))
+        return failf(error, "Weckdauer muss 1–%ld Minuten sein.", MAX_DURATION_MIN);
     tmp.alarmDuration = v;
     if(!readIntRange(doc["animationSpeed"], tmp.animationSpeed, 10, 65535, v))
         return fail(error, "Animationsgeschwindigkeit muss 10–65535 sein.");
@@ -118,7 +144,7 @@ bool parseConfigJson(const String& jsonString, FullConfig& config, String* error
 
     JsonArrayConst alarmsArray = doc["alarms"].as<JsonArrayConst>();
     if(!alarmsArray.isNull()) {
-        if(alarmsArray.size() > MAX_ALARMS) return fail(error, "Zu viele Wecker.");
+        if(alarmsArray.size() > MAX_ALARMS) return failf(error, "Höchstens %ld Wecker.", MAX_ALARMS);
         int i = 0;
         for(JsonObjectConst alarmObj : alarmsArray) {
             if(!readIntRange(alarmObj["day"], tmp.alarms[i].day, 0, 7, v)) return fail(error, "Wecker-Tag muss 0–7 sein.");
@@ -213,6 +239,7 @@ String createSystemConfigJson(const SystemSettings& systemSettings) {
     doc["syncRetryMin"]    = systemSettings.syncRetryMin;
     // Firmware-Version: die UI vergleicht sie beim Laden mit ihrer eigenen (UI und Firmware getrennt geflasht)
     doc["fwVersion"] = firmwareVersion();
+    fillLimitsJson(doc["limits"].to<JsonObject>()); // Grenzwerte für die UI
     String jsonResponse;
     serializeJson(doc, jsonResponse);
     return jsonResponse;
@@ -280,13 +307,13 @@ bool parseSystemConfigJson(const String& jsonString, SystemSettings& systemSetti
     // Hotspot-Laufzeit (0 = unbegrenzt) und Sync-Intervalle in Minuten; fehlende Felder bleiben
     long v;
     if(!readIntRange(doc["apTimeoutMin"], tmp.apTimeoutMin, 0, MAX_AP_TIMEOUT_MIN, v))
-        return fail(error, "Hotspot-Laufzeit muss 0–1440 Minuten sein.");
+        return failf(error, "Hotspot-Laufzeit muss 0–%ld Minuten sein.", MAX_AP_TIMEOUT_MIN);
     tmp.apTimeoutMin = v;
     if(!readIntRange(doc["syncIntervalMin"], tmp.syncIntervalMin, MIN_SYNC_INTERVAL_MIN, MAX_SYNC_INTERVAL_MIN, v))
-        return fail(error, "Sync-Intervall muss 5–720 Minuten sein.");
+        return failf(error, "Sync-Intervall muss " STR_SYNC_MIN "–%ld Minuten sein.", MAX_SYNC_INTERVAL_MIN);
     tmp.syncIntervalMin = v;
     if(!readIntRange(doc["syncRetryMin"], tmp.syncRetryMin, MIN_SYNC_INTERVAL_MIN, MAX_SYNC_INTERVAL_MIN, v))
-        return fail(error, "Wiederholungs-Intervall muss 5–720 Minuten sein.");
+        return failf(error, "Wiederholungs-Intervall muss " STR_SYNC_MIN "–%ld Minuten sein.", MAX_SYNC_INTERVAL_MIN);
     tmp.syncRetryMin = v;
 
     // Name der Lampe: fehlt das Feld, bleibt er; sonst 1–20 Zeichen
@@ -294,7 +321,7 @@ bool parseSystemConfigJson(const String& jsonString, SystemSettings& systemSetti
         const char* name = doc["lampName"];
         size_t len = strlen(name);
         if(len < 1 || len > LAMP_NAME_MAX_LEN)
-            return fail(error, "Name der Lampe muss 1–20 Zeichen lang sein.");
+            return failf(error, "Name der Lampe muss 1–%ld Zeichen lang sein.", LAMP_NAME_MAX_LEN);
         strlcpy(tmp.lampName, name, sizeof(tmp.lampName));
     }
 
@@ -302,7 +329,7 @@ bool parseSystemConfigJson(const String& jsonString, SystemSettings& systemSetti
     JsonArrayConst cel = doc["celebrations"].as<JsonArrayConst>();
     if(!cel.isNull()) {
         if(cel.size() > MAX_CELEBRATIONS)
-            return fail(error, "Höchstens 8 Party-Tage.");
+            return failf(error, "Höchstens %ld Party-Tage.", MAX_CELEBRATIONS);
         CelebrationDay days[MAX_CELEBRATIONS];
         memset(days, 0, sizeof(days));
         uint8_t n = 0;

@@ -10,6 +10,10 @@
 // Passwörter werden in der API immer als Maske zurückgegeben — nie im Klartext
 const char* const PASSWORD_MASK = "******";
 
+// Grenzwerte der Firmware (Anzahl Wecker/Szenen/LEDs/Party-Tage, Längen, Bereiche) als Objekt "limits" in
+// /get_config und /get_system_config — die UI liest sie statt eigener Konstanten
+void fillLimitsJson(JsonObject obj);
+
 // Serialisiert die Lampenkonfiguration (Farbe, Modi, Alarme) als JSON-String
 String createConfigJson(const FullConfig& config);
 
