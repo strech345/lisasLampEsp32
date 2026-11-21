@@ -110,6 +110,12 @@ static void sleep_short_window_stays_awake() {
     CHECK_EQ(calcSleepMs(sleepParams(6 * MIN, -1)), 0);
 }
 
+static void sleep_alarm_just_beyond_lead_not_ignored() {
+    // Wecker in 5 min + 2 s: Vorlauf + Drift (5 min + 4,5 s) ist größer als die Wartezeit. Der Wecker darf
+    // dann nicht übersehen werden (sonst 5 h Schlaf) — die Lampe muss wach bleiben.
+    CHECK_EQ(calcSleepMs(sleepParams(5 * MIN + 2000, -1)), 0);
+}
+
 static void sleep_celebration_far_away_no_overflow() {
     // Feier in 200 Tagen (> 2^32 ms): darf die Schlafdauer nicht verkürzen
     CHECK_EQ(calcSleepMs(sleepParams(-1, 200LL * 24 * HOUR)), 5 * HOUR);
@@ -188,6 +194,7 @@ int main() {
     RUN(sleep_alarm_running_or_imminent);
     RUN(sleep_wakes_before_alarm_with_drift);
     RUN(sleep_short_window_stays_awake);
+    RUN(sleep_alarm_just_beyond_lead_not_ignored);
     RUN(sleep_celebration_far_away_no_overflow);
     RUN(tsf_estimate_without_and_with_drift);
     RUN(tsf_drift_measured_after_two_hours);

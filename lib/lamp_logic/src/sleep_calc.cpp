@@ -21,11 +21,11 @@ uint32_t calcSleepMs(const SleepParams& p) {
             continue;
         uint32_t raw = ms > 0xFFFFFFFFLL ? 0xFFFFFFFFu : (uint32_t)ms;
         uint32_t lead = p.leadMs + driftMs(raw, p.driftPpm);
-        if(raw > lead) {
-            uint32_t candidate = raw - lead;
-            if(candidate < sleepMs)
-                sleepMs = candidate;
-        }
+        if(raw <= lead)
+            return 0; // Ereignis liegt innerhalb Vorlauf + Drift → wach bleiben (sonst würde es übersehen)
+        uint32_t candidate = raw - lead;
+        if(candidate < sleepMs)
+            sleepMs = candidate;
     }
     return sleepMs < p.minSleepMs ? 0 : sleepMs;
 }
