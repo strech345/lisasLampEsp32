@@ -50,8 +50,15 @@ Diese Stellen laufen außerhalb von `loop()`:
 | lwIP-Task | SNTP-Callback | nur Drift berechnen, Nachricht in die Queue |
 | WiFi-Task (Promiscuous) | Beacon-Callback (TSF) | nur in Puffer schreiben, Speicherbarriere vor dem Zähler |
 
-**Auftragsablage (`web_commands.cpp`):** Ein Handler ruft `queueWebCommand(type, data)` auf. Das kopiert
-die Daten unter einem Mutex in `s_pending` (pro Auftragstyp ein Platz, der letzte gewinnt).
+**Auftragsablage (`web_commands.cpp`):** Schalter und Aktionen legt ein Handler mit
+`queueWebCommand(type, data)` ab: Das kopiert die Daten unter einem Mutex in `s_pending` (pro Auftragstyp
+ein Platz, der letzte gewinnt — bei Schaltern gewollt). Teil-Updates von `/set_config` und
+`/set_system_config` prüft der Handler gegen den Schnappschuss (sofortige Fehlermeldung) und legt den
+**JSON-Text** mit `queueJsonCommand()` in eine Queue (8 Plätze, voll → 503). `processWebCommands()` parst
+jeden Auftrag in Reihenfolge erneut auf dem dann aktuellen Stand: Zwei schnelle Teil-Updates gehen beide
+durch, und Änderungen am Drehknopf bleiben erhalten, wenn ein Update sie nicht enthält. Die UI schickt
+deshalb nur die geänderten Felder, nacheinander, und lädt erst nach dem letzten POST neu
+(`configStore.post(keys)`).
 `processWebCommands()` läuft als Erstes in `loop()` und führt alles aus: Config übernehmen,
 speichern, WLAN neu starten (nur wenn SSID/Passwort geändert), Neustart/Werksreset (ca. 500 ms
 verzögert, damit die HTTP-Antwort noch rausgeht). LEDs, WLAN, NVS und `ESP.restart()` werden damit nur

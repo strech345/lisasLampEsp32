@@ -132,8 +132,8 @@ struct TsfEntry {
 // Der Callback queueWebCommand (web_commands.cpp) läuft im async_tcp-Task und legt nur einen Auftrag
 // ab; ausgeführt wird er in loop(). Datentyp von `data` je Eintrag in Klammern.
 enum StateChangeType {
-    STATE_CHANGE_CONFIG,        // (const FullConfig*) neue Lampenkonfiguration
-    STATE_CHANGE_SYSTEM_CONFIG, // (const SystemSettings*) Netzwerk-Einstellungen -> WLAN-Neustart
+    STATE_CHANGE_CONFIG,        // Teil-Update der Lampenkonfiguration als JSON (queueJsonCommand)
+    STATE_CHANGE_SYSTEM_CONFIG, // Teil-Update der Systemeinstellungen als JSON (queueJsonCommand) -> ggf. WLAN-Neustart
     STATE_CHANGE_WARNINGS,      // (bool*) Systemwarnungen an/aus
     STATE_CHANGE_DEEP_SLEEP,    // (bool*) Deep Sleep an/aus
     STATE_CHANGE_TSF_FALLBACK,  // (bool*) TSF-Uhrzeit-Fallback an/aus (kein WLAN-Neustart)

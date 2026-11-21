@@ -15,6 +15,7 @@
 #include "tsf_clock.h" // getTsfStatusJson
 #include "rds_clock.h"
 #include "rtc_crystal.h"
+#include "web_commands.h" // queueJsonCommand
 #include "shared_state.h" // Schnappschüsse von Config/Einstellungen/Status (nie direkt den globalen Zustand lesen)
 #include "wifi_controller.h"
 #include <vector>
@@ -154,15 +155,16 @@ static void handleGetConfig(AsyncWebServerRequest* request, const String&) {
     request->send(200, "application/json", jsonResponse);
 }
 
-// Validiert die neue Lampenkonfiguration und legt sie als Auftrag ab (Helligkeit bleibt unverändert)
+// Antwort, wenn die Auftrags-Queue voll ist (sehr viele Änderungen in kurzer Zeit)
+static void sendBusy(AsyncWebServerRequest* request) {
+    sendError(request, 503, "Lampe ist gerade beschäftigt, bitte gleich noch einmal versuchen.");
+}
+
+// Prüft das Teil-Update gegen den Schnappschuss (für eine sofortige Fehlermeldung) und legt den JSON-Text als
+// Auftrag ab. loop() wendet ihn in Reihenfolge auf den dann aktuellen Stand an (Helligkeit bleibt unverändert).
 static void handleSetConfig(AsyncWebServerRequest* request, const String& body) {
 
     serialPrint(String("handleSetConfig: ") + request->url());
-    if(g_stateCallback == nullptr) {
-        sendError(request, 500, "Kein Callback registriert.");
-        return;
-    }
-
     if(body.isEmpty()) {
         sendError(request, 400, "JSON-Body fehlt.");
         return;
@@ -176,7 +178,10 @@ static void handleSetConfig(AsyncWebServerRequest* request, const String& body) 
         return;
     }
 
-    g_stateCallback(STATE_CHANGE_CONFIG, static_cast<void*>(&newConfig)); // Callback kopiert die Daten
+    if(!queueJsonCommand(STATE_CHANGE_CONFIG, body)) {
+        sendBusy(request);
+        return;
+    }
     request->send(200, "application/json", "{\"status\":\"success\",\"message\":\"Configuration updated\"}");
 }
 
@@ -187,15 +192,11 @@ static void handleGetSystemConfig(AsyncWebServerRequest* request, const String&)
     request->send(200, "application/json", jsonResponse);
 }
 
-// Validiert die Netzwerkeinstellungen (SSID/Passwort-Längen) und legt sie als Auftrag ab.
-// Der Body wird bewusst nicht geloggt (enthält Passwörter).
+// Prüft die Systemeinstellungen (SSID/Passwort-Längen …) gegen den Schnappschuss und legt den JSON-Text als
+// Auftrag ab (Anwendung in Reihenfolge in loop()). Der Body wird bewusst nicht geloggt (enthält Passwörter).
 static void handleSetSystemConfig(AsyncWebServerRequest* request, const String& body) {
 
     serialPrint(String("handleSetSystemConfig: ") + request->url());
-    if(g_stateCallback == nullptr) {
-        sendError(request, 500, "Kein Callback registriert.");
-        return;
-    }
     if(body.isEmpty()) {
         sendError(request, 400, "JSON-Body fehlt.");
         return;
@@ -209,7 +210,10 @@ static void handleSetSystemConfig(AsyncWebServerRequest* request, const String& 
         return;
     }
 
-    g_stateCallback(STATE_CHANGE_SYSTEM_CONFIG, static_cast<void*>(&newSystemSettings)); // Callback kopiert
+    if(!queueJsonCommand(STATE_CHANGE_SYSTEM_CONFIG, body)) {
+        sendBusy(request);
+        return;
+    }
     request->send(200, "application/json",
                   "{\"status\":\"success\",\"message\":\"System configuration updated\"}");
 }

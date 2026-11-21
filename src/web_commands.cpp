@@ -5,13 +5,15 @@
 #include "web_commands.h"
 #include <Arduino.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
 #include <freertos/semphr.h>
 #include "alarm.h"
 #include "debug_utils.h"
 #include "event_log.h"
+#include "json_utils.h"
 #include "lamp_state.h"
 #include "led.h"
-#include "debug_utils.h"
+#include "shared_state.h"
 #include "store.h"
 #include "tsf_clock.h"
 #include "wifi_controller.h"
@@ -20,15 +22,21 @@
 static FullConfig* s_appConfig = nullptr;
 static SystemSettings* s_systemSettings = nullptr;
 
-// --- Auftragsablage ---
-// Der Callback läuft im async_tcp-Task, loop() im Arduino-Task. Pro Auftragstyp gibt es einen
-// Puffer + Flag, geschützt durch einen Mutex (letzter Auftrag je Typ gewinnt). Das ist kleiner und
-// einfacher als eine Queue mit großen Elementen (FullConfig/SystemSettings).
+// --- Teil-Updates als JSON (Config und Systemeinstellungen) ---
+// Der Handler prüft das JSON gegen den Schnappschuss und legt den Text in diese Queue (Reihenfolge bleibt).
+// loop() parst jeden Auftrag erneut auf dem dann aktuellen Stand: So gehen zwei schnelle Teil-Updates beide
+// durch, und Änderungen am Drehknopf (z. B. aktive Szene) bleiben erhalten, wenn das Update sie nicht enthält.
+struct JsonCommand {
+    StateChangeType type;
+    char* body; // mit malloc kopiert, wird in processWebCommands() freigegeben
+};
+#define JSON_QUEUE_LEN 8
+static QueueHandle_t s_jsonQueue = nullptr;
+
+// --- Auftragsablage für Schalter und Aktionen ---
+// Der Callback läuft im async_tcp-Task, loop() im Arduino-Task. Pro Auftragstyp gibt es ein Flag (+ Wert),
+// geschützt durch einen Mutex (letzter Auftrag je Typ gewinnt — bei Schaltern gewollt).
 struct PendingCommands {
-    bool hasConfig = false;
-    FullConfig config;
-    bool hasSystem = false;
-    SystemSettings system;
     bool hasWarnings = false, warnings = false;
     bool hasDeepSleep = false, deepSleep = false;
     bool hasTsf = false, tsf = false;
@@ -61,6 +69,85 @@ static const unsigned long DEFERRED_ACTION_DELAY_MS = 500;
 void initWebCommands(FullConfig* appConfig, SystemSettings* systemSettings) {
     s_appConfig = appConfig;
     s_systemSettings = systemSettings;
+    s_jsonQueue = xQueueCreate(JSON_QUEUE_LEN, sizeof(JsonCommand));
+}
+
+bool queueJsonCommand(StateChangeType type, const String& body) {
+    if(s_jsonQueue == nullptr)
+        return false;
+    JsonCommand cmd = {type, (char*)malloc(body.length() + 1)};
+    if(cmd.body == nullptr)
+        return false;
+    memcpy(cmd.body, body.c_str(), body.length() + 1);
+    if(xQueueSend(s_jsonQueue, &cmd, 0) != pdTRUE) {
+        free(cmd.body);
+        return false;
+    }
+    return true;
+}
+
+// Wendet ein Config-Teil-Update auf den aktuellen Stand an; Helligkeit bleibt (Drehknopf ist Master)
+static void applyConfigJson(const char* body) {
+    FullConfig tmp = *s_appConfig;
+    String error;
+    if(!parseConfigJson(String(body), tmp, &error)) {
+        // Der Handler hat gegen den Schnappschuss geprüft; inzwischen kann sich der Stand geändert haben
+        logEvent("Config update rejected");
+        serialPrint("Config-Auftrag verworfen: " + error);
+        return;
+    }
+    tmp.brightnessMode = s_appConfig->brightnessMode;
+    *s_appConfig = tmp;
+    checkAndApplyColorMode(*s_appConfig);
+    setAlarms(s_appConfig->alarms);
+    saveFullConfig(*s_appConfig, true);
+    logEvent("Config updated via WiFi");
+    serialPrint("Full configuration updated via WiFi.");
+}
+
+// Wendet ein Teil-Update der Systemeinstellungen an. Übernommen werden nur Netzwerk-, Warn-/Sleep-, Zeit-
+// und persönliche Felder (andere Flags gehören anderen Modulen). Hotspot und Heimnetz getrennt: nur der
+// Modus, dessen Daten sich geändert haben, wird (verzögert) neu gestartet.
+static void applySystemJson(const char* body) {
+    SystemSettings neu = *s_systemSettings;
+    String error;
+    if(!parseSystemConfigJson(String(body), neu, &error)) {
+        logEvent("System settings rejected");
+        serialPrint("System-Auftrag verworfen: " + error);
+        return;
+    }
+    SystemSettings& cur = *s_systemSettings;
+    bool apChanged = strcmp(cur.internalSSID, neu.internalSSID) != 0 || strcmp(cur.internalPW, neu.internalPW) != 0;
+    bool staChanged = strcmp(cur.externalSSID, neu.externalSSID) != 0 || strcmp(cur.externalPW, neu.externalPW) != 0
+                      || strcmp(cur.externalSSID2, neu.externalSSID2) != 0
+                      || strcmp(cur.externalPW2, neu.externalPW2) != 0;
+    memcpy(cur.internalSSID, neu.internalSSID, sizeof(cur.internalSSID));
+    memcpy(cur.internalPW, neu.internalPW, sizeof(cur.internalPW));
+    memcpy(cur.externalSSID, neu.externalSSID, sizeof(cur.externalSSID));
+    memcpy(cur.externalPW, neu.externalPW, sizeof(cur.externalPW));
+    memcpy(cur.externalSSID2, neu.externalSSID2, sizeof(cur.externalSSID2));
+    memcpy(cur.externalPW2, neu.externalPW2, sizeof(cur.externalPW2));
+    cur.warningsEnabled = neu.warningsEnabled;
+    cur.deepSleepEnabled = neu.deepSleepEnabled;
+    // Hotspot-Laufzeit und Sync-Intervalle: wirken ab der nächsten Prüfung, kein Neustart nötig
+    cur.apTimeoutMin = neu.apTimeoutMin;
+    cur.syncIntervalMin = neu.syncIntervalMin;
+    cur.syncRetryMin = neu.syncRetryMin;
+    // Persönliches (kein WLAN-Neustart nötig)
+    memcpy(cur.lampName, neu.lampName, sizeof(cur.lampName));
+    cur.celebrationCount = neu.celebrationCount;
+    memcpy(cur.celebrations, neu.celebrations, sizeof(cur.celebrations));
+    saveSystemSettings(cur);
+    // Kein grünes Aufblitzen: die Oberfläche speichert bei jeder Feldänderung
+    if(apChanged || staChanged) {
+        s_restartAp |= apChanged;
+        s_restartSta |= staChanged;
+        s_wifiRestartAt = millis() + DEFERRED_ACTION_DELAY_MS; // WLAN verzögert neu starten
+        if(s_wifiRestartAt == 0)
+            s_wifiRestartAt = 1;
+    }
+    logEvent("System settings updated via WiFi");
+    serialPrint("System settings updated via WiFi.");
 }
 
 // Callback aus dem async_tcp-Task: legt den Auftrag nur ab (kopiert die Daten unter Mutex), führt nichts aus.
@@ -68,13 +155,8 @@ void queueWebCommand(StateChangeType type, void* data) {
     xSemaphoreTake(s_pendingMutex, portMAX_DELAY);
     switch(type) {
     case STATE_CHANGE_CONFIG:
-        s_pending.config = *static_cast<const FullConfig*>(data);
-        s_pending.hasConfig = true;
-        break;
     case STATE_CHANGE_SYSTEM_CONFIG:
-        s_pending.system = *static_cast<const SystemSettings*>(data);
-        s_pending.hasSystem = true;
-        break;
+        break; // laufen über queueJsonCommand() (Reihenfolge statt „letzter gewinnt“)
     case STATE_CHANGE_WARNINGS:
         s_pending.warnings = *static_cast<bool*>(data);
         s_pending.hasWarnings = true;
@@ -134,10 +216,24 @@ void queueWebCommand(StateChangeType type, void* data) {
 // Führt alle abgelegten Aufträge aus (nur aus loop() aufrufen) und erledigt verzögerte Aktionen
 // (WLAN-Neustart, Restart/Werksreset nach ~500 ms, damit die HTTP-Antwort noch rausgeht).
 void processWebCommands() {
+    // --- Teil-Updates (JSON) in Reihenfolge auf den aktuellen Stand anwenden ---
+    JsonCommand jc;
+    bool anyJson = false;
+    while(s_jsonQueue != nullptr && xQueueReceive(s_jsonQueue, &jc, 0) == pdTRUE) {
+        if(jc.type == STATE_CHANGE_CONFIG)
+            applyConfigJson(jc.body);
+        else if(jc.type == STATE_CHANGE_SYSTEM_CONFIG)
+            applySystemJson(jc.body);
+        free(jc.body);
+        anyJson = true;
+    }
+    if(anyJson)
+        publishSharedStateNow(); // ein direkt folgendes GET sieht den neuen Stand
+
     // --- Aufträge unter Mutex in lokale Kopie übernehmen und Ablage leeren ---
     PendingCommands cmd;
     xSemaphoreTake(s_pendingMutex, portMAX_DELAY);
-    bool any = s_pending.hasConfig || s_pending.hasSystem || s_pending.hasWarnings || s_pending.hasDeepSleep ||
+    bool any = s_pending.hasWarnings || s_pending.hasDeepSleep ||
                s_pending.hasTsf || s_pending.hasRds || s_pending.hasRtc || s_pending.hasLedCount || s_pending.hasStatusLed ||
                s_pending.hasSerialLog || s_pending.hasEventLog || s_pending.hasLogUsb || s_pending.ntpResync ||
                s_pending.tsfSnapshot || s_pending.restart || s_pending.factoryReset;
@@ -148,53 +244,6 @@ void processWebCommands() {
     xSemaphoreGive(s_pendingMutex);
 
     if(any) {
-        if(cmd.hasConfig) {
-            // Neue Lampen-Konfiguration übernehmen; Helligkeit bleibt (Drehknopf ist Master)
-            byte currentBrightness = s_appConfig->brightnessMode;
-            *s_appConfig = cmd.config;
-            s_appConfig->brightnessMode = currentBrightness;
-            checkAndApplyColorMode(*s_appConfig);
-            setAlarms(s_appConfig->alarms);
-            saveFullConfig(*s_appConfig, true);
-            logEvent("Config updated via WiFi");
-            serialPrint("Full configuration updated via WiFi.");
-        }
-        if(cmd.hasSystem) {
-            // Nur Netzwerk- und Warn-/Sleep-Felder übernehmen (andere Flags gehören anderen Modulen)
-            // Hotspot und Heimnetz getrennt: nur den Modus neu starten, dessen Daten sich geändert haben
-            bool apChanged = strcmp(s_systemSettings->internalSSID, cmd.system.internalSSID) != 0 ||
-                             strcmp(s_systemSettings->internalPW, cmd.system.internalPW) != 0;
-            bool staChanged = strcmp(s_systemSettings->externalSSID, cmd.system.externalSSID) != 0 ||
-                                  strcmp(s_systemSettings->externalPW, cmd.system.externalPW) != 0 ||
-                                  strcmp(s_systemSettings->externalSSID2, cmd.system.externalSSID2) != 0 ||
-                                  strcmp(s_systemSettings->externalPW2, cmd.system.externalPW2) != 0;
-            memcpy(s_systemSettings->internalSSID, cmd.system.internalSSID, sizeof(s_systemSettings->internalSSID));
-            memcpy(s_systemSettings->internalPW, cmd.system.internalPW, sizeof(s_systemSettings->internalPW));
-            memcpy(s_systemSettings->externalSSID, cmd.system.externalSSID, sizeof(s_systemSettings->externalSSID));
-            memcpy(s_systemSettings->externalPW, cmd.system.externalPW, sizeof(s_systemSettings->externalPW));
-            memcpy(s_systemSettings->externalSSID2, cmd.system.externalSSID2, sizeof(s_systemSettings->externalSSID2));
-            memcpy(s_systemSettings->externalPW2, cmd.system.externalPW2, sizeof(s_systemSettings->externalPW2));
-            s_systemSettings->warningsEnabled = cmd.system.warningsEnabled;
-            s_systemSettings->deepSleepEnabled = cmd.system.deepSleepEnabled;
-            // Hotspot-Laufzeit und Sync-Intervalle: wirken ab der nächsten Prüfung, kein Neustart nötig
-            s_systemSettings->apTimeoutMin = cmd.system.apTimeoutMin;
-            s_systemSettings->syncIntervalMin = cmd.system.syncIntervalMin;
-            s_systemSettings->syncRetryMin = cmd.system.syncRetryMin;
-            // Persönliches (kein WLAN-Neustart nötig)
-            memcpy(s_systemSettings->lampName, cmd.system.lampName, sizeof(s_systemSettings->lampName));
-            s_systemSettings->celebrationCount = cmd.system.celebrationCount;
-            memcpy(s_systemSettings->celebrations, cmd.system.celebrations, sizeof(s_systemSettings->celebrations));
-            saveSystemSettings(*s_systemSettings);
-            // Kein grünes Aufblitzen: die Oberfläche speichert jetzt bei jeder Feldänderung (wie set_config)
-            if(apChanged || staChanged) {
-                s_restartAp |= apChanged;
-                s_restartSta |= staChanged;
-                s_wifiRestartAt = millis() + DEFERRED_ACTION_DELAY_MS; // WLAN verzögert neu starten
-                if(s_wifiRestartAt == 0) s_wifiRestartAt = 1;
-            }
-            logEvent("System settings updated via WiFi");
-            serialPrint("System settings updated via WiFi.");
-        }
         // Reine Flag-Änderungen: nur Flag setzen + speichern, kein WLAN-Neustart, kein Alert
         if(cmd.hasWarnings) {
             s_systemSettings->warningsEnabled = cmd.warnings;

@@ -98,6 +98,11 @@ export const mockFetch = (url, options) => {
                 { id: "c4:e9:84", gen: 0, hist: [] }] }) });
       } else if (url.includes("/get_wifi_test")) {
         resolve({ ok: true, json: () => Promise.resolve({ status: "done", result: "wrong_password", slot: 1 }) });
+      } else if (url.includes("/set_config") && options && options.method === "POST") {
+        // Teil-Update wie die Lampe: nur gesendete Felder übernehmen (ohne brightnessMode)
+        const { brightnessMode, ...patch } = JSON.parse(options.body || "{}");
+        Object.assign(mockConfig, JSON.parse(JSON.stringify(patch)));
+        resolve({ ok: true, text: () => Promise.resolve('{"status":"success"}') });
       } else if (options && options.method === "POST") {
         resolve({
           ok: true,

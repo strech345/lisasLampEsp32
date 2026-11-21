@@ -1,4 +1,5 @@
 // Store für die Lampen-Konfiguration (Szenen, Alarme, Dauer) inkl. Laden/Speichern über lib/api.js.
+// Speichern: Teil-Updates nur der geänderten Felder, nacheinander gesendet (siehe post()).
 import { get, writable } from "svelte/store";
 import { getJson, postJson } from "../lib/api.js";
 import { messageStore } from "./messageStore.js";
@@ -36,13 +37,36 @@ function createConfigStore() {
   const { subscribe, set, update } = configStoreData;
   let originalConfig = JSON.parse(JSON.stringify(defaultConfig));
 
-  return {
+  // --- Speichern ohne Rennen ---
+  // Jede Änderung schickt nur die geänderten Felder (Teil-Update, die Lampe behält den Rest). Die POSTs laufen
+  // nacheinander (sendChain), damit sie in der richtigen Reihenfolge ankommen. Neu geladen wird erst, wenn
+  // nichts mehr unterwegs ist und kurz Ruhe war (RELOAD_DELAY_MS): Die Lampe übernimmt Aufträge in loop(),
+  // ein sofortiges GET könnte noch den alten Stand liefern und die Eingabe „zurückspringen“ lassen.
+  // editGen zählt lokale Änderungen: Ein Laden, während dessen sich etwas geändert hat, wird verworfen.
+  const RELOAD_DELAY_MS = 300;
+  let sendChain = Promise.resolve();
+  let pendingPosts = 0;
+  let editGen = 0;
+  let reloadTimer = null;
+
+  // Lädt neu, sobald keine POSTs mehr laufen (nach kurzer Ruhe)
+  function scheduleReload(store) {
+    clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(() => {
+      if (pendingPosts === 0) store.load();
+    }, RELOAD_DELAY_MS);
+  }
+
+  const store = {
     subscribe,
 
-    // Lädt die Konfiguration vom Gerät
+    // Lädt die Konfiguration vom Gerät. Wurde währenddessen lokal etwas geändert oder läuft noch ein POST,
+    // wird das Ergebnis verworfen (der Ladevorgang nach dem letzten POST bringt den richtigen Stand).
     async load() {
+      const gen = editGen;
       try {
         const config = await getJson("/get_config");
+        if (gen !== editGen || pendingPosts > 0) return;
         originalConfig = JSON.parse(JSON.stringify(config));
         set(config);
       } catch (error) {
@@ -50,25 +74,37 @@ function createConfigStore() {
       }
     },
 
-    // Sendet die Konfiguration (ohne brightnessMode – der Drehknopf ist Master) und lädt danach neu
-    async post() {
-      const currentConfig = get(configStoreData);
-      const { brightnessMode, ...payload } = currentConfig;
-      try {
-        await postJson("/set_config", payload);
-        originalConfig = JSON.parse(JSON.stringify(currentConfig));
-      } catch (error) {
-        messageStore.show("error", get(t)("config.saveFailed", { msg: error.message }));
-      }
-      // Auch bei Fehler neu laden, damit die UI den Gerätezustand zeigt
-      this.load();
+    // Sendet die Felder `keys` des aktuellen Stands als Teil-Update (nie brightnessMode – der Drehknopf ist
+    // Master). Die Werte werden sofort festgehalten, gesendet wird der Reihe nach.
+    post(keys) {
+      const current = get(configStoreData);
+      const payload = {};
+      for (const key of keys) payload[key] = current[key];
+      editGen++;
+      pendingPosts++;
+      sendChain = sendChain.then(async () => {
+        try {
+          await postJson("/set_config", payload);
+        } catch (error) {
+          messageStore.show("error", get(t)("config.saveFailed", { msg: error.message }));
+        } finally {
+          pendingPosts--;
+          // Auch nach einem Fehler neu laden, damit die UI den Gerätezustand zeigt
+          if (pendingPosts === 0) scheduleReload(store);
+        }
+      });
+      return sendChain;
     },
 
     // Übernimmt nur das aktive Set vom Gerät (z. B. nach Wechsel per Drehknopf), ohne andere Felder
-    // anzufassen — so wird nichts überschrieben, was gerade bearbeitet wird
+    // anzufassen — so wird nichts überschrieben, was gerade bearbeitet wird. Während gespeichert wird oder
+    // sich lokal etwas ändert, wird das Ergebnis verworfen.
     async syncActiveSet() {
+      if (pendingPosts > 0) return;
+      const gen = editGen;
       try {
         const remote = await getJson("/get_config", { background: true });
+        if (gen !== editGen || pendingPosts > 0) return;
         update((config) =>
           remote.activeSet !== undefined && remote.activeSet !== config.activeSet
             ? { ...config, activeSet: remote.activeSet }
@@ -80,7 +116,7 @@ function createConfigStore() {
     // Macht Set i zum aktiven Set
     setActiveSet(i) {
       update((config) => ({ ...config, activeSet: i }));
-      this.post();
+      this.post(["activeSet"]);
     },
 
     // Ändert Felder von Set i (z. B. { colorMode: 3 } oder { color: {r,g,b} })
@@ -89,7 +125,7 @@ function createConfigStore() {
         const sets = config.sets.map((s, idx) => (idx === i ? { ...s, ...patch } : s));
         return { ...config, sets };
       });
-      this.post();
+      this.post(["sets"]);
     },
 
     // Hängt ein neues Set an (max. MAX_LIGHT_SETS)
@@ -98,7 +134,7 @@ function createConfigStore() {
         if (config.sets.length >= MAX_LIGHT_SETS) return config;
         return { ...config, sets: [...config.sets, { ...NEW_SET, color: { ...NEW_SET.color } }] };
       });
-      this.post();
+      this.post(["sets"]);
     },
 
     // Löscht Set i (mindestens eines bleibt); das aktive Set rückt bei Bedarf nach
@@ -110,7 +146,7 @@ function createConfigStore() {
         if (i < activeSet || activeSet >= sets.length) activeSet = Math.max(0, activeSet - 1);
         return { ...config, sets, activeSet };
       });
-      this.post();
+      this.post(["sets", "activeSet"]);
     },
 
     setAnimationSpeed(speed) {
@@ -118,15 +154,16 @@ function createConfigStore() {
         ...config,
         animationSpeed: speed,
       }));
-      this.post();
+      this.post(["animationSpeed"]);
     },
-    
+
+    // type: "goodNightDuration" oder "alarmDuration"
     updateDuration(type, value) {
       update((config) => ({
         ...config,
         [type]: value,
       }));
-      this.post();
+      this.post([type]);
     },
 
     // Neuer wöchentlicher Wecker (Montag 7:00) im ersten freien Platz
@@ -145,7 +182,7 @@ function createConfigStore() {
         messageStore.show("error", get(t)("config.maxAlarms"));
         return config;
       });
-      this.post();
+      this.post(["alarms"]);
     },
 
     updateAlarm(index, alarm) {
@@ -154,7 +191,7 @@ function createConfigStore() {
         alarms[index] = alarm;
         return { ...config, alarms };
       });
-      this.post();
+      this.post(["alarms"]);
     },
 
     removeAlarm(index) {
@@ -163,7 +200,7 @@ function createConfigStore() {
         alarms[index] = { ...EMPTY_ALARM };
         return { ...config, alarms };
       });
-      this.post();
+      this.post(["alarms"]);
     },
 
     hasChanges() {
@@ -171,6 +208,7 @@ function createConfigStore() {
       return JSON.stringify(currentConfig) !== JSON.stringify(originalConfig);
     },
   };
+  return store;
 }
 
 export const configStore = createConfigStore();
