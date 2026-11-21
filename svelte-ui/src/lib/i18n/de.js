@@ -128,6 +128,7 @@ export default {
   "set.sysmon.reason.brownout": "Unterspannung",
   "set.sysmon.reason.sdio": "SDIO",
   "set.sysmon.reason.ext": "Externer Reset",
+  "set.sysmon.reason.usb": "USB (z. B. nach dem Flashen)",
   "set.sysmon.reason.unknown": "unbekannt",
   "set.sysmon.grpClock": "Uhr",
   "set.sysmon.grpWifi": "WLAN",

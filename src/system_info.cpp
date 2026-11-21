@@ -25,6 +25,7 @@ static const char* resetReasonToString(esp_reset_reason_t reason) {
     case ESP_RST_BROWNOUT: return "brownout";
     case ESP_RST_DEEPSLEEP: return "deepsleep";
     case ESP_RST_EXT: return "ext";
+    case ESP_RST_USB: return "usb"; // Neustart durch den USB-Anschluss (z. B. nach dem Flashen)
     default: return "unknown";
     }
 }

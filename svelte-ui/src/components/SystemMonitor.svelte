@@ -148,7 +148,7 @@
   }
 
   // Neustartgrund: bekannte Werte übersetzen, unbekannte roh anzeigen
-  const knownReasons = ["poweron", "software", "panic", "int_wdt", "task_wdt", "wdt", "deepsleep", "brownout", "sdio", "ext", "unknown"];
+  const knownReasons = ["poweron", "software", "panic", "int_wdt", "task_wdt", "wdt", "deepsleep", "brownout", "sdio", "ext", "usb", "unknown"];
   function reasonText(r, _t) {
     return knownReasons.includes(r) ? $t("set.sysmon.reason." + r) : r;
   }
