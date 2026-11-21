@@ -1,8 +1,9 @@
 #ifndef LAMP_MODEL_H
 #define LAMP_MODEL_H
-// Gemeinsame Datenstrukturen ohne Arduino-Abhängigkeit: Wecker und TSF-Bezugspunkte.
+// Gemeinsame Datenstrukturen ohne Arduino-Abhängigkeit: Lampen-Konfiguration (Szenen, Wecker) und
+// TSF-Bezugspunkte.
 // Werden von der Firmware (über types.h) und von den Host-Tests (test/native) genutzt.
-// Achtung: Alarm liegt binär im NVS (FullConfig) — Größe/Reihenfolge nicht ändern (Reset beim Update).
+// Achtung: FullConfig (mit Alarm) liegt binär im NVS — Größe/Reihenfolge nicht ändern (Reset beim Update).
 
 #include <stdint.h>
 
@@ -20,6 +21,34 @@ struct Alarm {
 };
 
 #define MAX_ALARMS 16
+
+// Farbe als 3 Byte (Rot, Grün, Blau)
+struct RGB {
+    uint8_t r;
+    uint8_t g;
+    uint8_t b;
+};
+
+// Ein Szene: Lichtfarbe + Animation (in der Weboberfläche anlegbar, per Drücken + Drehen wählbar)
+struct LightSet {
+    uint8_t colorMode;     // 0=Kaltweiß, 1=Neutralweiß, 2=Warmweiß, 3=Eigene Farbe, 4=Kerzenlicht
+    uint8_t animationMode; // 0=Statisch, 1=Atmen, 2=Flamme
+    RGB color;          // nur bei colorMode 3 (Eigene Farbe)
+};
+
+#define MAX_LIGHT_SETS 6
+
+// Vollständige Lampen-Konfiguration (wird im Flash gespeichert)
+struct FullConfig {
+    LightSet sets[MAX_LIGHT_SETS];
+    uint8_t setCount;  // Anzahl angelegter Sets (1–MAX_LIGHT_SETS)
+    uint8_t activeSet; // Index des aktiven Sets (0 … setCount-1)
+    uint8_t brightnessMode;
+    Alarm alarms[MAX_ALARMS];
+    uint16_t goodNightDuration; // Dauer Gute-Nacht-Modus in Minuten
+    uint16_t alarmDuration;     // Dauer Weckalarm in Minuten
+    uint16_t animationSpeed;
+};
 
 #define MAX_TSF_ENTRIES 16
 

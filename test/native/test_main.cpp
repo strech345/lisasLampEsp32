@@ -5,6 +5,7 @@
 #include <ctime>
 #include "alarm_calc.h"
 #include "check.h"
+#include "config_sanitize.h"
 #include "date_utils.h"
 #include "sleep_calc.h"
 #include "tsf_math.h"
@@ -94,6 +95,74 @@ static void date_days_and_leap_years() {
     CHECK(!isValidDate(2026, 4, 31));
     CHECK(!isValidDate(2026, 1, 0));
     CHECK(isValidDate(2026, 12, 31));
+}
+
+// --- Plausibilisierung der Konfiguration ---
+
+// Eine gültige Konfiguration (wie die Standardwerte der Firmware)
+static FullConfig goodConfig() {
+    FullConfig c;
+    std::memset(&c, 0, sizeof(c));
+    c.sets[0] = {1, 0, {255, 255, 255}};
+    c.sets[1] = {2, 1, {255, 255, 255}};
+    c.setCount = 2;
+    c.activeSet = 1;
+    c.brightnessMode = 5;
+    c.alarms[0] = weekly(1, 7, 0);
+    c.goodNightDuration = 30;
+    c.alarmDuration = 30;
+    c.animationSpeed = 200;
+    return c;
+}
+
+static void sanitize_keeps_valid_config() {
+    FullConfig c = goodConfig();
+    FullConfig before = c;
+    CHECK(!sanitizeFullConfig(c));
+    CHECK(std::memcmp(&c, &before, sizeof(c)) == 0);
+}
+
+static void sanitize_repairs_sets_and_indices() {
+    FullConfig c = goodConfig();
+    c.setCount = 0;
+    c.activeSet = 9;
+    c.brightnessMode = 200;
+    CHECK(sanitizeFullConfig(c));
+    CHECK_EQ(c.setCount, 1);
+    CHECK_EQ(c.sets[0].colorMode, 1);
+    CHECK_EQ(c.activeSet, 0);
+    CHECK_EQ(c.brightnessMode, 7);
+
+    FullConfig d = goodConfig();
+    d.setCount = 40;
+    d.sets[1].colorMode = 9;
+    d.sets[1].animationMode = 7;
+    CHECK(sanitizeFullConfig(d));
+    CHECK_EQ(d.setCount, MAX_LIGHT_SETS);
+    CHECK_EQ(d.sets[1].colorMode, 1);
+    CHECK_EQ(d.sets[1].animationMode, 0);
+}
+
+static void sanitize_clears_broken_alarms_and_durations() {
+    FullConfig c = goodConfig();
+    c.alarms[1] = weekly(9, 7, 0); // Tag 9
+    c.alarms[2] = weekly(1, 25, 0); // Stunde 25
+    c.alarms[3].once = true;        // 31.02.
+    c.alarms[3].active = true;
+    c.alarms[3].onceYear = 2026;
+    c.alarms[3].onceMonth = 2;
+    c.alarms[3].onceDay = 31;
+    c.goodNightDuration = 0;
+    c.alarmDuration = 5000;
+    c.animationSpeed = 3;
+    CHECK(sanitizeFullConfig(c));
+    CHECK_EQ(c.alarms[0].day, 1); // gültiger bleibt
+    CHECK(!c.alarms[1].active && c.alarms[1].day == 0);
+    CHECK(!c.alarms[2].active && c.alarms[2].hour == 0);
+    CHECK(!c.alarms[3].active && !c.alarms[3].once);
+    CHECK_EQ(c.goodNightDuration, 30);
+    CHECK_EQ(c.alarmDuration, 30);
+    CHECK_EQ(c.animationSpeed, 200);
 }
 
 // --- Deep-Sleep-Dauer ---
@@ -209,6 +278,9 @@ int main() {
     RUN(alarm_across_dst_spring);
     RUN(alarm_once_future_and_past);
     RUN(date_days_and_leap_years);
+    RUN(sanitize_keeps_valid_config);
+    RUN(sanitize_repairs_sets_and_indices);
+    RUN(sanitize_clears_broken_alarms_and_durations);
     RUN(sleep_no_events_full_interval);
     RUN(sleep_alarm_running_or_imminent);
     RUN(sleep_wakes_before_alarm_with_drift);

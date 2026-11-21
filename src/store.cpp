@@ -5,6 +5,8 @@
 #include <Preferences.h>
 
 #include "debug_utils.h"
+#include "event_log.h"
+#include "config_sanitize.h"
 
 #include "types.h"
 #include <Arduino.h>
@@ -316,6 +318,19 @@ void loadFullConfigOrDefault(FullConfig& config) {
         serialPrint("Using default configuration");
         config = getDefaultFullConfig();
     }
+    // Plausibilisieren (lib/lamp_logic/config_sanitize.cpp): unmögliche Werte nach einem Speicherfehler auf
+    // sichere Werte klemmen, damit kein Modul mit kaputten Indizes arbeitet; korrigiert → gleich speichern
+    if(sanitizeFullConfig(config)) {
+        logEvent("Config repaired after load");
+        serialPrint("FullConfig: unplausible Werte korrigiert");
+        saveFullConfig(config, false);
+    }
+}
+
+// Terminiert einen Text-Puffer fester Größe (gelesene Binärdaten könnten ohne Endnull sein)
+template<size_t N>
+static void terminate(char (&buf)[N]) {
+    buf[N - 1] = '\0';
 }
 
 // Lädt die Systemeinstellungen; sonst wie loadFullConfigOrDefault() Standardwerte
@@ -330,7 +345,16 @@ void loadSystemSettingsOrDefault(SystemSettings& settings) {
         settings.ledCount = DEFAULT_LED_COUNT;
     if(settings.celebrationCount > MAX_CELEBRATIONS)
         settings.celebrationCount = 0;
-    settings.lampName[LAMP_NAME_MAX_LEN] = '\0';
+    // Alle Texte terminieren — sonst liefe strlen()/strcmp() bei einem kaputten Eintrag über das Feld hinaus
+    terminate(settings.internalSSID);
+    terminate(settings.internalPW);
+    terminate(settings.externalSSID);
+    terminate(settings.externalPW);
+    terminate(settings.externalSSID2);
+    terminate(settings.externalPW2);
+    terminate(settings.lampName);
+    if(settings.internalSSID[0] == '\0') // ohne Namen startet kein Hotspot → Standard
+        strlcpy(settings.internalSSID, getDefaultSystemSettings().internalSSID, sizeof(settings.internalSSID));
     if(settings.apTimeoutMin > MAX_AP_TIMEOUT_MIN)
         settings.apTimeoutMin = DEFAULT_AP_TIMEOUT_MIN;
     if(settings.syncIntervalMin < MIN_SYNC_INTERVAL_MIN || settings.syncIntervalMin > MAX_SYNC_INTERVAL_MIN)

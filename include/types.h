@@ -5,40 +5,14 @@
 #include <Arduino.h>
 #include "lamp_model.h" // Wecker- und TSF-Strukturen (ohne Arduino, auch für die Host-Tests)
 
-// Farbe als 3 Byte (Rot, Grün, Blau)
-struct RGB {
-    byte r;
-    byte g;
-    byte b;
-};
-
-// Alarm, MAX_ALARMS: siehe lamp_model.h
+// RGB, Alarm, MAX_ALARMS: siehe lamp_model.h
 
 
 // Anzahl der LEDs im Streifen (in der Weboberfläche einstellbar, gespeichert in SystemSettings)
 #define DEFAULT_LED_COUNT 4
 #define MAX_LED_COUNT 16 // Strombedarf: bis ca. 80 mA pro RGBW-LED bei voller Helligkeit
 
-// Ein Szene: Lichtfarbe + Animation (in der Weboberfläche anlegbar, per Drücken + Drehen wählbar)
-struct LightSet {
-    byte colorMode;     // 0=Kaltweiß, 1=Neutralweiß, 2=Warmweiß, 3=Eigene Farbe, 4=Kerzenlicht
-    byte animationMode; // 0=Statisch, 1=Atmen, 2=Flamme
-    RGB color;          // nur bei colorMode 3 (Eigene Farbe)
-};
-
-#define MAX_LIGHT_SETS 6
-
-// Vollständige Lampen-Konfiguration (wird im Flash gespeichert)
-struct FullConfig {
-    LightSet sets[MAX_LIGHT_SETS];
-    byte setCount;  // Anzahl angelegter Sets (1–MAX_LIGHT_SETS)
-    byte activeSet; // Index des aktiven Sets (0 … setCount-1)
-    byte brightnessMode;
-    Alarm alarms[MAX_ALARMS];
-    uint16_t goodNightDuration; // Dauer Gute-Nacht-Modus in Minuten
-    uint16_t alarmDuration;     // Dauer Weckalarm in Minuten
-    uint16_t animationSpeed;
-};
+// RGB, LightSet, MAX_LIGHT_SETS, FullConfig: siehe lamp_model.h
 
 // Maximale Längen für SSID und Passwort (WiFi-Spezifikation)
 constexpr size_t SSID_MAX_LEN = 32;

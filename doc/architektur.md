@@ -33,7 +33,7 @@ _Stand: November 2026_
 | `src/events.cpp` | Push-Nachrichten an die Weboberfläche (Server-Sent Events `/events`): Zustand/Szene, Konfiguration, neue Protokolleinträge |
 | `src/shared_state.cpp` | Schnappschüsse von `FullConfig`, `SystemSettings` und WLAN-/Uhr-Status für die Webhandler (siehe unten) |
 | `src/system_utils.cpp`, `src/debug_utils.cpp` | `isTimeForAction()`, `serialPrint()` |
-| `lib/lamp_logic/` | Reine Rechenlogik ohne Arduino (auf dem Rechner getestet, `test/native/run.sh`): `alarm_calc` (nächste Weckzeit), `sleep_calc` (Deep-Sleep-Dauer), `date_utils` (Datumsprüfung), `tsf_math` (TSF-Uhrzeit, Gangmessung), `lamp_model.h` (`Alarm`, `TsfEntry`) |
+| `lib/lamp_logic/` | Reine Rechenlogik ohne Arduino (auf dem Rechner getestet, `test/native/run.sh`): `alarm_calc` (nächste Weckzeit), `sleep_calc` (Deep-Sleep-Dauer), `date_utils` (Datumsprüfung), `config_sanitize` (Plausibilisierung der Config), `tsf_math` (TSF-Uhrzeit, Gangmessung), `lamp_model.h` (`FullConfig`, `LightSet`, `Alarm`, `TsfEntry`) |
 | `include/types.h` | gemeinsame Strukturen (`FullConfig`, `SystemSettings`, `LampState`, …) |
 | `include/pins.h` | alle GPIOs (siehe [hardware.md](hardware.md)) |
 | `include/secrets.example.h` | Vorlage für Standard-Zugangsdaten (`secrets.h` ist gitignored) |
@@ -144,7 +144,7 @@ ein paar Sekunden blockiert.
 | `lastCrash` | Zusammenfassung des letzten Absturzes (Text, nur nach einem Absturz geschrieben) |
 | `lastKnownTime` | letzte gültige Uhrzeit (alle 30 min bei gültigem NTP) |
 
-Strukturen werden binär gespeichert. **Ändert sich ihre Größe** (Firmware-Update), werden sie auf
+Strukturen werden binär gespeichert. Nach dem Laden wird `FullConfig` plausibilisiert (`sanitizeFullConfig()` in `lib/lamp_logic`: Szenen 1–6, aktive Szene vorhanden, Helligkeit 0–7, kaputte Wecker → leerer Platz, Dauern 1–1440 min; korrigiert → gleich gespeichert, Protokoll „Config repaired after load“), in `SystemSettings` werden alle Texte terminiert. **Ändert sich ihre Größe** (Firmware-Update), werden sie auf
 Standard zurückgesetzt — siehe TODO in der [README](../README.md).
 
 ---
