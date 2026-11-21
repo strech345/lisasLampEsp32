@@ -7,6 +7,7 @@
 #include "shared_state.h"
 #include "system_utils.h"
 #include "debug_utils.h"
+#include "captive_portal.h"
 
 #define MAX_SSE_CLIENTS 4               // je Gerät am Hotspot eine Verbindung
 #define SSE_RECONNECT_MS 5000           // Wartezeit des Browsers vor dem Wiederverbinden
@@ -17,8 +18,11 @@
 static AsyncEventSource s_events("/events");
 
 void setUpEvents(AsyncWebServer& server) {
-    // Zu viele offene Verbindungen ablehnen (jede belegt einen Socket); die UI fragt dann per Polling
-    s_events.authorizeConnect([](AsyncWebServerRequest*) {
+    // Nur über den Hotspot (wie die übrige API, captive_portal.cpp). Zu viele offene Verbindungen ablehnen
+    // (jede belegt einen Socket); die UI fragt dann per Polling
+    s_events.authorizeConnect([](AsyncWebServerRequest* request) {
+        if(!requestFromHotspot(request))
+            return false;
         bool ok = s_events.count() < MAX_SSE_CLIENTS;
         if(!ok)
             serialPrint("SSE: Verbindung abgelehnt (zu viele)");

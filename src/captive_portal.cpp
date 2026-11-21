@@ -1,5 +1,7 @@
 // Captive-Portal-Setup — Implementierung
 // POST-Bodies werden über _tempObject gepuffert weil ESPAsyncWebServer sie stückweise liefert.
+// Alle App-Routen (GET und POST), /events und /update: nur über den eigenen Hotspot (sonst 403) — die Lampe
+// ist beim Zeitabgleich auch im Heimnetz, dort bleibt die API zu. Captive-Portal-Weiterleitungen sind frei.
 // Alle POST-Routen: nur Content-Type application/json (sonst 415), Origin muss zum Host passen
 // (sonst 403, CSRF-Schutz), Body maximal 4096 Bytes (sonst 413).
 #include "captive_portal.h"
@@ -23,6 +25,23 @@ static void markActivity(AsyncWebServerRequest* request) {
 
 // Maximale Größe eines POST-Bodys: MAX_BODY_SIZE (types.h)
 
+static IPAddress s_apIP; // Hotspot-Adresse (aus setUpWebserver)
+
+bool requestFromHotspot(AsyncWebServerRequest* request) {
+    AsyncClient* c = request->client();
+    return c != nullptr && c->localIP() == s_apIP;
+}
+
+// Lehnt Anfragen ab, die nicht über den Hotspot kamen (403). Gibt false zurück, wenn abgelehnt.
+static bool checkHotspot(AsyncWebServerRequest* request) {
+    if(requestFromHotspot(request))
+        return true;
+    serialPrintf("Anfrage nicht über den Hotspot abgelehnt: %s", request->url().c_str());
+    request->send(403, "application/json",
+                  "{\"status\":\"error\",\"message\":\"Nur über den Hotspot der Lampe erreichbar.\"}");
+    return false;
+}
+
 bool originMatchesHost(AsyncWebServerRequest* request) {
     if(!request->hasHeader("Origin"))
         return true;
@@ -35,9 +54,11 @@ bool originMatchesHost(AsyncWebServerRequest* request) {
     return originHost == host;
 }
 
-// Prüft Content-Type und Origin eines POST-Requests. Sendet bei Fehler die Antwort (415/403)
+// Prüft Schnittstelle, Content-Type und Origin eines POST-Requests. Sendet bei Fehler die Antwort (403/415/403)
 // und gibt false zurück.
 static bool checkPostHeaders(AsyncWebServerRequest* request) {
+    if(!checkHotspot(request))
+        return false;
     // Content-Type: nur JSON (ein Zusatz wie "; charset=utf-8" ist erlaubt)
     String ct = request->contentType();
     ct.toLowerCase();
@@ -62,6 +83,7 @@ void setUpDNSServer(DNSServer& dnsServer, const IPAddress& localIP) {
 }
 
 void setUpWebserver(AsyncWebServer& server, const IPAddress& localIP, const std::vector<Route>& routes) {
+    s_apIP = localIP;
     const String localIPURL = String("http://") + localIP.toString();
 
     // --- Captive-Portal-Routen ---
@@ -159,6 +181,8 @@ void setUpWebserver(AsyncWebServer& server, const IPAddress& localIP, const std:
                 });
         } else {
             server.on(r.uri, r.method, [r](AsyncWebServerRequest* request) {
+                if(!checkHotspot(request))
+                    return;
                 markActivity(request);
                 r.handler(request, String(""));
             });

@@ -44,10 +44,10 @@ Bedingungen auf oder bremst Erweiterungen) · 🟢 niedrig (Randfall, Aufräumen
 | 22 | ~~Grenzwerte mehrfach im Code verteilt (Firmware, UI, Meldungen)~~ erledigt | 🟢 | ✅ | M |
 | 23 | ~~Mehrere Lampen: gleicher Hotspot-Name, Personendaten zur Compile-Zeit~~ erledigt (Platzhalter `{mac}`) | 🟢 | ✅ | S–M |
 | 24 | ~~Einmaliger Wecker akzeptiert ungültige Daten (31.02.)~~ erledigt | 🟢 | ✅ | S |
-| 25 | Mehrfache NVS-Schreibvorgänge pro Auftrag | 🟢 | ✅ | S |
-| 26 | Logging baut Strings auch bei abgeschaltetem Log | 🟢 | ✅ | S |
-| 27 | Nicht-statische globale Namen | 🟢 | ✅ | S |
-| 28 | API ohne Schutz — auch im Heimnetz erreichbar | 🟠 | ✅ | S–M |
+| 25 | ~~Mehrfache NVS-Schreibvorgänge pro Auftrag~~ erledigt | 🟢 | ✅ | S |
+| 26 | ~~Logging baut Strings auch bei abgeschaltetem Log~~ erledigt (`serialPrintf`) | 🟢 | ✅ | S |
+| 27 | ~~Nicht-statische globale Namen~~ erledigt | 🟢 | ✅ | S |
+| 28 | ~~API ohne Schutz — auch im Heimnetz erreichbar~~ erledigt (Schnittstellenfilter, ohne PIN) | 🟠 | ✅ | S–M |
 
 Empfohlene Reihenfolge am Ende: [Fahrplan](#fahrplan).
 
@@ -505,6 +505,10 @@ Hotspot einrichten (die UI kann das bereits) — dann reicht **ein** Build für 
 
 ### 25. 🟢 Mehrfache NVS-Schreibvorgänge pro Auftrag
 
+> **Erledigt:** Dirty-Flag in `web_commands.cpp`, ein Schreibvorgang am Ende von `processWebCommands()`;
+> RDS speichert den Kanal nur bei Änderung. Verzögertes Speichern wie bei `FullConfig` bewusst nicht —
+> die Einstellungen müssten sonst vor jedem Schlaf/Neustart zusätzlich geflusht werden.
+
 **Stellen:** `src/web_commands.cpp:199–243` (je Schalter ein `saveSystemSettings`), `src/rds_clock.cpp:207–211`
 
 **Problem:** Kommen mehrere Schalter in einem `loop()`-Durchlauf an, wird `SystemSettings` mehrfach
@@ -515,6 +519,9 @@ unnötige Blockaden von `loop()` (NVS-Schreiben = einige ms, beim Seitenwechsel 
 `SystemSettings` dasselbe verzögerte Speichern wie für `FullConfig` (`checkToSave`). Aufwand S.
 
 ### 26. 🟢 Logging baut Strings auch bei abgeschaltetem Log
+
+> **Erledigt:** `serialPrintf()` (printf-Format, Stack-Puffer 192 Byte, prüft vor dem Formatieren) statt
+> Makro; alle 52 verkettenden Aufrufe umgestellt, feste Texte über `serialPrint(const char*)` ohne String.
 
 **Stellen:** `src/debug_utils.cpp:18`; Aufrufe wie `serialPrint("…" + String(x) + …)` u. a. in
 `setBrightnessLevel`, Handlern, `checkToGoSleep`; außerdem im WiFi-Event-Task
@@ -534,6 +541,8 @@ kleine Heap-Allokationen in häufig laufenden Pfaden fördern Fragmentierung.
 
 ### 27. 🟢 Nicht-statische globale Namen
 
+> **Erledigt:** alle Modul-Variablen `static`; laut `nm` exportiert kein Objekt mehr globale Daten.
+
 **Stellen:** `src/alarm.cpp:29,40` (`alarms`, `msToNextAlarm`), `src/wifi_controller.cpp:138–139`
 (`dnsServer`, `server`), `src/button.cpp:38` (`rotaryEncoder`), `src/led.cpp:22` (`ws2812fx`)
 
@@ -547,6 +556,10 @@ versehentlicher Zugriff aus einem anderen Modul).
 ## E. Sicherheit (soweit sie Stabilität betrifft)
 
 ### 28. 🟠 API ohne Schutz — auch im Heimnetz erreichbar
+
+> **Erledigt (Schnittstellenfilter):** `requestFromHotspot()` in `captive_portal.cpp` für alle App-Routen,
+> `/events` und `/update` → sonst 403. Die Middleware der Bibliothek passt nicht (läuft bei POST erst nach
+> dem Body-Handler), binden an eine Adresse kann `AsyncWebServer` nicht. Eine PIN ist nicht umgesetzt.
 
 **Stellen:** `src/wifi_controller.cpp:438–442` (Server lauscht auf allen Schnittstellen),
 `doc/architektur.md` („Schutz bietet das Hotspot-Passwort“)

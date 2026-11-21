@@ -48,7 +48,7 @@ static void handleUpload(AsyncWebServerRequest* request, const String& filename,
         if(st == nullptr)
             return;
         // Nur über den eigenen Hotspot und nur von der eigenen Seite
-        if(request->client()->localIP() != IPAddress(4, 3, 2, 1)) {
+        if(!requestFromHotspot(request)) {
             fail(st, "Update nur über den Hotspot der Lampe.");
             return;
         }

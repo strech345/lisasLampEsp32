@@ -88,7 +88,8 @@ nächsten Prüfung, ohne WLAN-Neustart. Den Stand (letzte Abgleiche je Quelle, n
 - **Heimnetz nur für NTP:** Nach erfolgreichem NTP-Abgleich (und dem anschließenden TSF-Snapshot) trennt
   `dropStaAfterSync()` die Heimnetz-Verbindung: APSTA → nur Hotspot, STA-only → WLAN aus. Grund: Der
   ESP32-C3 hat ein Funkteil; mit STA muss der Hotspot dem Router-Kanal folgen und hakt bei jedem
-  Verbindungsversuch. Die Weboberfläche ist daher nur über den Hotspot (`4.3.2.1`) erreichbar.
+  Verbindungsversuch. Die Weboberfläche ist daher nur über den Hotspot (`4.3.2.1`) erreichbar — auch
+  absichtlich: Anfragen aus dem Heimnetz lehnt die Lampe mit 403 ab (`requestFromHotspot()`).
 - Der Webserver wird nur einmal gestartet und läuft weiter; nur das WLAN wird an- und abgeschaltet.
 
 ### Wiederverbinden

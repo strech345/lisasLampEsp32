@@ -178,4 +178,8 @@ POSTs ohne Nutzdaten senden `{}`.
 | `/update` | POST (multipart) | OTA: `?target=firmware` (firmware.bin) oder `?target=fs` (littlefs.bin); nur über den Hotspot, Origin muss passen; danach Neustart, Hotspot bleibt an (siehe [build-und-deploy.md](build-und-deploy.md)) |
 | `/restart`, `/factory_reset` | POST | Neustart bzw. Werksreset (verzögert) |
 
-Der Webserver ist ohne Login erreichbar; Schutz bietet das Hotspot-Passwort.
+Der Webserver ist ohne Login erreichbar; Schutz bietet das Hotspot-Passwort. Damit das auch während des
+Zeitabgleichs gilt (dann ist die Lampe kurz auch im Heimnetz), beantwortet sie App-Routen, `/events` und
+`/update` nur, wenn die Anfrage über den Hotspot kam (lokale Adresse `4.3.2.1`, `requestFromHotspot()` in
+`src/captive_portal.cpp`); sonst 403. Frei bleiben nur die Captive-Portal-Weiterleitungen. Ein offener
+Hotspot (leeres Passwort) ist erlaubt, dann kann jeder in Funkreichweite alles ändern.
