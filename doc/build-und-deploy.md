@@ -59,8 +59,15 @@ Das serielle Log läuft standardmäßig über UART0 (TX = GPIO21, z. B. FTDI-Ada
 
 - `./test/native/run.sh` — Host-Tests der Rechenlogik aus `lib/lamp_logic` (Weckzeit, Schlafdauer, TSF),
   gebaut mit dem `g++` des Rechners. Details: `test/README`.
+- `rig test` — Hardware-Tests in `test/hw/` gegen die echte Lampe über den Test-Adapter, siehe
+  [testrig.md](testrig.md#hardware-tests). Nicht Teil der CI.
 - `.github/workflows/ci.yml` — bei jedem Push: Host-Tests, Weboberfläche (`npm ci`, `npm run build:esp32`)
   und Firmware (`pio run -e esp32c3`, ohne `secrets.h` mit der Vorlage).
+
+## Hardware-Tests mit esp-testrig
+
+Ein ESP32-C6 Super Mini dient als Test-Adapter (Taster, Drehgeber, Status-LED, serielles Log, WLAN).
+Verdrahtung, Pinbelegung und Bedienung: [doc/testrig.md](testrig.md).
 
 ## Update ohne Kabel (OTA)
 

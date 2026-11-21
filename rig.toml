@@ -1,0 +1,79 @@
+# =============================================================================
+# rig.toml – Verdrahtung für automatisierte Hardware-Tests mit esp-testrig
+#
+# Ein ESP32-C6 Super Mini (Test-Adapter, Projekt ~/repos/esp-testrig) hängt per
+# USB am PC und ist mit den Pins der Lampe (ESP32-C3) verbunden. Die Werte
+# unten sind die GPIOs des C6; "note" nennt das Gegenstück an der Lampe.
+# Verdrahtung, Pinbild und Bedienung: doc/testrig.md
+# Rechnerspezifisches (Port des Adapters, Port der Lampe als exclude) steht in
+# rig.local.toml (gitignored, Vorlage rig.local.example.toml).
+#
+# Beispiele:  rig up                 UART-Log + Überwachung starten
+#             rig press encoder_sw   kurzer Druck auf den Drehknopf
+#             rig turn +3            drei Rasten nach rechts
+#             rig wifi join lamp     Adapter in den Lampen-Hotspot
+#             rig http GET /get_status
+# =============================================================================
+
+# --- Eingänge der Lampe: der Adapter zieht sie (Open-Drain) auf LOW --------
+[signals.encoder_sw]
+pin = 0
+active = "low"
+note = "C3 GPIO3 – Drehknopf-Taster (gedrückt = LOW)"
+
+[signals.encoder_clk]
+pin = 1
+note = "C3 GPIO4 – Drehgeber CLK"
+
+[signals.encoder_dt]
+pin = 2
+note = "C3 GPIO2 – Drehgeber DT"
+
+[signals.boot]
+pin = 3
+active = "low"
+note = "C3 GPIO9 – Boot-Taster (10 s = Werksreset; beim Reset LOW = Flash-Modus!)"
+
+# --- Ausgänge der Lampe: der Adapter liest nur mit ---------------------------
+[signals.status_led]
+pin = 5
+active = "low"
+note = "C3 GPIO8 – blaue Status-LED (LOW = an)"
+
+[signals.rds_power]
+pin = 6
+active = "high"
+note = "C3 GPIO7 – Stromversorgung RDS-Modul (HIGH = an)"
+
+# --- Drehgeber: 4 Übergänge je Rastung, in der Rastung CLK und DT HIGH ------
+# Stimmt die Richtung nicht (rig turn +1 dunkler statt heller), invert = true.
+[encoders.knob]
+a = "encoder_clk"
+b = "encoder_dt"
+transitions_per_detent = 4
+invert = false
+ms = 2
+
+# --- Serielles Log der Lampe (UART0 TX = C3 GPIO21) -------------------------
+[uart.lamp]
+channel = 0
+rx = 18          # C6 GPIO18 ← C3 GPIO21 (TX)
+tx = 19          # C6 GPIO19 → C3 GPIO20 (RX), optional
+baud = 115200
+
+# --- WLAN -------------------------------------------------------------------
+[wifi.lamp]
+ssid = "Lizas-Lamp"
+password_define = { file = "include/secrets.h", name = "SECRET_AP_PASSWORD" }
+
+[http]
+base_url = "http://4.3.2.1"
+
+# --- rig up -------------------------------------------------------------------
+[setup]
+uart = ["lamp"]
+watch = ["status_led", "rds_power"]
+
+# --- rig test -----------------------------------------------------------------
+[tests]
+dir = "test/hw"

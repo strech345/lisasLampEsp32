@@ -9,3 +9,9 @@ des Rechners, ohne ESP32 und ohne PlatformIO-Plattform "native":
 Neue Logik, die sich ohne Hardware prüfen lässt, gehört nach lib/lamp_logic (ohne Arduino-Header) und
 bekommt hier einen Test. Die CI (.github/workflows/ci.yml) führt die Tests bei jedem Push aus und baut
 außerdem Weboberfläche und Firmware.
+
+test/hw/ — Hardware-Tests gegen die echte Lampe über den Test-Adapter (ESP32-C6, Projekt
+esp-testrig): Verkabelung, Drehknopf, Hotspot und Weboberfläche. Laufen nur mit angeschlossenem
+Adapter (sonst übersprungen), nicht in der CI. Einrichtung und Übersicht: doc/testrig.md
+
+    rig test

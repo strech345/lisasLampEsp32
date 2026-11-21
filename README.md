@@ -20,6 +20,7 @@ Smarte Nachttischlampe mit Wecker, Gute-Nacht-Modus und Weboberfläche über ein
 | TSF-Uhrzeit ohne Internet (mit Rechenbeispiel) | [doc/tsf-uhrzeit.md](doc/tsf-uhrzeit.md) |
 | Architektur, Threads, HTTP-API | [doc/architektur.md](doc/architektur.md) |
 | Bauen, Aufspielen, UI-Entwicklung | [doc/build-und-deploy.md](doc/build-und-deploy.md) |
+| Test-Adapter ESP32-C6 (Pinbelegung, serielles Log, Hardware-Tests) | [doc/testrig.md](doc/testrig.md) |
 | Änderungen | [CHANGELOG.md](CHANGELOG.md) |
 
 ## Hotspot und Zugangsdaten
@@ -82,7 +83,8 @@ Weitere Details, Mock-Modus und UI-Entwicklung: [doc/build-und-deploy.md](doc/bu
 ## Entwicklung
 
 - Serieller Monitor: `pio device monitor` (Log standardmäßig über UART0/TX = GPIO21, 115200 Baud;
-  umstellbar auf USB unter Einstellungen → System).
+  umstellbar auf USB unter Einstellungen → System). Mit dem Test-Adapter statt FTDI:
+  `rig up && rig log -f --src uart0` (siehe [doc/testrig.md](doc/testrig.md)).
   Bei Problemen mit dem Wiederverbinden hilft die VS-Code-Erweiterung
   [Serial Monitor](https://marketplace.visualstudio.com/items?itemName=ms-vscode.vscode-serial-monitor).
 - Kommentare und Doku sind auf Deutsch. Pins nur in `include/pins.h`, Zugangsdaten nur in

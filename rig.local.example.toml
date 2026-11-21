@@ -1,0 +1,20 @@
+# =============================================================================
+# rig.local.example.toml – Vorlage für rig.local.toml (esp-testrig)
+#
+# Kopieren nach rig.local.toml (gitignored) und anpassen. Wird beim Laden über
+# die rig.toml gelegt. Enthält, was nur für diesen Rechner gilt.
+# Port des Test-Adapters ermitteln und eintragen:  rig find-port --save
+# =============================================================================
+
+[device]
+# ESP32-C6 (Test-Adapter)
+port = "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_XX:XX:XX:XX:XX:XX-if00"
+# Die Lampe selbst (gleicher Port wie upload_port in platformio_override.ini) –
+# die Autoerkennung des Adapters darf ihn nie öffnen
+exclude = ["/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_YY:YY:YY:YY:YY:YY-if00"]
+
+# FTDI-Adapter am Log der Lampe zusätzlich mitlesen (belegt dann den Port für pio monitor)
+# [[serial]]
+# name = "ftdi"
+# port = "/dev/serial/by-id/usb-FTDI_Single_RS232-HS-if00-port0"
+# baud = 115200

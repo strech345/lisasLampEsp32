@@ -1,0 +1,162 @@
+# Test-Adapter (ESP32-C6 Super Mini)
+
+Ein ESP32-C6 Super Mini hängt per USB am PC und ist mit den Pins der Lampe verbunden. Er kann
+Taster drücken, den Drehgeber drehen, Status-LED und RDS-Strom mitlesen, das serielle Log der Lampe
+aufzeichnen und sich in ihren Hotspot einwählen. Damit lassen sich Hardware-Tests automatisieren.
+
+Firmware des Adapters und Kommandozeile `rig` liegen im eigenen, lampenunabhängigen Projekt
+`~/repos/esp-testrig` (Bedienung und Protokoll siehe dort). Hier steht nur, wie es **an der Lampe**
+eingesetzt wird.
+
+![ESP32-C6 Super Mini mit Belegung für die Lampe](esp32c6supermini-testrig.svg)
+
+> Die Zeichnung zeigt die Bauteilseite mit USB-C oben. Maßgeblich beim Verdrahten ist die
+> **GPIO-Beschriftung auf der Platine**: Bei manchen Nachbauten sind die Seiten vertauscht.
+
+## Belegung aller Pins
+
+**Linke Stiftleiste** (von USB-C aus)
+
+| C6-Pin | Verbunden mit Lampe (C3) | Signal in `rig.toml` | Richtung | Anmerkung |
+|---|---|---|:---:|---|
+| TX (GPIO16) | — | — | | frei (UART0 des C6) |
+| RX (GPIO17) | — | — | | frei (UART0 des C6) |
+| GPIO0 | GPIO3 | `encoder_sw` | C6 → C3 | Drehknopf-Taster, gedrückt = LOW |
+| GPIO1 | GPIO4 | `encoder_clk` | C6 → C3 | Drehgeber CLK |
+| GPIO2 | GPIO2 | `encoder_dt` | C6 → C3 | Drehgeber DT |
+| GPIO3 | GPIO9 | `boot` | C6 → C3 | Boot-Taster; beim Reset LOW = Flash-Modus |
+| GPIO4 | — | — | | frei (Reset nicht verdrahtet, siehe unten) |
+| GPIO5 | GPIO8 | `status_led` | C3 → C6 | Status-LED, LOW = an (C6: Strapping-Pin, hier unkritisch) |
+| GPIO6 | GPIO7 | `rds_power` | C3 → C6 | Stromversorgung RDS-Modul, HIGH = an |
+| GPIO7 | — | — | | frei |
+
+**Rechte Stiftleiste** (von USB-C aus)
+
+| C6-Pin | Verbunden mit Lampe (C3) | Signal in `rig.toml` | Richtung | Anmerkung |
+|---|---|---|:---:|---|
+| 5V | — | — | | nicht verbinden |
+| GND | GND | — | | **Pflicht** |
+| 3V3 | — | — | | nicht verbinden, solange beide per USB versorgt werden |
+| GPIO20 | — | — | | frei |
+| GPIO19 | GPIO20 (RX) | UART `lamp`, tx | C6 → C3 | optional, nur zum Senden an die Lampe |
+| GPIO18 | GPIO21 (TX) | UART `lamp`, rx | C3 → C6 | serielles Log, 115200 Baud |
+| GPIO15 | — | — | | **tabu**: Onboard-LED, Strapping |
+| GPIO14 | — | — | | frei |
+| GPIO9 | — | — | | **tabu**: BOOT-Taster des C6 |
+| GPIO8 | — | — | | **tabu**: RGB-LED des C6 |
+
+Nicht auf den Stiftleisten: GPIO12/13 (USB), GPIO21–23. ADC gibt es nur an GPIO0–6.
+
+## Verdrahtungsregeln
+
+- **GND verbinden ist Pflicht**, 3V3 und 5V bleiben offen (beide Boards hängen am USB).
+- **Je 1 kΩ in Reihe** in jede Signalleitung schützt beide Seiten, falls einmal beide treiben.
+- Der Adapter zieht Eingänge der Lampe **nur auf LOW** (Open-Drain) oder lässt sie los. Der echte
+  Drehgeber kann deshalb angeschlossen bleiben.
+- Leitungen zur Lampe nie dauerhaft LOW halten, wenn sie neu startet: `boot` (GPIO9) LOW beim Reset
+  startet den C3 im Flash-Modus; `encoder_sw` ist Wakeup-Pin und weckt die Lampe, solange er LOW ist.
+
+**Reset (EN) ist nicht verdrahtet:** Beim C3 Super Mini liegt EN nicht auf der Stiftleiste, nur am
+RST-Taster. Neu starten lässt sich die Lampe über ihren USB-Port (wie nach `./deploy.sh`) oder per
+`rig http POST /restart` über den Hotspot.
+
+## Serielles Log: FTDI-Adapter nicht mehr nötig
+
+Sobald **C3 GPIO21 → C6 GPIO18** und **GND** verbunden sind, liest der C6 das Log der Lampe mit und
+der FTDI-Adapter kann weg.
+
+```bash
+rig up                      # UART "lamp" öffnen, Status-LED und RDS-Strom überwachen
+rig log -f --src uart0      # Log live mitlesen (ersetzt pio device monitor)
+rig log -n 200              # die letzten 200 Einträge (Log, Ereignisse, Befehle gemischt)
+```
+
+- Mitgeschrieben wird nur, solange der Daemon läuft; `rig` startet ihn bei Bedarf selbst. Steckt man den
+  C6 neu an oder startet er neu, öffnet der Daemon den UART von selbst wieder.
+- Alles landet zusätzlich in `~/.local/state/testrig/logs/JJJJ-MM-TT.log`, mit Zeitstempel und
+  zusammen mit den ausgelösten Aktionen (`[rig] > press encoder_sw …`) und Pegelwechseln (`[evt] …`).
+- Über den USB-Port der Lampe selbst läuft weiterhin das Aufspielen (`./deploy.sh`) – der Adapter
+  braucht dafür nicht abgesteckt zu werden.
+
+## Einrichtung
+
+Einmalig pro Rechner (Python ≥ 3.11 mit `pyserial`, PlatformIO):
+
+1. **esp-testrig holen** – liegt neben diesem Repo unter `~/repos/esp-testrig`.
+2. **Firmware auf den C6** (Daemon vorher stoppen, falls er läuft):
+   ```bash
+   cd ~/repos/esp-testrig/firmware && ~/.platformio/penv/bin/pio run -e esp32c6 -t upload
+   ```
+3. **`rig` in den Pfad legen:**
+   ```bash
+   ln -s ~/repos/esp-testrig/bin/rig ~/.local/bin/rig
+   ```
+4. **Rechnerspezifisches eintragen:** Vorlage kopieren und den Port der Lampe unter `exclude`
+   eintragen (derselbe wie `upload_port` in `platformio_override.ini`), dann den Adapter suchen lassen:
+   ```bash
+   cp rig.local.example.toml rig.local.toml
+   rig find-port --save        # trägt den Port des C6 in rig.local.toml ein
+   ```
+5. **Prüfen:** `rig status` muss „Adapter: verbunden“ und `rig.toml + rig.local.toml` zeigen,
+   danach `rig test test_verkabelung`.
+
+Der Daemon startet beim ersten `rig`-Aufruf von selbst und übernimmt `[device]` aus der `rig.local.toml`
+dieses Repos. Läuft er schon mit einem anderen Projekt, weist `rig` darauf hin → `rig daemon restart`.
+
+| Datei | eingecheckt | Inhalt |
+|---|:---:|---|
+| [`rig.toml`](../rig.toml) | ja | Verdrahtung, Drehgeber, UART, WLAN-Profil, Basis-URL, Setup für `rig up`, Testverzeichnis |
+| `rig.local.toml` | nein | Port des Adapters, Port der Lampe als `exclude` |
+| [`rig.local.example.toml`](../rig.local.example.toml) | ja | Vorlage für `rig.local.toml` |
+
+Wird anders verdrahtet, nur die Pinnummern in `rig.toml` anpassen – Tests und Befehle verwenden
+ausschließlich die Signalnamen (`encoder_sw`, `status_led` …).
+
+## Hardware-Tests
+
+Die Tests liegen in [`test/hw/`](../test/hw) und laufen gegen die echte Lampe (Python `unittest`,
+keine weiteren Pakete):
+
+```bash
+rig test                        # alle (~40 s)
+rig test test_wlan              # ein Modul
+rig test -k drehen              # nur Tests, deren Name "drehen" enthält
+rig test -f                     # beim ersten Fehler abbrechen
+```
+
+| Modul | Prüft | Wirkung auf die Lampe |
+|---|---|---|
+| `test_verkabelung` | Adapter antwortet; Taster/Drehgeber/Boot in Ruhe HIGH; Durchgang jeder Leitung (Pull-down des C6 gegen Pull-up der Lampe); Status-LED blinkt; serielles Log kommt an | keine (nur lesen) |
+| `test_drehknopf` | +1 Raste → „Rotary encoder rotated by 1“ und eine Stufe heller, −1 zurück; kurzer Druck → „ShortClick Event!“ | Helligkeit kurz ±1; ein gestartetes Gute Nacht wird mit zweitem Druck beendet |
+| `test_wlan` | 2 s Druck → „AP aktiv“; Hotspot im Scan; Einwahl mit Passwort aus `secrets.h`; `/ping`, `/get_status` (JSON), `/` (erscheint als „handleRoot“ im seriellen Log), `/events` sendet „hello“ | Hotspot an (geht nach der eingestellten Laufzeit von selbst aus) |
+
+- Schläft die Lampe, weckt die Basisklasse sie mit einem kurzen Druck (wird beim Aufwachen ignoriert).
+- Neue Tests: von `LampTest` aus [`test/hw/lamp_rig.py`](../test/hw/lamp_rig.py) ableiten; `self.rig` ist
+  die Python-API von esp-testrig (`press`, `turn`, `level`, `expect`, `wait`, `wifi_join`, `http`, `sse` …).
+  Muster für „Aktion → Reaktion im Log“:
+  ```python
+  with self.rig.expect(r"ShortClick Event!", timeout=3, src=["uart0"]):
+      self.rig.press("encoder_sw")
+  ```
+- **Befund (21.11.2026, behoben):** Mit **80 MHz CPU-Takt** verlor die Lampe nach jeder Einwahl in
+  den Hotspot 10–20 s lang ICMP- und TCP-Pakete (DNS über UDP ging sofort) – die Weboberfläche lud
+  erst danach, auch am Handy. Seit **160 MHz** (`board_build.f_cpu` in `platformio.ini`) ist sie nach
+  0,1–0,5 s erreichbar (10 von 10 Einwahlen; vorher 16 von 18 verzögert). HT20 am Hotspot hatte nichts
+  gebracht. `test_wlan` misst die Zeit weiterhin und gibt sie aus.
+
+## Beispiele
+
+```bash
+rig press encoder_sw                  # kurzer Druck auf den Drehknopf
+rig press encoder_sw 2500             # 2,5 s halten → Hotspot
+rig turn +2                           # zwei Rasten drehen (Richtung ggf. mit invert in rig.toml tauschen)
+rig get status_led                    # LED an oder aus?
+
+S=$(rig mark)                         # Aktion auslösen und auf die Reaktion im Log warten
+rig press encoder_sw
+rig wait "Good night mode started" --after "$S" --timeout 5
+
+rig wifi join lamp                    # Adapter in den Hotspot der Lampe (Passwort aus secrets.h)
+rig http GET /get_status
+rig sse /events --seconds 10          # Push-Nachrichten mitlesen
+```
