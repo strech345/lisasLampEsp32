@@ -599,3 +599,146 @@ Empfohlene Reihenfolge — jeweils ein kleiner, eigener Commit:
 4. **Wartbarkeit:** 17 (native Tests + CI), 15 Teil 1 (Versionsnummer in Firmware und UI), 16 (Diagnose)
 5. **Skalierung:** 13 (Log streamen), 14 (SSE), 22 (Grenzen aus der Firmware), 23 (eine Firmware für alle
    Lampen), 15 Teil 2 (OTA), 28 (Schnittstellenfilter)
+
+---
+
+## Nachprüfung nach der Umsetzung (21.11.2026)
+
+Nach Punkt 1–28 wurde der gesamte Stand erneut durchgesehen: Firmware (`src/`, `include/`, `lib/lamp_logic`),
+Weboberfläche (`svelte-ui/src`), Build, CI und Doku. Ergebnis: **Die 28 Punkte sind umgesetzt, keiner ist
+wieder aufgebrochen.** Die Nebenläufigkeit ist jetzt sauber getrennt: Webhandler lesen nur Schnappschüsse
+und legen Aufträge ab, Treiber, LEDs und NVS bedient nur `loop()`. Kein Objekt exportiert globale Daten,
+keine Format-Warnung, alle 57 Host-Tests grün.
+
+**Am Gerät geprüft:** SSE, Teil-Updates in Reihenfolge, Protokoll inkrementell und über Neustart,
+OTA (Firmware und Oberfläche), Absturzerkennung, Grenzwerte und Ablehnungen (31.02., 7 Szenen),
+API über den Hotspot (Punkt 28).
+**Nicht am Gerät nachgestellt:** Sperre aus dem Heimnetz (Punkt 28; die Lampe hängt im Gästenetz, vom Rechner
+nicht erreichbar), BOOT-Werksreset nach 10 s (Punkt 12), RDS im Deep Sleep (Punkt 10).
+
+Neu gefunden bzw. bisher nicht beachtet:
+
+| # | Thema | Prio | Befund | Aufwand |
+|---|---|---|---|---|
+| 29 | Fehlerhaftes OTA-Update wird nicht zurückgerollt | 🟠 | ✅ | S |
+| 30 | Aufblitzen setzt eine gerade gedrehte Helligkeit zurück | 🟢 | ✅ | S |
+| 31 | Abgleich-Zeitpunkte gehen bei Neustart/Absturz verloren | 🟢 | ✅ | S |
+| 32 | Dateisystem-Update bei eingehängtem LittleFS | 🟢 | ✅ | S |
+| 33 | Wecker 2:00–2:49 am Tag der Sommerzeit-Umstellung klingelt nicht | 🟢 | ✅ | S |
+| 34 | Firmware nimmt unmögliche Party-Tage an (31.04.) | 🟢 | ✅ | S |
+| 35 | Offener Hotspot erlaubt — dann darf jeder in Reichweite flashen | 🟢 | ✅ | S |
+| 36 | README-TODO „Migration“ widerspricht der Entscheidung | 🟢 | ✅ | S |
+| 37 | Kleinkram | 🟢 | ✅ | S |
+
+### 29. 🟠 Fehlerhaftes OTA-Update wird nicht zurückgerollt
+
+**Stellen:** `src/ota.cpp`, Arduino-Core `esp32-hal-misc.c` (`verifyRollbackLater()`)
+
+**Problem:** Bootloader und sdkconfig unterstützen das Zurückrollen (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`).
+Die Arduino-Core markiert eine neue Firmware aber schon **vor `setup()`** als gültig
+(`verifyRollbackLater()` liefert standardmäßig false → `esp_ota_mark_app_valid_cancel_rollback()`).
+Stürzt die neue Version danach in `setup()` oder in den ersten Minuten ab (Panic, Watchdog), startet sie
+immer wieder — die alte, funktionierende Version im anderen Slot wird nie mehr genommen. Über den Hotspot
+ist dann auch kein neues Update mehr möglich; nur noch USB hilft.
+
+**Lösung:** `bool verifyRollbackLater() { return true; }` definieren (überschreibt die schwache Funktion) und
+die Firmware erst nach einer stabilen Phase selbst bestätigen, z. B. in `loop()` nach 60 s oder nachdem der
+Hotspot nach dem OTA-Neustart wieder läuft: `esp_ota_mark_app_valid_cancel_rollback()` (nur wenn der Zustand
+`ESP_OTA_IMG_PENDING_VERIFY` ist). Ein Absturz vorher → Bootloader nimmt beim nächsten Start die alte Version.
+Ins Ereignisprotokoll: „OTA: neue Firmware bestätigt“ bzw. nach Rückfall „OTA: zurückgerollt“.
+
+### 30. 🟢 Aufblitzen setzt eine gerade gedrehte Helligkeit zurück
+
+**Stellen:** `src/led.cpp` (`flashLeds`, `ledUpdate`), `src/lamp_state.cpp` (`s_pendingFlash`)
+
+**Problem:** `flashLeds()` merkt sich Farbe, Helligkeit, Modus und Geschwindigkeit und stellt sie nach 200 ms
+wieder her. Dreht man innerhalb dieser 200 ms (z. B. Klick zum Einschalten, sofort drehen), setzt
+`setBrightnessLevel()` zwar Config und Strip, das Ende des Blitzes schreibt aber den alten Wert zurück. Im
+schlimmsten Fall wird auf 0 gedreht (Strip aus), und das Blitz-Ende schaltet die LEDs wieder ein, obwohl
+`brightnessMode` 0 ist — bis zum nächsten Zustandswechsel oder Deep Sleep.
+
+**Lösung:** Während eines Blitzes Änderungen in `s_preFlashState` statt in den Strip schreiben
+(`setBrightnessLevel`, `setLedColors`, `setAnimationMode`), oder den Blitz bei jeder Änderung abbrechen.
+Nebenbei `millis() >= s_flashEndMs` auf das Subtraktionsmuster umstellen (siehe „Bewusst nicht aufgenommen“).
+
+### 31. 🟢 Abgleich-Zeitpunkte gehen bei Neustart/Absturz verloren
+
+**Stelle:** `src/clock_sync.cpp` (`RTC_DATA_ATTR s_lastSyncAt[3]`)
+
+**Problem:** `RTC_DATA_ATTR` übersteht nur den Deep Sleep; nach `ESP.restart()`, Watchdog, Panic oder einem
+OTA-Neustart steht wieder 0 drin — die Systemzeit selbst läuft aber weiter. Folgen: Die Warnung „Zeit
+veraltet“ (Punkt 11) erscheint 30 min nach so einem Neustart, wenn kein Heimnetz da ist (nur TSF/RDS),
+obwohl die Uhr stimmt; der Systemmonitor zeigt „noch nie abgeglichen“.
+
+**Lösung:** Wie bei Wecker und Feier `RTC_NOINIT_ATTR` mit Kennung (Magic) verwenden; nach dem Einschalten
+(Kennung fehlt) auf 0 setzen. `s_failsSincePowerOn` (Backoff) gleich mit umstellen.
+
+### 32. 🟢 Dateisystem-Update bei eingehängtem LittleFS
+
+**Stelle:** `src/ota.cpp` (`Update.begin(…, U_SPIFFS)`)
+
+**Problem:** Beim Update der Oberfläche wird die Partition überschrieben, während LittleFS sie noch
+eingehängt hat. Lädt in dieser Zeit ein zweiter Browser `/app.js` oder fragt `/get_system_info`
+(`LittleFS.usedBytes()`), liest LittleFS halb geschriebene Blöcke — im harmlosen Fall kaputte Antworten,
+im schlechten Fall Fehler im Dateisystem-Code.
+
+**Lösung:** Vor `Update.begin(U_SPIFFS)` `LittleFS.end()` und ein Flag setzen; Datei-Routen und
+`usedBytes()` liefern währenddessen 503. Schlägt das Update fehl, `LittleFS.begin()` erneut.
+
+### 33. 🟢 Wecker 2:00–2:49 am Tag der Sommerzeit-Umstellung klingelt nicht
+
+**Stelle:** `src/alarm.cpp` (`checkAlarmStates`, Nachlauffenster `ALARM_GRACE_MINUTES`)
+
+**Problem:** Am letzten Sonntag im März springt die Uhr von 1:59 auf 3:00. Ein Wecker um 2:30 liegt dann
+30 min „in der Vergangenheit“ (größer als das 10-min-Fenster) und wird übersprungen. Die Schlafberechnung
+weckt die Lampe zwar (mktime normalisiert auf 3:30), sie klingelt aber nicht. Selten (ein Tag im Jahr,
+Sonntag nachts), aber stilles Versagen.
+
+**Lösung:** Fenster über Sekunden seit dem Weckzeitpunkt rechnen: Zielzeit des Tages per `mktime`
+(`tm_isdst = -1`) bestimmen und `0 ≤ now − alarmEpoch ≤ 10 min` prüfen — dann wird 2:30 zu 3:30 und klingelt
+um 3:00–3:10 bzw. sofort. Als Host-Test in `lib/lamp_logic` ablegen.
+
+### 34. 🟢 Firmware nimmt unmögliche Party-Tage an (31.04.)
+
+**Stelle:** `src/json_utils.cpp` (`parseSystemConfigJson`, Tag 1–31 unabhängig vom Monat)
+
+**Problem:** Die Oberfläche begrenzt den Tag pro Monat, die API nicht. Ein 31.04. wird gespeichert und nie
+gefeiert. Gleiches Muster wie Punkt 24, nur für Party-Tage.
+
+**Lösung:** `day <= daysInMonth(2024, month)` (Schaltjahr → 29.02. erlaubt) aus `date_utils.h`.
+
+### 35. 🟢 Offener Hotspot erlaubt — dann darf jeder in Reichweite flashen
+
+**Stellen:** `src/json_utils.cpp` (`applyPassword`: leer erlaubt), `src/ota.cpp`
+
+**Problem:** Mit Punkt 28 schützt allein das Hotspot-Passwort die API. Ist es leer (erlaubt, bewusste
+Entscheidung), kann jeder in Funkreichweite die Einstellungen ändern, den Werksreset auslösen und seit
+Punkt 15 auch **eigene Firmware aufspielen**.
+
+**Lösung (eine davon):** leeres Hotspot-Passwort nicht mehr zulassen; oder `/update` und `/factory_reset`
+nur bei gesetztem Passwort annehmen; oder ein Hinweis in der Oberfläche beim Leeren des Feldes.
+
+### 36. 🟢 README-TODO „Migration“ widerspricht der Entscheidung
+
+**Stellen:** `README.md:75–80`, `doc/architektur.md:148`
+
+**Problem:** Schon in der ersten Prüfung unter „Bewusst nicht aufgenommen“ genannt, aber noch nicht erledigt:
+Das TODO fordert Versionsfeld + Migration, die Entscheidung lautet „Reset beim Update ist in Ordnung“.
+
+**Lösung:** TODO streichen bzw. als bewusste Entscheidung umformulieren, Verweis in `architektur.md` anpassen.
+
+### 37. 🟢 Kleinkram
+
+- `svelte-ui/src/stores/systemStore.js:8`: Standardname `"Liza"`, bis die Lampe geantwortet hat — passt nicht
+  zur neutralen Vorlage (Punkt 23). Besser `"Lampe"` oder leer.
+- `src/rds_clock.cpp`: `staActive` prüft nur `WIFI_MODE_APSTA`, nicht `WIFI_MODE_STA` (Kommentar und Name
+  sagen „STA“). Wirkt nicht, weil RDS bei verbundenem Heimnetz ohnehin aus ist — aber irreführend.
+- `src/tsf_clock.cpp:228`: Compiler-Warnung `-Wformat-truncation` in `logDrift()` (Puffer 52 Zeichen); der
+  Text wird im Grenzfall nur abgeschnitten.
+- `src/rtc_crystal.cpp`: Mit aktiviertem Quarz wird er bei **jedem** Aufwachen neu geprüft (≈ 0,3 s wach,
+  Licht kommt trotzdem sofort) — unkritisch, könnte nach Deep Sleep entfallen.
+
+### Fahrplan Nachprüfung
+
+29 (Rückfall bei OTA) zuerst — das ist der einzige Punkt, der eine Lampe ohne USB unbrauchbar machen kann.
+Danach 30, 31, 33, 34 (je ein kleiner Commit, 33 mit Host-Test), dann 32, 36, 37. Über 35 entscheidet ihr.
