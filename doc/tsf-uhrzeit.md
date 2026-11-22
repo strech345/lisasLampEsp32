@@ -58,10 +58,56 @@ NTP-Versuch über das Heimnetz
 Das Funkteil bleibt dafür nach dem Fehlschlag noch ~2 s an (`syncFailed()` → `requestTsfFallback()` →
 `dropStaAfterFail()`). Ob der Hotspot läuft, spielt keine Rolle.
 
-**Snapshot von Hand** (Knopf in Einstellungen → Synchronisation) ist nur möglich, wenn der letzte
-NTP-Erfolg **in der aktuellen Wachphase** höchstens 10 min her ist (gemessen mit `millis()`, das nach
-jedem Deep Sleep neu beginnt). Sonst würde eine schon gedriftete Uhrzeit als „echter“ Generation-0-Bezug
-gespeichert und alle späteren Rechnungen verfälschen (siehe Abschnitt 6.1).
+Einen **Snapshot von Hand** gibt es nicht (mehr): Ein Snapshot speichert die Systemzeit als „echten“
+Generation-0-Bezug und ist nur direkt nach NTP sinnvoll — das passiert ohnehin automatisch. Wer neue
+Bezüge will, drückt **„Uhr jetzt synchronisieren“**: NTP-Abgleich, danach automatisch der Snapshot.
+
+### 3.1 Ablauf mit Deep Sleep
+
+Jedes Aufwachen aus dem Deep Sleep ist ein Neustart: `setup()` lädt die Bezugspunkte aus dem Flash und
+verbindet sofort das Heimnetz (`startWifi(false)`), d. h. **bei jedem Aufwachen gibt es einen NTP-Versuch
+und bei Fehlschlag den TSF-Fallback**. Die Lampe schläft höchstens bis zum nächsten geplanten Abgleich
+(`nextSyncIntervalMs()`), vor einem Wecker um 5 min Vorlauf plus RC-Drift früher.
+
+Beispiel mit Sync-Intervall 10 h (Standard: 5 h, höchstens 12 h):
+
+```
+08:00  wach, NTP ok
+       ├─ Uhr stimmt
+       ├─ Snapshot: jeder gehörte AP → Bezug Gen. 0, Gang unbekannt, Messpunkt 08:00
+       └─ Heimnetz aus → Deep Sleep bis 18:00
+
+08:00–18:00  Schlaf
+       ├─ Systemzeit läuft über den RC-Takt (≈ 1,5 %) → bis ≈ 9 min daneben
+       │  (mit 32-kHz-Quarz ≈ 100 ppm → ≈ 3,6 s)
+       └─ Bezüge liegen unverändert im Flash
+
+18:00  Aufwachen → setup(): Bezüge laden, Heimnetz verbinden, NTP fragen
+       │
+       ├─ NTP ok
+       │    ├─ Uhr stimmt wieder (Protokoll „NTP sync: drift …“ zeigt die Schlaf-Drift)
+       │    ├─ Snapshot: Genauigkeitstest (ohne Gang nach 10 h ≈ ±0,2–0,9 s)
+       │    │            Gang messen (Messpunkt 08:00, 10 h ≥ 2 h) → ab jetzt mit Gangkorrektur
+       │    │            Bezüge neu: Gen. 0, Messpunkt 18:00
+       │    └─ Heimnetz aus → Deep Sleep (nächster Abgleich nach syncIntervalMin)
+       │
+       └─ NTP scheitert (1 min ohne Antwort oder Router nicht erreichbar)
+            ├─ Fallback: 2 s Beacons, je AP Schätzung = Bezugszeit + Zählerdifferenz
+            │    (noch ohne Gangkorrektur → je AP ≈ 0,2–0,9 s daneben)
+            ├─ ≥ 3 brauchbare APs → Median wird die Uhrzeit: < 1 s statt ≈ 9 min daneben
+            │    neu gestartete APs / Ausreißer → Bezug Gen. 1, Messpunkt ungültig
+            │    alle anderen: Bezug und Messpunkt (08:00) bleiben → Gang beim nächsten NTP-Erfolg
+            ├─ < 3 APs → Uhr bleibt wie sie ist (RC-Drift bleibt drin)
+            └─ Heimnetz aus → Deep Sleep (nächster Versuch nach syncRetryMin)
+```
+
+Wichtig dabei:
+- Die Drift aus dem Schlaf wird **bei jedem Aufwachen sofort** korrigiert, auch beim Aufwachen vor einem
+  Wecker. Ein zusätzlicher TSF-Lauf ist nicht nötig.
+- Die gedriftete Systemzeit verfälscht den Fallback nicht: Er rechnet nur aus den gespeicherten Bezügen;
+  die eigene Uhr überbrückt nur die ≤ 2 s der Beacon-Erfassung (wach → Hauptquarz).
+- Wie oft das passiert: nach Erfolg alle `syncIntervalMin`, nach Fehlschlag alle `syncRetryMin` (beide
+  Standard 5 h); nach dem Einschalten ohne Abgleich gestaffelt 1, 2, 5, 10, 30 min.
 
 ---
 
@@ -81,6 +127,16 @@ Für jeden gehörten AP, in dieser Reihenfolge:
    ```
    Werte über ±200 ppm sind unplausibel und werden verworfen. Unter 2 h wird nicht gemessen, weil
    NTP selbst um einige ms schwankt (5 ms auf 30 min wären schon ±3 ppm Messfehler).
+
+   **Messpunkt** = der NTP-Snapshot, ab dem gemessen wird (`rate_tsf_us`/`rate_unix_us`):
+   - Snapshot **< 2 h** nach dem Messpunkt → keine Messung, der **alte Messpunkt bleibt stehen**. Häufige
+     Snapshots (z. B. „Uhr jetzt synchronisieren“) schaden also nicht; gemessen wird beim ersten Snapshot
+     ≥ 2 h danach.
+   - Snapshot **≥ 2 h** danach → Messung, dieser Snapshot wird der neue Messpunkt.
+   - Fallbacks verschieben den Messpunkt nicht (Messungen über einen Internet-Ausfall hinweg gehen also).
+   - Neu von vorn: Nach Neu-Basieren im Fallback (Zeit nur aus TSF) ist der Messpunkt ungültig, der
+     nächste Snapshot setzt einen neuen. Hat der AP neu gestartet oder war der Wert unplausibel, wird der
+     aktuelle Snapshot zum neuen Messpunkt. Gemessen wird jeweils frühestens 2 h später.
 3. **Bezugspunkt erneuern** — Zählerstand + NTP-Zeit, Generation 0. Unbekannte APs kommen dazu; ist
    die Liste voll (16), verdrängen sie den schwächsten Eintrag (Signalstärke + Laufzeit des APs).
 
@@ -244,7 +300,7 @@ Damit ist alles wieder auf NTP verankert; eine neue Ausfallphase beginnt mit fri
 | Gang der AP-Quarze (ohne Korrektur) | 5–25 ppm → 0,4–2 s pro Tag | nein, wächst nur mit der Zeit seit dem Bezug |
 | Restabweichung nach Gangkorrektur (Temperatur) | typisch < 1 ppm → < 90 ms pro Tag | nein, ebenso |
 | Neu basierte Bezüge | Rechenfehler der Berechnung, die sie erzeugt hat | nein: jede Berechnung rechnet absolut, der Median dämpft |
-| Snapshot mit ungenauer Uhrzeit | beliebig | — verhindert (nur bis 10 min nach NTP) |
+| Snapshot mit ungenauer Uhrzeit | beliebig | — ausgeschlossen (Snapshot nur direkt nach NTP) |
 
 ### 6.1 Rolle der eigenen Uhr der Lampe
 
@@ -254,9 +310,9 @@ Für die Gangkorrektur spielt es **keine Rolle**, wie schnell oder langsam die e
   NTP-Abgleich). Was die eigene Uhr dazwischen tut — auch 1,5 % RC-Drift im Deep Sleep — geht nicht ein.
 - **Erfassung und Fallback:** Die eigene Uhr überbrückt nur die Zeit vom Empfang eines Beacons bis
   „jetzt“ (höchstens 2 s). Wach läuft sie über den Hauptquarz (40 MHz, ≈ ±20 ppm) → < 0,1 ms.
-- **Einzige Stelle, an der sie zählt:** ein Snapshot *nicht* direkt nach NTP. Wach bleiben in 10 min
-  höchstens ≈ 12 ms Fehler (deshalb die 10-min-Grenze); nach einem Deep Sleep wären es Sekunden
-  (deshalb „in der aktuellen Wachphase“).
+- **Deshalb gibt es Snapshots nur direkt nach NTP:** Ein Snapshot zu einem anderen Zeitpunkt würde die
+  inzwischen gedriftete eigene Uhr als „echte“ Zeit speichern (wach ≈ 20 ppm, nach Deep Sleep Sekunden
+  bis Minuten daneben).
 
 ### 6.2 Simulation
 
@@ -280,7 +336,8 @@ seit dem letzten NTP, nicht mit der Zahl der Berechnungen. Die Rechenfunktionen 
   Systemuhr gleicht er per NTP ab). Mesh-Repeater oder Treiber können ihn aber verstellen; dann wird der
   Gang mal zu hoch, mal zu niedrig gemessen. Mittelwert und Median dämpfen das nur. Zur Beobachtung
   speichert jeder Bezugspunkt seine **letzten 4 Gangmessungen** (`drift_hist`, im Flash) — sichtbar unter
-  Einstellungen → Synchronisation → TSF → „Gangmessungen je Access Point“. Springen die Werte eines APs,
+  Einstellungen → Synchronisation → TSF → „Gespeicherte Access Points“ (eine Zeile je AP: Bezug NTP oder
+  Stufe n, verwendeter Gang in ppm und pro Tag, die letzten drei Messungen). Springen die Werte eines APs,
   wäre der nächste Schritt: Gang nur verwenden, wenn die letzten zwei Messungen bis auf ±2 ppm übereinstimmen.
 
 ## 7.1 Gangmessungen beobachten
@@ -306,7 +363,6 @@ Neustart eines APs: Verlauf bleibt (gleicher Quarz). Ausreißer: Verlauf wird ge
 | Fallback rechnen | `processFallback()` |
 | TSF-Zeit eines Bezugs mit Gangkorrektur | `estimateUnixUs()` |
 | Auslöser nach NTP-Erfolg / -Fehlschlag | `onNtpSynced()` / `requestTsfFallback()` (aus `wifi_controller.cpp`) |
-| Snapshot von Hand erlaubt? | `isTsfSnapshotAllowed()` |
 | Status für die Weboberfläche | `getTsfStatusJson()` → `/get_tsf_fallback` |
 
 Protokoll-Meldungen: „TSF: Genauigkeit N APs, max. ±X ms“ (Test), „TSF: Snapshot …“ (neue Bezüge),

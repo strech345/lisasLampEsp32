@@ -22,6 +22,7 @@
 #include <vector>
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <esp_timer.h>
 
 // Auftrags-Callback (queueWebCommand) — wird in initRouteHandlers gesetzt. Den globalen Zustand lesen die
 // Handler nur über die Schnappschüsse aus shared_state.h (er wird in loop() geändert, hier ist der async_tcp-Task).
@@ -303,9 +304,41 @@ static void handleFactoryReset(AsyncWebServerRequest* request, const String&) {
     request->send(200, "application/json", "{\"status\":\"ok\"}");
 }
 
-// NTP-Resync als Auftrag (wird in loop() ausgeführt)
-static void handleTriggerNtpSync(AsyncWebServerRequest* request, const String&) {
+// POST /set_time {"unixMs": Date.now()}: Uhrzeit des verbundenen Geräts übernehmen (Auftrag für loop();
+// der Empfangszeitpunkt wird mitgegeben, damit die Wartezeit bis loop() aufgeschlagen wird)
+static void handleSetTime(AsyncWebServerRequest* request, const String& body) {
+    const int64_t receivedMonoUs = esp_timer_get_time();
+    JsonDocument doc;
+    if(body.isEmpty() || deserializeJson(doc, body) || !doc["unixMs"].is<int64_t>()) {
+        sendError(request, 400, "Ungültiges JSON: unixMs (Zahl) erforderlich.");
+        return;
+    }
+    ClientTime ct = {doc["unixMs"].as<int64_t>(), receivedMonoUs};
+    if(ct.unixMs < 1577836800000LL || ct.unixMs > 4102444800000LL) {
+        sendError(request, 400, "Uhrzeit des Geräts ist unplausibel.");
+        return;
+    }
+    g_stateCallback(STATE_CHANGE_SET_TIME, static_cast<void*>(&ct)); // Callback kopiert den Wert
+    request->send(200, "application/json", "{\"status\":\"ok\"}");
+}
 
+// POST /trigger_rds_sync: RDS-Suchlauf von Hand (Auftrag für loop()); 409 ohne Modul oder wenn RDS aus ist.
+// Ergebnis über /get_system_info → clock.rdsAt (rdsNextInS = 0, solange der Suchlauf läuft)
+static void handleTriggerRdsSync(AsyncWebServerRequest* request, const String&) {
+    if(readStatusSnapshot().rdsNextInS == -2) {
+        sendError(request, 409, "RDS ist aus oder kein RDS-Modul gefunden.");
+        return;
+    }
+    g_stateCallback(STATE_CHANGE_RDS_SYNC, nullptr);
+    request->send(200, "application/json", "{\"status\":\"ok\"}");
+}
+
+// NTP-Resync als Auftrag (wird in loop() ausgeführt); 409 ohne gespeichertes Heimnetz
+static void handleTriggerNtpSync(AsyncWebServerRequest* request, const String&) {
+    if(readStatusSnapshot().nextSyncInMs == -1) {
+        sendError(request, 409, "Kein Heimnetz eingetragen – NTP nicht möglich.");
+        return;
+    }
     g_stateCallback(STATE_CHANGE_NTP_RESYNC, nullptr);
     request->send(200, "application/json", "{\"status\":\"ok\"}");
 }
@@ -313,18 +346,6 @@ static void handleTriggerNtpSync(AsyncWebServerRequest* request, const String&) 
 static void handleGetTsfFallback(AsyncWebServerRequest* request, const String&) {
 
     request->send(200, "application/json", getTsfStatusJson());
-}
-
-// TSF-Snapshot als Auftrag (wird in loop() ausgeführt)
-// POST /trigger_tsf_snapshot: nur bis 10 min nach einem NTP-Abgleich (sonst 409 mit Meldung)
-static void handleTriggerTsfSnapshot(AsyncWebServerRequest* request, const String&) {
-    if(!isTsfSnapshotAllowed()) {
-        request->send(409, "application/json",
-                      "{\"status\":\"error\",\"message\":\"Snapshot nur bis 10 min nach einem NTP-Abgleich (ohne Deep Sleep dazwischen) möglich – erst „Uhr jetzt synchronisieren“.\"}");
-        return;
-    }
-    g_stateCallback(STATE_CHANGE_TSF_SNAPSHOT, nullptr);
-    request->send(200, "application/json", "{\"status\":\"ok\"}");
 }
 
 static void handleGetRdsClock(AsyncWebServerRequest* request, const String&) {
@@ -407,10 +428,11 @@ std::vector<Route> initRouteHandlers(GenericStateUpdateCallback stateCallback) {
             {"/restart", HTTP_POST, handleRestart},
             {"/ping", HTTP_GET, handlePing},
             {"/get_tsf_fallback", HTTP_GET, handleGetTsfFallback},
-            {"/trigger_tsf_snapshot", HTTP_POST, handleTriggerTsfSnapshot},
             {"/get_rds_clock", HTTP_GET, handleGetRdsClock},
             {"/get_rtc_crystal", HTTP_GET, handleGetRtcCrystal},
             {"/trigger_ntp_sync", HTTP_POST, handleTriggerNtpSync},
+            {"/trigger_rds_sync", HTTP_POST, handleTriggerRdsSync},
+            {"/set_time", HTTP_POST, handleSetTime},
             {"/trigger_wifi_scan", HTTP_POST, handleTriggerWifiScan},
             {"/get_wifi_scan", HTTP_GET, handleGetWifiScan},
             {"/test_wifi", HTTP_POST, handleTestWifi},

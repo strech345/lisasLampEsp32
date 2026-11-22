@@ -39,11 +39,14 @@ const defaultSystemSettings = {
   apTimeoutMin: 10,
   syncIntervalMin: 300,
   syncRetryMin: 300,
+  ntpServer: "",
+  rdsIntervalMin: 1440,
+  staRetries: 3,
 };
 
 // Feldgruppen mit eigenem Speichern-Knopf: WLAN-Sektion bzw. Rubrik Synchronisation (System)
 export const WIFI_KEYS = ["internalSSID", "internalPW", "externalSSID", "externalPW", "externalSSID2", "externalPW2", "apTimeoutMin"];
-export const SYNC_KEYS = ["syncIntervalMin", "syncRetryMin"];
+export const SYNC_KEYS = ["syncIntervalMin", "syncRetryMin", "ntpServer", "rdsIntervalMin", "staRetries"];
 
 function createSystemStore() {
   const systemStoreData = writable(defaultSystemSettings);

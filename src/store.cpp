@@ -127,8 +127,8 @@ FullConfig getDefaultFullConfig() {
     for(int i = 0; i < MAX_ALARMS; ++i) {
         defaultConfig.alarms[i] = {0, 0, 0, false, false, 0, 0, 0};
     }
-    defaultConfig.goodNightDuration = 30;
-    defaultConfig.alarmDuration = 30;
+    defaultConfig.goodNightDuration = DEFAULT_DURATION_MIN;
+    defaultConfig.alarmDuration = DEFAULT_DURATION_MIN;
     defaultConfig.animationSpeed = 200;
 
     return defaultConfig;
@@ -216,6 +216,9 @@ SystemSettings getDefaultSystemSettings() {
     defaultSettings.apTimeoutMin = DEFAULT_AP_TIMEOUT_MIN;
     defaultSettings.syncIntervalMin = DEFAULT_SYNC_INTERVAL_MIN;
     defaultSettings.syncRetryMin = DEFAULT_SYNC_RETRY_MIN;
+    strlcpy(defaultSettings.ntpServer, DEFAULT_NTP_SERVER, sizeof(defaultSettings.ntpServer));
+    defaultSettings.rdsIntervalMin = DEFAULT_RDS_INTERVAL_MIN;
+    defaultSettings.staRetries = DEFAULT_STA_RETRIES;
     return defaultSettings;
 }
 
@@ -371,6 +374,9 @@ void loadSystemSettingsOrDefault(SystemSettings& settings) {
     terminate(settings.externalSSID2);
     terminate(settings.externalPW2);
     terminate(settings.lampName);
+    terminate(settings.ntpServer);
+    if(settings.ntpServer[0] == '\0')
+        strlcpy(settings.ntpServer, DEFAULT_NTP_SERVER, sizeof(settings.ntpServer));
     if(settings.internalSSID[0] == '\0') // ohne Namen startet kein Hotspot → Standard
         strlcpy(settings.internalSSID, getDefaultSystemSettings().internalSSID, sizeof(settings.internalSSID));
     if(settings.apTimeoutMin > MAX_AP_TIMEOUT_MIN)
@@ -379,4 +385,8 @@ void loadSystemSettingsOrDefault(SystemSettings& settings) {
         settings.syncIntervalMin = DEFAULT_SYNC_INTERVAL_MIN;
     if(settings.syncRetryMin < MIN_SYNC_INTERVAL_MIN || settings.syncRetryMin > MAX_SYNC_INTERVAL_MIN)
         settings.syncRetryMin = DEFAULT_SYNC_RETRY_MIN;
+    if(settings.rdsIntervalMin < MIN_RDS_INTERVAL_MIN || settings.rdsIntervalMin > MAX_RDS_INTERVAL_MIN)
+        settings.rdsIntervalMin = DEFAULT_RDS_INTERVAL_MIN;
+    if(settings.staRetries > MAX_STA_RETRIES)
+        settings.staRetries = DEFAULT_STA_RETRIES;
 }

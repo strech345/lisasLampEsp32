@@ -208,8 +208,8 @@ void initWiFiController(const SystemSettings& settings, const std::vector<Route>
 
     s_msgQueue = xQueueCreate(WIFI_MSG_QUEUE_LEN, sizeof(WifiMsg));
 
-    // Zeitzone: Mitteleuropäische Zeit mit Sommerzeit
-    configTzTime(TIMEZONE, "pool.ntp.org", "time.nist.gov");
+    // Zeitzone: Mitteleuropäische Zeit mit Sommerzeit; NTP-Server aus den Einstellungen (Komma-Liste)
+    applyNtpServer();
     sntp_set_time_sync_notification_cb(ntpSyncCallback);
     WiFi.onEvent(WiFiEvent);
     WiFi.persistent(false); // keine Credentials in NVS speichern
@@ -403,15 +403,6 @@ void checkWifiStart() {
 // Eigenes Flag, weil sntp_get_sync_status() COMPLETED nur einmal meldet und danach auf RESET fällt.
 static unsigned long s_lastNtpSyncMs = 0;
 
-// Millisekunden seit dem letzten NTP-Erfolg in dieser Wachphase; ULONG_MAX = keiner seit Start/Aufwachen.
-// Bewusst über millis() (Hauptquarz, beginnt nach jedem Deep Sleep neu): Nach einem Deep Sleep ist die
-// Systemzeit über den ungenauen RC-Takt gelaufen und taugt nicht mehr als NTP-genauer TSF-Anker.
-unsigned long msSinceNtpThisBoot() {
-    if(!g_wifiTracker || !g_wifiTracker->clockSynced || s_lastNtpSyncMs == 0)
-        return ULONG_MAX;
-    return millis() - s_lastNtpSyncMs;
-}
-
 #define NTP_STALE_AFTER_MS (24UL * 60UL * 60UL * 1000UL)   // älter als 24 h → NTP-Zeit gilt als veraltet
 #define NTP_SAVE_INTERVAL_MS (30UL * 60UL * 1000UL)        // NVS-Zeitstempel nur alle 30 min (schont den Flash)
 
@@ -466,7 +457,7 @@ void startWifi(bool withAP) {
             return; // läuft schon bzw. kein Heimnetz eingetragen
         logEvent(apOn ? "STA started (sync, hotspot stays)" : "WiFi started (STA sync)");
         WiFi.mode(apOn ? WIFI_MODE_APSTA : WIFI_MODE_STA);
-        beginSta(0); // Fallback-WLAN übernimmt handleStaDisconnected() nach 3 Fehlversuchen
+        beginSta(0); // Fallback-WLAN übernimmt handleStaDisconnected() nach staRetries Wiederholungen
     }
 
     // server.begin() nur beim ersten Mal aufrufen — AsyncWebServer unterstützt kein Neustart
@@ -491,14 +482,20 @@ void restartAccessPoint() {
     startWifi(true);
 }
 
-// Abgleich von Hand („Uhr jetzt synchronisieren“): Heimnetz verbinden, falls es nicht schon läuft —
-// NTP startet dann bei GOT_IP. Ist es schon verbunden, nur die NTP-Abfrage neu starten.
-// Der Hotspot bleibt an; die Oberfläche fragt das Ergebnis über /get_system_info (clock) ab.
+// Uhr wurde ohne NTP gültig gestellt (Uhrzeit vom Gerät): wie bei RDS/TSF den Erfolgszeitpunkt merken
+void markClockValid() {
+    g_wifiTracker->lastSucceededTestTime = millis();
+}
+
+// Abgleich von Hand („Jetzt synchronisieren → von NTP“): Heimnetz verbinden, falls es nicht schon läuft —
+// NTP startet dann bei GOT_IP. Ist es schon verbunden, nur die NTP-Abfrage neu starten. Scheitert NTP, läuft
+// wie immer der TSF-Fallback. Der Hotspot bleibt an; die Oberfläche fragt das Ergebnis über
+// /get_system_info (clock) ab.
 void requestTimeSync() {
     if(g_wifiTracker->staConfigValid) {
         syncTimeWithNTP();
     } else {
-        startWifi(false); // ohne eingetragenes Heimnetz passiert nichts
+        startWifi(false); // Heimnetz verbinden, NTP startet bei GOT_IP (ohne eingetragenes Heimnetz: nichts)
     }
 }
 
@@ -575,6 +572,34 @@ void initClock() {
 }
 
 // Merkt sich die aktuelle RTC-Zeit und startet SNTP-Sync neu (Drift wird im Callback berechnet)
+// Stellt SNTP auf die (geänderte) Server-Liste aus den Einstellungen um ("a, b, c", 1–3 Einträge, schon
+// geprüft). SNTP merkt sich nur Zeiger auf die Namen → eigene, dauerhafte Puffer je Eintrag. Nur aus loop().
+void applyNtpServer() {
+    static char names[NTP_SERVER_MAX_COUNT][NTP_SERVER_MAX_LEN + 1];
+    const char* ptr[NTP_SERVER_MAX_COUNT] = {nullptr, nullptr, nullptr};
+    uint8_t n = 0;
+    const char* p = g_systemSettings->ntpServer;
+    while(*p && n < NTP_SERVER_MAX_COUNT) {
+        while(*p == ' ' || *p == ',')
+            p++;
+        size_t len = strcspn(p, ", ");
+        if(len == 0)
+            break;
+        if(len > NTP_SERVER_MAX_LEN)
+            len = NTP_SERVER_MAX_LEN;
+        memcpy(names[n], p, len);
+        names[n][len] = '\0';
+        ptr[n] = names[n];
+        n++;
+        p += len;
+    }
+    if(n == 0) { // sollte nicht vorkommen (Einstellung wird geprüft): Standard nehmen
+        strlcpy(names[0], DEFAULT_NTP_SERVER, sizeof(names[0]));
+        ptr[0] = names[0];
+    }
+    configTzTime(TIMEZONE, ptr[0], ptr[1], ptr[2]);
+}
+
 void syncTimeWithNTP() {
     struct timeval tv;
     gettimeofday(&tv, nullptr);
@@ -605,15 +630,15 @@ static void handleStaDisconnected(uint8_t reason) {
         return;
 
     g_wifiTracker->staConfigValid = false;
-    if(s_retryCount < 3) {
-        // Bis zu 3 direkte Wiederholungsversuche (der WiFi-Stack verbindet selbst neu)
+    if(s_retryCount < g_systemSettings->staRetries) {
+        // Bis zu staRetries direkte Wiederholungsversuche (Einstellung; der WiFi-Stack verbindet selbst neu)
         serialPrintf("Retrying STA connection, attempt %d", s_retryCount + 1);
         s_retryCount++;
         return;
     }
     s_retryCount = 0;
 
-    // Nach 3 Fehlversuchen auf Fallback-WLAN wechseln (falls konfiguriert)
+    // Nach staRetries Wiederholungen auf Fallback-WLAN wechseln (falls konfiguriert)
     if(s_staIdx == 0 && strlen(g_systemSettings->externalSSID2) > 0) {
         serialPrint("Primary failed, trying fallback WiFi.");
         beginSta(1);
@@ -703,7 +728,7 @@ static void processWifiEvents() {
                 logEvent("NTP sync successful");
             g_wifiTracker->clockSynced = true;
             s_lastSyncOk = true; // nächster Abgleich nach syncIntervalMin
-            noteClockSync(CLOCK_SYNC_NTP); // Systemmonitor + Zeit im NVS sichern, Fehlerzähler auf 0
+            noteClockSync(CLOCK_SYNC_NTP, CLOCK_BASE_ERR_NTP_MS); // Systemmonitor + Zeit im NVS sichern, Fehlerzähler auf 0
             g_wifiTracker->lastSucceededTestTime = millis();
             onNtpSynced();
             s_dropStaPending = true; // Heimnetz nach dem TSF-Snapshot trennen (dropStaAfterSync)

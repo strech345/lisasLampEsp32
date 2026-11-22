@@ -14,10 +14,27 @@ export const limits = writable({
   apTimeoutMax: 1440,
   syncMin: 5,
   syncMax: 720,
+  rdsMin: 60,
+  rdsMax: 1440,
+  ntpServerMax: 63,
+  staRetriesMax: 10,
+  ntpServerCount: 3,
+  // Standardwerte (nach dem Zurücksetzen), werden bei den Feldern angezeigt
+  defaults: {
+    ntpServer: "pool.ntp.org",
+    syncIntervalMin: 300,
+    syncRetryMin: 300,
+    staRetries: 3,
+    rdsIntervalMin: 1440,
+    apTimeoutMin: 10,
+    ledCount: 4,
+    durationMin: 30,
+  },
   maxBody: 4096,
 });
 
-// Übernimmt die Grenzwerte aus einer Antwort der Lampe (fehlende Felder behalten ihren Wert)
+// Übernimmt die Grenzwerte aus einer Antwort der Lampe (fehlende Felder behalten ihren Wert, auch in defaults)
 export function applyLimits(fromDevice) {
-  if (fromDevice && typeof fromDevice === "object") limits.update((l) => ({ ...l, ...fromDevice }));
+  if (fromDevice && typeof fromDevice === "object")
+    limits.update((l) => ({ ...l, ...fromDevice, defaults: { ...l.defaults, ...(fromDevice.defaults || {}) } }));
 }

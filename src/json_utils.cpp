@@ -75,6 +75,21 @@ void fillLimitsJson(JsonObject obj) {
     obj["apTimeoutMax"] = MAX_AP_TIMEOUT_MIN;
     obj["syncMin"] = MIN_SYNC_INTERVAL_MIN;
     obj["syncMax"] = MAX_SYNC_INTERVAL_MIN;
+    obj["rdsMin"] = MIN_RDS_INTERVAL_MIN;
+    obj["rdsMax"] = MAX_RDS_INTERVAL_MIN;
+    obj["ntpServerMax"] = NTP_SERVER_MAX_LEN;
+    obj["staRetriesMax"] = MAX_STA_RETRIES;
+    obj["ntpServerCount"] = NTP_SERVER_MAX_COUNT;
+    // Standardwerte (nach dem Zurücksetzen) — die Oberfläche zeigt sie bei jedem Feld an
+    JsonObject d = obj["defaults"].to<JsonObject>();
+    d["ntpServer"] = DEFAULT_NTP_SERVER;
+    d["syncIntervalMin"] = DEFAULT_SYNC_INTERVAL_MIN;
+    d["syncRetryMin"] = DEFAULT_SYNC_RETRY_MIN;
+    d["staRetries"] = DEFAULT_STA_RETRIES;
+    d["rdsIntervalMin"] = DEFAULT_RDS_INTERVAL_MIN;
+    d["apTimeoutMin"] = DEFAULT_AP_TIMEOUT_MIN;
+    d["ledCount"] = DEFAULT_LED_COUNT;
+    d["durationMin"] = DEFAULT_DURATION_MIN;
     obj["maxBody"] = MAX_BODY_SIZE;
 }
 
@@ -237,6 +252,9 @@ String createSystemConfigJson(const SystemSettings& systemSettings) {
     doc["apTimeoutMin"]    = systemSettings.apTimeoutMin;
     doc["syncIntervalMin"] = systemSettings.syncIntervalMin;
     doc["syncRetryMin"]    = systemSettings.syncRetryMin;
+    doc["ntpServer"]       = systemSettings.ntpServer;
+    doc["rdsIntervalMin"]  = systemSettings.rdsIntervalMin;
+    doc["staRetries"]      = systemSettings.staRetries;
     // Firmware-Version: die UI vergleicht sie beim Laden mit ihrer eigenen (UI und Firmware getrennt geflasht)
     doc["fwVersion"] = firmwareVersion();
     fillLimitsJson(doc["limits"].to<JsonObject>()); // Grenzwerte für die UI
@@ -272,10 +290,43 @@ static bool applySsid(JsonVariantConst value, char* dst, size_t dstSize, size_t 
     return true;
 }
 
+// Prüft eine NTP-Server-Liste und schreibt sie einheitlich ("a, b, c") nach out: 1–NTP_SERVER_MAX_COUNT
+// Einträge, durch Komma getrennt (Leerzeichen drumherum erlaubt), je Eintrag nur Buchstaben, Ziffern, '.',
+// '-' (Rechnername oder IPv4), insgesamt höchstens NTP_SERVER_MAX_LEN Zeichen. false bei Fehler.
+static bool normalizeNtpServers(const char* in, char* out, size_t outSize) {
+    if(strlen(in) > NTP_SERVER_MAX_LEN * 2) // auch mit vielen Leerzeichen kann das nicht passen
+        return false;
+    String result;
+    uint8_t count = 0;
+    const char* p = in;
+    while(true) {
+        const char* end = strchr(p, ',');
+        size_t len = end ? (size_t)(end - p) : strlen(p);
+        while(len > 0 && *p == ' ') { p++; len--; }          // Leerzeichen vorn
+        while(len > 0 && p[len - 1] == ' ') len--;            // … und hinten
+        if(len == 0 || ++count > NTP_SERVER_MAX_COUNT)
+            return false;                                     // leerer Eintrag oder zu viele
+        for(size_t i = 0; i < len; i++)
+            if(!isalnum((unsigned char)p[i]) && p[i] != '.' && p[i] != '-')
+                return false;
+        if(result.length() > 0)
+            result += ", ";
+        result.concat(p, len);
+        if(!end)
+            break;
+        p = end + 1;
+    }
+    if(result.length() > NTP_SERVER_MAX_LEN || result.length() >= outSize)
+        return false;
+    strlcpy(out, result.c_str(), outSize);
+    return true;
+}
+
 // Parst /set_system_config auf einer Kopie; Felder die fehlen behalten ihren Wert.
 // Regeln: AP-SSID 1–32 Zeichen; externe SSID 0–32; Passwörter: Maske "******" = unverändert,
 // leer = kein Passwort (Hotspot dann offen), sonst 8–63 Zeichen. Hotspot-Laufzeit 0–1440 min
-// (0 = unbegrenzt), Sync-Intervalle (Erfolg/Fehlschlag) je 5–720 min.
+// (0 = unbegrenzt), Sync-Intervalle (Erfolg/Fehlschlag) je 5–720 min, NTP-Server 1–3 durch Komma getrennt
+// (zusammen ≤ 63 Zeichen; Buchstaben, Ziffern, '.', '-'), RDS-Intervall 60–1440 min, Wiederholungen je WLAN 0–10.
 bool parseSystemConfigJson(const String& jsonString, SystemSettings& systemSettings, String* error) {
     JsonDocument doc;
 
@@ -315,6 +366,19 @@ bool parseSystemConfigJson(const String& jsonString, SystemSettings& systemSetti
     if(!readIntRange(doc["syncRetryMin"], tmp.syncRetryMin, MIN_SYNC_INTERVAL_MIN, MAX_SYNC_INTERVAL_MIN, v))
         return failf(error, "Wiederholungs-Intervall muss " STR_SYNC_MIN "–%ld Minuten sein.", MAX_SYNC_INTERVAL_MIN);
     tmp.syncRetryMin = v;
+    if(!readIntRange(doc["rdsIntervalMin"], tmp.rdsIntervalMin, MIN_RDS_INTERVAL_MIN, MAX_RDS_INTERVAL_MIN, v))
+        return failf(error, "RDS-Intervall muss 60–%ld Minuten sein.", MAX_RDS_INTERVAL_MIN);
+    tmp.rdsIntervalMin = v;
+    if(!readIntRange(doc["staRetries"], tmp.staRetries, MIN_STA_RETRIES, MAX_STA_RETRIES, v))
+        return failf(error, "Wiederholungen je WLAN müssen 0–%ld sein.", MAX_STA_RETRIES);
+    tmp.staRetries = v;
+
+    // NTP-Server: fehlt das Feld, bleibt er
+    if(doc["ntpServer"].is<const char*>()) {
+        if(!normalizeNtpServers(doc["ntpServer"], tmp.ntpServer, sizeof(tmp.ntpServer)))
+            return failf(error, "NTP-Server: 1–3 durch Komma getrennt, zusammen höchstens %ld Zeichen, nur "
+                                "Buchstaben, Ziffern, Punkt und Bindestrich.", NTP_SERVER_MAX_LEN);
+    }
 
     // Name der Lampe: fehlt das Feld, bleibt er; sonst 1–20 Zeichen
     if(doc["lampName"].is<const char*>()) {

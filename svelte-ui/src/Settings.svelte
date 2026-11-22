@@ -12,6 +12,7 @@
   import { online } from "./stores/connectionStore.js";
   import MessageAlert from "./components/MessageAlert.svelte";
   import { t, lang, localeFor } from "./lib/i18n.js";
+  import { clockRefText, clockErrText } from "./lib/clockText.js";
 
   const MASK = "******"; // Platzhalter, mit dem das Gerät gespeicherte Passwörter zurückliefert
 
@@ -21,6 +22,7 @@
   // Öffnet/schließt eine Sektion
   function toggleSection(name) {
     openSection = openSection === name ? null : name;
+    if (openSection === "sync") loadClockInfo(); // Stand der Uhr und ob ein Heimnetz gespeichert ist
   }
 
   // WLAN-Sektion und Rubrik Synchronisation speichern getrennt (je eigene Felder, eigener Knopf)
@@ -247,28 +249,6 @@
     }
   }
 
-  // Löst einen TSF-Snapshot aus (dauert ca. 2 s) und fragt nach, bis er da ist; dann steht der neue
-  // Zeitpunkt in der Anzeige. Kommt nach 10 s keiner, Meldung (z. B. WLAN aus → kein Empfang möglich).
-  let tsfBusy = false;
-  async function handleTsfSnapshot() {
-    tsfBusy = true;
-    const start = Date.now();
-    try {
-      await postJson("/trigger_tsf_snapshot");
-      let done = false;
-      while (!done && Date.now() - start < 10000) {
-        await sleep(1000);
-        await loadTsfStatus();
-        // lastSnapshotMs = ms seit dem Snapshot: kleiner als die Zeit seit dem Klick → neuer Snapshot
-        done = tsfStatus && tsfStatus.lastSnapshotMs > 0 && tsfStatus.lastSnapshotMs < Date.now() - start;
-      }
-      messageStore.show(done ? "success" : "error", $t(done ? "set.clock.tsfDone" : "set.clock.tsfFailed"));
-    } catch (e) {
-      showError($t("set.err.snapshot"), e);
-    }
-    tsfBusy = false;
-  }
-
   // Lädt Zustand und Status des externen RTC-Quarzes
   async function loadRtcCrystalStatus() {
     try {
@@ -336,6 +316,13 @@
 
   // Gang in ppb als ppm mit Vorzeichen und einer Nachkommastelle, z. B. 12400 → "+12.4"
   const fmtPpb = (ppb) => (ppb >= 0 ? "+" : "−") + (Math.abs(ppb) / 1000).toFixed(1);
+
+  // Gang in ppb als Abweichung pro Tag: 1 ppm = 86,4 ms/Tag → "+259 ms" bzw. ab 1 s "+1.0 s"
+  function fmtPerDay(ppb) {
+    const ms = Math.abs(ppb) * 0.0864;
+    const sign = ppb >= 0 ? "+" : "−";
+    return ms < 1000 ? `${sign}${Math.round(ms)} ms` : `${sign}${(ms / 1000).toFixed(1)} s`;
+  }
 
   // Zeitspanne in Sekunden kurz: "45 min", "5 h 10 min", "3 Tage"
   function fmtSpan(sec) {
@@ -421,6 +408,43 @@
     await systemStore.post([field]);
   }
 
+  // Ganzzahl ohne Einheit speichern (z. B. Wiederholungen je WLAN), sonst wie saveMinutes
+  async function saveCount(field, min, max, label, event) {
+    const raw = event.target.value;
+    const value = Number(raw);
+    if (raw === "" || !Number.isInteger(value) || value < min || value > max) {
+      messageStore.show("error", $t("set.val.count", { label, min, max }));
+      systemStore.revertField(field);
+      event.target.value = $systemStore[field];
+      return;
+    }
+    systemStore.updateField(field, value);
+    await systemStore.post([field]);
+  }
+
+  // „Standard: 300 min“ unter der Bezeichnung eines Felds (Wert aus limits.defaults der Firmware)
+  function stdText(value, unit, _t) {
+    return $t("set.std", { v: unit ? `${value} ${unit}` : value });
+  }
+
+  // NTP-Server speichern (beim Verlassen des Felds): je Eintrag nur Buchstaben, Ziffern, Punkt, Bindestrich
+  // Bis zu limits.ntpServerCount (3) Server, durch Komma getrennt; wird wie in der Firmware als "a, b, c" gespeichert
+  async function saveNtpServer(event) {
+    const parts = event.target.value.split(",").map((s) => s.trim());
+    const value = parts.join(", ");
+    const ok = parts.length <= $limits.ntpServerCount && parts.every((s) => /^[A-Za-z0-9.-]+$/.test(s))
+      && value.length <= $limits.ntpServerMax;
+    if (!ok) {
+      messageStore.show("error", $t("set.val.ntpServer", { max: $limits.ntpServerMax, n: $limits.ntpServerCount }));
+      systemStore.revertField("ntpServer");
+      event.target.value = $systemStore.ntpServer;
+      return;
+    }
+    event.target.value = value;
+    systemStore.updateField("ntpServer", value);
+    if (await systemStore.post(["ntpServer"])) messageStore.show("success", $t("set.clock.ntpServerSaved"));
+  }
+
   // Haken eines externen WLANs (1 = Haupt, 2 = Fallback): Verbindung testen; bei Erfolg und ungespeicherten
   // Änderungen gleich speichern. Leere SSID mit Änderung = Netz entfernen (ohne Test).
   async function checkExternal(slot) {
@@ -436,12 +460,14 @@
         testSlot = slot;
         testError = "";
         testResult = "removed";
+        loadClockInfo(); // Knopf „von NTP“ hängt am gespeicherten Heimnetz
       }
       return;
     }
     await startTest(slot, ssidField, pwField);
     if (testResult === "ok" && dirty && (await systemStore.post(EXT_KEYS[slot]))) {
       testResult = "okSaved";
+      loadClockInfo();
     }
   }
 
@@ -612,8 +638,15 @@
   }
 
   // --- Uhr-Abgleich: Stand aus /get_system_info (Objekt clock, siehe clock_sync.h) ---
-  let clockInfo = null; // { now, ntpAt, rdsAt, tsfAt, lastSyncOk, staActive, nextSyncInMs }
+  let clockInfo = null; // { now, ref, refAt, refGen, errMs, ntpAt, rdsAt, tsfAt, clientAt, lastSyncOk, staActive, nextSyncInMs }
   let syncBusy = false;
+  let clientTimeBusy = false;
+  // Knöpfe „von NTP“ (nur mit gespeichertem Heimnetz: clock.nextSyncInMs -1 = keins; solange der Stand
+  // nicht geladen ist, aus) und „von RDS“ (nur mit erkanntem Modul und eingeschaltetem RDS-Zeitfallback —
+  // gleicher Stand wie der RDS-Abschnitt darüber, /get_rds_clock)
+  $: syncHasWifi = !!(clockInfo && clockInfo.nextSyncInMs !== -1);
+  $: rdsPresent = !!(rdsStatus && rdsStatus.present);
+  $: syncHasRds = rdsPresent && rdsClockEnabled;
 
   // Lädt den Stand der Uhr-Abgleiche; Fehler still (Verbindung kann beim Abgleich kurz wackeln)
   async function loadClockInfo() {
@@ -625,40 +658,106 @@
     }
   }
 
-  // Text „Letzter Abgleich: 20.11. 21:21 (NTP)“ aus dem jüngeren der echten Zeitquellen NTP und RDS
+  // Text „Uhrzeit von NTP (Internet), gestellt 20.11. 21:21, Abweichung ± 75 ms“: worauf sich die Uhr stützt
+  // (NTP, RDS, TSF, Gerät …), seit wann und wie weit sie seitdem höchstens danebenliegt
   function syncInfoText(c, _t) {
     if (!c) return "";
-    if (c.nextSyncInMs === -1 && !c.ntpAt && !c.rdsAt) return $t("set.clock.noHomeWifi");
-    const at = Math.max(c.ntpAt || 0, c.rdsAt || 0);
-    if (!at) return $t("set.clock.lastSyncNever");
-    const src = (c.ntpAt || 0) >= (c.rdsAt || 0) ? "NTP" : "RDS";
-    return $t("set.clock.lastSync", { at: formatAt(Math.max(0, (c.now - at) * 1000)), src });
+    const src = clockRefText(c, $t);
+    const err = clockErrText(c.errMs, $t, localeFor($lang));
+    if (!c.refAt) return $t("set.clock.refNoAt", { src, err });
+    return $t("set.clock.refLine", { src, at: formatAt(Math.max(0, (c.now - c.refAt) * 1000)), err });
   }
 
-  // „Uhr jetzt synchronisieren“: Lampe verbindet das Heimnetz und fragt NTP. Danach alle 2 s nachfragen
-  // (bis 60 s): neuer NTP-Zeitpunkt = Erfolg; Heimnetz wieder aus ohne neuen Zeitpunkt = Fehlschlag.
+  // „Letzter Erfolg: 22.11. 14:02 · nächster Versuch in 4 h 58 min“ für die NTP-Rubrik
+  function ntpStateText(c, _t) {
+    const last = c.ntpAt ? formatAt(Math.max(0, (c.now - c.ntpAt) * 1000)) : $t("set.clock.ntpNever");
+    let next = "";
+    if (c.nextSyncInMs === 0) next = $t("set.clock.ntpNextRunning");
+    else if (c.nextSyncInMs > 0) {
+      const min = Math.ceil(c.nextSyncInMs / 60000);
+      next = $t("set.clock.ntpNext", { in: min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min` });
+    }
+    return $t("set.clock.ntpLast", { at: last }) + (next ? ` · ${next}` : "");
+  }
+
+  // „Synchronisieren von NTP“: Heimnetz verbinden und NTP fragen; alle 2 s nachfragen (bis 75 s):
+  // neuer NTP-Zeitpunkt = Erfolg, Heimnetz wieder aus ohne = Fehlschlag. Hat dabei der TSF-Fallback die Uhr
+  // gestellt, sagt die Meldung das.
+  let syncPhase = ""; // "ntp" | "rds" während eines Abgleichs (Beschriftung des Knopfs)
   async function handleNtpResync() {
     syncBusy = true;
+    syncPhase = "ntp";
     await loadClockInfo();
-    const before = clockInfo ? clockInfo.ntpAt || 0 : 0;
+    const c0 = clockInfo || {};
     const start = Date.now();
     try {
       await postJson("/trigger_ntp_sync");
-      let result = null;
-      while (!result && Date.now() - start < 60000) {
+      let ok = false, done = false;
+      while (!done && Date.now() - start < 75000) {
         await sleep(2000);
         await loadClockInfo();
         if (!clockInfo) continue;
-        if ((clockInfo.ntpAt || 0) > before) result = "ok";
-        else if (!clockInfo.staActive && Date.now() - start > 6000) result = "failed";
+        if ((clockInfo.ntpAt || 0) > (c0.ntpAt || 0)) ok = done = true;
+        else if (!clockInfo.staActive && Date.now() - start > 6000) done = true;
       }
-      messageStore.show(result === "ok" ? "success" : "error",
-        $t(result === "ok" ? "set.clock.syncOk" : "set.clock.syncFailed"));
-      if (tsfFallbackEnabled) loadTsfStatus(); // nach NTP: neuer Snapshot, Snapshot-Knopf wieder frei
+      const tsfSet = clockInfo && (clockInfo.tsfAt || 0) > (c0.tsfAt || 0);
+      if (ok) messageStore.show("success", $t("set.clock.syncOk"));
+      else if (tsfSet) messageStore.show("success", $t("set.clock.syncTsf", { err: clockErrText(clockInfo.errMs, $t, localeFor($lang)) }));
+      else messageStore.show("error", $t("set.clock.syncFailed"));
+      if (tsfFallbackEnabled) loadTsfStatus(); // nach NTP: neuer Snapshot (oder TSF-Berechnung)
     } catch (e) {
       showError($t("set.err.ntp"), e);
     }
+    syncPhase = "";
     syncBusy = false;
+  }
+
+  // „Synchronisieren von RDS“: RDS-Suchlauf sofort starten (POST /trigger_rds_sync); alle 3 s nachfragen
+  // (bis 5 min): neuer RDS-Zeitpunkt = Erfolg, Suchlauf beendet ohne (clock.rdsNextInS ≠ 0) = kein Sender
+  async function handleRdsSync() {
+    syncBusy = true;
+    syncPhase = "rds";
+    await loadClockInfo();
+    const c0 = clockInfo || {};
+    const start = Date.now();
+    try {
+      await postJson("/trigger_rds_sync");
+      let result = "running";
+      while (result === "running" && Date.now() - start < 300000) {
+        await sleep(3000);
+        await loadClockInfo();
+        if (!clockInfo) continue;
+        if ((clockInfo.rdsAt || 0) > (c0.rdsAt || 0)) result = "ok";
+        else if (clockInfo.rdsNextInS !== 0 && Date.now() - start > 6000) result = "failed";
+      }
+      if (result === "ok") messageStore.show("success", $t("set.clock.syncRds"));
+      else if (result === "running") messageStore.show("info", $t("set.clock.syncRdsRunning"));
+      else messageStore.show("error", $t("set.clock.syncFailedRds"));
+      loadRdsStatus(true);
+    } catch (e) {
+      showError($t("set.err.rds"), e);
+    }
+    syncPhase = "";
+    syncBusy = false;
+  }
+
+  // „Uhrzeit vom Gerät übernehmen“: schickt Date.now() des Browsers an die Lampe (POST /set_time) und meldet,
+  // wie weit die Lampe vorher danebenlag (Sekundenauflösung aus clock.now)
+  async function handleClientTime() {
+    clientTimeBusy = true;
+    try {
+      await loadClockInfo();
+      const diffS = clockInfo ? Math.round(clockInfo.now - Date.now() / 1000) : null;
+      await postJson("/set_time", { unixMs: Date.now() });
+      await sleep(500); // Auftrag läuft in loop() der Lampe
+      await loadClockInfo();
+      messageStore.show("success", diffS == null || Math.abs(diffS) < 2
+        ? $t("set.clock.clientTimeOk")
+        : $t(diffS > 0 ? "set.clock.clientTimeAhead" : "set.clock.clientTimeBehind", { s: Math.abs(diffS) }));
+    } catch (e) {
+      showError($t("set.err.clientTime"), e);
+    }
+    clientTimeBusy = false;
   }
 
   // Übersetzt einen Rohstatus der Firmware (z. B. "locked"); unbekannte Werte bleiben unverändert
@@ -757,7 +856,7 @@
               {#if pwProblem($systemStore.internalPW)}<small class="test-result bad wrow-under">{pwProblem($systemStore.internalPW)}</small>{/if}
 
               <!-- Laufzeit im selben Raster wie SSID/Passwort; „min“ steht in der Spalte der Haken -->
-              <label for="apTimeoutMin">{$t("set.wifi.apTimeout")}</label>
+              <label for="apTimeoutMin">{$t("set.wifi.apTimeout")}<small class="std">{stdText($limits.defaults.apTimeoutMin, "min", $t)}</small></label>
               <input type="number" id="apTimeoutMin" min="0" max={$limits.apTimeoutMax} step="1" value={$systemStore.apTimeoutMin}
                 on:change={(e) => saveMinutes("apTimeoutMin", 0, 1440, $t("set.wifi.apTimeout"), e)} />
               <span class="unit wunit">{$t("main.min")}</span>
@@ -838,7 +937,8 @@
     {/if}
   </div>
 
-  <!-- Accordion: Synchronisation (NTP-Intervalle, 32-kHz-Quarz, TSF-/RDS-Fallback, Abgleich von Hand) -->
+  <!-- Accordion: Synchronisation — Stand der Uhr, dann je Quelle eine Rubrik: NTP (Server, Intervalle, Knopf),
+       TSF-Fallback, RDS (Schalter, Intervall, Knopf), 32-kHz-Quarz; zum Schluss „Synchronisieren vom Gerät“ -->
   <div class="acc-item" class:open={openSection === "sync"}>
     <button class="acc-head" type="button" on:click={() => toggleSection("sync")}>
       <span class="acc-icon">{openSection === "sync" ? "▾" : "▸"}</span>
@@ -847,50 +947,47 @@
     {#if openSection === "sync"}
       <div class="acc-body">
         <fieldset class="plain" disabled={!$online}>
-        <!-- Zeitabgleich übers Heimnetz (NTP): Intervalle nach Erfolg / Fehlschlag, speichern beim Verlassen -->
+        <!-- Stand: worauf sich die Uhr stützt, seit wann, geschätzte Abweichung -->
         <div class="group">
-          <div class="nrow nrow-unit">
-            <label for="syncIntervalMin">{$t("set.wifi.syncInterval")}</label>
-            <input type="number" id="syncIntervalMin" min={$limits.syncMin} max={$limits.syncMax} step="1" value={$systemStore.syncIntervalMin}
-              on:change={(e) => saveMinutes("syncIntervalMin", 5, 720, $t("set.wifi.syncInterval"), e)} />
-            <span class="unit">{$t("main.min")}</span>
-
-            <label for="syncRetryMin">{$t("set.wifi.syncRetry")}</label>
-            <input type="number" id="syncRetryMin" min={$limits.syncMin} max={$limits.syncMax} step="1" value={$systemStore.syncRetryMin}
-              on:change={(e) => saveMinutes("syncRetryMin", 5, 720, $t("set.wifi.syncRetry"), e)} />
-            <span class="unit">{$t("main.min")}</span>
-          </div>
+          <small>{syncInfoText(clockInfo, $t)}</small>
         </div>
 
-        <!-- 32-kHz-Quarz: hält die Uhr zwischen den Abgleichen genau (v. a. im Deep Sleep) -->
+        <!-- NTP übers Heimnetz: Server, Intervalle nach Erfolg / Fehlschlag (speichern beim Verlassen), Knopf -->
         <section class="warnings-section group">
-          <label class="warnings-label">
-            <!-- Nur aktivierbar, wenn beim Einschalten ein Quarz erkannt wurde (ausschalten geht immer) -->
-            <input
-              type="checkbox"
-              bind:checked={rtcCrystalEnabled}
-              disabled={!rtcCrystalEnabled && !(rtcCrystalStatus && rtcCrystalStatus.available)}
-              on:change={handleRtcCrystalToggle}
-            />
-            {$t("set.clock.rtc")}
-          </label>
-          <small>{$t("set.clock.rtcHint")}</small>
-          {#if rtcCrystalStatus}
-            <div class="fallback-status">
-              {#if rtcCrystalStatus.available}
-                <span style="color: #22c55e;">{$t("set.clock.rtcFound")}</span>
-                {#if rtcCrystalStatus.freqHz > 0}<span>· {rtcCrystalStatus.freqHz} Hz</span>{/if}
-              {:else}
-                <span>{$t("set.clock.rtcNone")}</span>
-              {/if}
-            </div>
-          {/if}
-          {#if rtcCrystalChanged}
-            <div class="fallback-status">
-              <small style="color: #f59e0b;">{$t("set.clock.rtcRestart")}</small>
-              <button class="btn-tiny" type="button" on:click={applyRtcCrystal}>{$t("set.clock.rtcApply")}</button>
-            </div>
-          {/if}
+          <div class="rubric">{$t("set.clock.ntpTitle")}</div>
+          <small>{$t("set.clock.ntpHint")}</small>
+          <div class="nrow nrow-text">
+            <label for="ntpServer">{$t("set.clock.ntpServer")}<small class="std">{stdText($limits.defaults.ntpServer, "", $t)}</small></label>
+            <input type="text" id="ntpServer" maxlength={$limits.ntpServerMax} value={$systemStore.ntpServer}
+              autocapitalize="off" autocomplete="off" spellcheck="false" on:change={saveNtpServer} />
+          </div>
+          <small class="nrow-hint">{$t("set.clock.ntpServerHint", { n: $limits.ntpServerCount })}</small>
+          <div class="nrow nrow-unit">
+            <label for="syncIntervalMin">{$t("set.wifi.syncInterval")}<small class="std">{stdText($limits.defaults.syncIntervalMin, "min", $t)}</small></label>
+            <input type="number" id="syncIntervalMin" min={$limits.syncMin} max={$limits.syncMax} step="1" value={$systemStore.syncIntervalMin}
+              on:change={(e) => saveMinutes("syncIntervalMin", $limits.syncMin, $limits.syncMax, $t("set.wifi.syncInterval"), e)} />
+            <span class="unit">{$t("main.min")}</span>
+
+            <label for="syncRetryMin">{$t("set.wifi.syncRetry")}<small class="std">{stdText($limits.defaults.syncRetryMin, "min", $t)}</small></label>
+            <input type="number" id="syncRetryMin" min={$limits.syncMin} max={$limits.syncMax} step="1" value={$systemStore.syncRetryMin}
+              on:change={(e) => saveMinutes("syncRetryMin", $limits.syncMin, $limits.syncMax, $t("set.wifi.syncRetry"), e)} />
+            <span class="unit">{$t("main.min")}</span>
+
+            <!-- Wiederholungen je WLAN innerhalb eines Abgleichs (Heimnetz, dann Ersatz-WLAN) -->
+            <label for="staRetries">{$t("set.clock.staRetries")}<small class="std">{stdText($limits.defaults.staRetries, "", $t)}</small></label>
+            <input type="number" id="staRetries" min="0" max={$limits.staRetriesMax} step="1" value={$systemStore.staRetries}
+              on:change={(e) => saveCount("staRetries", 0, $limits.staRetriesMax, $t("set.clock.staRetries"), e)} />
+            <span class="unit">×</span>
+          </div>
+          <small class="nrow-hint">{$t("set.clock.ntpIntervalHint")}</small>
+          {#if clockInfo}<small>{ntpStateText(clockInfo, $t)}</small>{/if}
+          <div class="acc-actions">
+            <button class="btn-small btn-blue" type="button" disabled={syncBusy || clientTimeBusy || !syncHasWifi}
+              on:click={handleNtpResync}>
+              {syncPhase === "ntp" ? $t("set.clock.syncRunningNtp") : $t("set.clock.syncNtp")}
+            </button>
+          </div>
+          {#if !syncHasWifi}<small class="sync-off">{$t("set.clock.ntpOff")}</small>{/if}
         </section>
 
         <section class="warnings-section group">
@@ -905,22 +1002,32 @@
               {$t("set.clock.tsfStored", { n: tsfStatus.storedAps ?? 0, ntp: tsfStatus.storedNtpAps ?? 0, drift: tsfStatus.storedDriftAps ?? 0 })} ·
               {tsfStatus.lastSnapshotMs > 0 ? $t("set.clock.tsfSnapshotAt", { at: formatAt(tsfStatus.lastSnapshotMs) }) : $t("set.clock.tsfNoSnapshot")}
             </small>
-            <!-- Gangverlauf je AP (aus dem Flash): zeigt, ob die Router-Zähler stabil laufen oder springen -->
+            <!-- Gespeicherte APs (aus dem Flash): Bezug (NTP oder abgeleitete Stufe), verwendeter Gang in ppm und
+                 pro Tag, letzte Gangmessungen. Eine Zeile je AP; reicht die Breite nicht, scrollt nur die Tabelle. -->
             {#if tsfStatus.aps && tsfStatus.aps.length}
               <details class="tsf-aps">
                 <summary>{$t("set.clock.tsfApsTitle", { n: tsfStatus.aps.length })}</summary>
-                <table>
-                  <thead><tr><th>AP</th><th>{$t("set.clock.tsfApsHist")}</th><th>{$t("set.clock.tsfApsUsed")}</th></tr></thead>
-                  <tbody>
-                    {#each tsfStatus.aps as ap}
+                <div class="tsf-aps-scroll">
+                  <table>
+                    <thead>
                       <tr>
-                        <td>…{ap.id}{ap.gen > 0 ? ` (${$t("set.clock.tsfApsGen", { g: ap.gen })})` : ""}</td>
-                        <td>{ap.hist && ap.hist.length ? ap.hist.map(fmtPpb).join(" · ") : "–"}</td>
-                        <td>{ap.drift !== undefined ? fmtPpb(ap.drift) : "–"}</td>
+                        <th>AP</th><th>{$t("set.clock.tsfApsRef")}</th><th class="num">{$t("set.clock.tsfApsDrift")}</th>
+                        <th class="num">{$t("set.clock.tsfApsDay")}</th><th>{$t("set.clock.tsfApsHist")}</th>
                       </tr>
-                    {/each}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {#each tsfStatus.aps as ap}
+                        <tr>
+                          <td>{ap.id}</td>
+                          <td>{ap.gen > 0 ? $t("set.clock.tsfApsGen", { g: ap.gen }) : "NTP"}</td>
+                          <td class="num">{ap.drift !== undefined ? fmtPpb(ap.drift) : "–"}</td>
+                          <td class="num">{ap.drift !== undefined ? fmtPerDay(ap.drift) : "–"}</td>
+                          <td>{ap.hist && ap.hist.length ? ap.hist.slice(0, 3).map(fmtPpb).join(" ") : "–"}</td>
+                        </tr>
+                      {/each}
+                    </tbody>
+                  </table>
+                </div>
                 <small>{$t("set.clock.tsfApsHint")}</small>
               </details>
             {/if}
@@ -938,13 +1045,6 @@
                   : $t("set.clock.tsfFail", { reason: statusText("tsf", tsfStatus.lastCalcResult) })}
               </small>
             {/if}
-            <div class="acc-actions">
-              <button class="btn-small btn-blue" type="button" disabled={tsfBusy || tsfStatus.snapshotAllowed === false}
-                on:click={handleTsfSnapshot}>
-                {tsfBusy ? $t("set.clock.tsfRunning") : $t("set.clock.tsfButton")}
-              </button>
-            </div>
-            {#if tsfStatus.snapshotAllowed === false}<small>{$t("set.clock.tsfNeedNtp")}</small>{/if}
           {/if}
         </section>
 
@@ -977,18 +1077,67 @@
               {/if}
             </div>
           {/if}
-        </section>
-
-        <!-- Letzter absoluter Abgleich (NTP/RDS) und Abgleich von Hand mit Rückmeldung -->
-        <div class="warnings-section group">
-          <small>{syncInfoText(clockInfo, $t)}</small>
+          <!-- Neuer Abgleich nach einem Erfolg (nach „kein Sender“ fest nach 1 h) -->
+          {#if rdsClockEnabled}
+            <div class="nrow nrow-unit">
+              <label for="rdsIntervalMin">{$t("set.clock.rdsInterval")}<small class="std">{stdText($limits.defaults.rdsIntervalMin, "min", $t)}</small></label>
+              <input type="number" id="rdsIntervalMin" min={$limits.rdsMin} max={$limits.rdsMax} step="1" value={$systemStore.rdsIntervalMin}
+                on:change={(e) => saveMinutes("rdsIntervalMin", $limits.rdsMin, $limits.rdsMax, $t("set.clock.rdsInterval"), e)} />
+              <span class="unit">{$t("main.min")}</span>
+            </div>
+            <small class="nrow-hint">{$t("set.clock.rdsIntervalHint")}</small>
+          {/if}
           <div class="acc-actions">
-            <button class="btn-small btn-blue" type="button" disabled={syncBusy || clockInfo?.nextSyncInMs === -1}
-              on:click={handleNtpResync}>
-              {syncBusy ? $t("set.clock.syncRunning") : $t("set.clock.syncNow")}
+            <button class="btn-small btn-blue" type="button" disabled={syncBusy || clientTimeBusy || !syncHasRds}
+              on:click={handleRdsSync}>
+              {syncPhase === "rds" ? $t("set.clock.syncRunningRds") : $t("set.clock.syncRdsBtn")}
             </button>
           </div>
-        </div>
+          <!-- Ohne Modul steht der Grund schon oben („Kein RDS-Modul gefunden“) -->
+          {#if rdsPresent && !rdsClockEnabled}<small class="sync-off">{$t("set.clock.rdsOffDisabled")}</small>{/if}
+        </section>
+
+        <!-- 32-kHz-Quarz: hält die Uhr zwischen den Abgleichen genau (v. a. im Deep Sleep) -->
+        <section class="warnings-section group">
+          <label class="warnings-label">
+            <!-- Nur aktivierbar, wenn beim Einschalten ein Quarz erkannt wurde (ausschalten geht immer) -->
+            <input
+              type="checkbox"
+              bind:checked={rtcCrystalEnabled}
+              disabled={!rtcCrystalEnabled && !(rtcCrystalStatus && rtcCrystalStatus.available)}
+              on:change={handleRtcCrystalToggle}
+            />
+            {$t("set.clock.rtc")}
+          </label>
+          <small>{$t("set.clock.rtcHint")}</small>
+          {#if rtcCrystalStatus}
+            <div class="fallback-status">
+              {#if rtcCrystalStatus.available}
+                <span style="color: #22c55e;">{$t("set.clock.rtcFound")}</span>
+                {#if rtcCrystalStatus.freqHz > 0}<span>· {rtcCrystalStatus.freqHz} Hz</span>{/if}
+              {:else}
+                <span>{$t("set.clock.rtcNone")}</span>
+              {/if}
+            </div>
+          {/if}
+          {#if rtcCrystalChanged}
+            <div class="fallback-status">
+              <small style="color: #f59e0b;">{$t("set.clock.rtcRestart")}</small>
+              <button class="btn-tiny" type="button" on:click={applyRtcCrystal}>{$t("set.clock.rtcApply")}</button>
+            </div>
+          {/if}
+        </section>
+
+
+        <!-- Zum Schluss: Uhrzeit des verbundenen Geräts (Browser) übernehmen -->
+        <section class="warnings-section group">
+          <div class="acc-actions">
+            <button class="btn-small btn-blue" type="button" disabled={syncBusy || clientTimeBusy} on:click={handleClientTime}>
+              {clientTimeBusy ? $t("set.clock.clientTimeRunning") : $t("set.clock.clientTime")}
+            </button>
+          </div>
+          <small>{$t("set.clock.clientTimeHint")}</small>
+        </section>
         </fieldset>
       </div>
     {/if}
@@ -1006,7 +1155,7 @@
         <!-- Wie die anderen Zahlenfelder: Bezeichnung links, Feld rechts; speichert beim Verlassen -->
         <div class="group">
           <div class="nrow">
-            <label for="ledCount">{$t("set.sys.ledCount")}</label>
+            <label for="ledCount">{$t("set.sys.ledCount")}<small class="std">{stdText($limits.defaults.ledCount, "", $t)}</small></label>
             <input id="ledCount" type="number" min="1" max={$limits.maxLeds} value={ledCount}
               on:change={handleLedCountChange} />
           </div>
@@ -1378,6 +1527,19 @@
     margin-top: 0.5rem;
   }
 
+  /* Standardwert unter der Bezeichnung eines Felds („Standard: 300 min“) */
+  .std {
+    display: block;
+    font-size: 0.72rem;
+    font-weight: normal;
+    color: var(--secondary-text-color, #888);
+  }
+
+  /* Textzeile: Bezeichnung | breites Feld (NTP-Server) */
+  .nrow.nrow-text {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
   /* Minutenzeile: Bezeichnung | Feld | Einheit (wie die Dauer auf der Startseite) */
   .nrow.nrow-unit {
     grid-template-columns: minmax(0, 1fr) 5.5rem auto;
@@ -1479,28 +1641,41 @@
     cursor: pointer;
   }
 
+  /* Grund für einen ausgegrauten Abgleich-Knopf */
+  .sync-off {
+    color: #f59e0b;
+  }
+
+  /* Eine Zeile je AP: nichts umbrechen; ist das Display zu schmal, scrollt nur die Tabelle seitlich */
+  .tsf-aps-scroll {
+    overflow-x: auto;
+  }
+
   .tsf-aps table {
     width: 100%;
-    table-layout: fixed; /* feste Spaltenbreiten: nie breiter als die Seite */
     margin: 0.35rem 0 0;
-    font-size: 0.75rem;
+    font-size: 0.7rem;
   }
 
   .tsf-aps th,
   .tsf-aps td {
-    padding: 0.15rem 0.25rem;
+    padding: 0.15rem 0.2rem;
     color: inherit;
     background: none;
-    overflow-wrap: anywhere;
-    vertical-align: top;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
   }
 
-  .tsf-aps th {
-    overflow-wrap: normal; /* Überschriften nur an Leerzeichen umbrechen */
+  .tsf-aps th:first-child,
+  .tsf-aps td:first-child {
+    padding-left: 0;
   }
 
-  .tsf-aps th:nth-child(1) { width: 30%; }
-  .tsf-aps th:nth-child(3) { width: 24%; }
+  .tsf-aps .num {
+    text-align: right;
+  }
+
+
 
   /* Einheit „min“ hinter Minutenfeldern */
   .nrow .unit {

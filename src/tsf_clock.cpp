@@ -18,7 +18,6 @@
 #include <ArduinoJson.h>
 #include "clock_sync.h"
 #include "tsf_math.h"
-#include "wifi_controller.h" // msSinceNtpThisBoot
 #include <climits>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
@@ -74,10 +73,6 @@ static uint8_t g_lastCalcAps = 0;
 static uint32_t g_lastCalcDeviationMs = 0; // mittlere Abweichung der AP-Schätzungen vom Median
 static uint32_t g_lastCalcMaxDevMs = 0;    // größte Abweichung einer AP-Schätzung vom Median (schlechtester Fall)
 static uint8_t g_lastCalcGen = 0;          // Generation der verwendeten Bezüge (0 = nur NTP-Anker)
-
-// Snapshot von Hand nur so kurz nach einem NTP-Abgleich: dann ist die Systemzeit noch NTP-genau und
-// darf als Generation-0-Anker gespeichert werden (sonst landete eine driftende Zeit als „NTP“ in der Liste)
-#define MANUAL_SNAPSHOT_MAX_NTP_AGE_S 600
 
 // Genauigkeitstest beim Snapshot: TSF-Zeit aus den bisherigen Bezugspunkten gegen die (per NTP gestellte)
 // Systemzeit. Zeigt, wie weit TSF seit dem vorigen Snapshot höchstens danebengelegen hätte.
@@ -456,7 +451,8 @@ static void processFallback() {
     tv.tv_sec = (time_t)(setUs / 1000000ULL);
     tv.tv_usec = (suseconds_t)(setUs % 1000000ULL);
     settimeofday(&tv, nullptr);
-    noteClockSync(CLOCK_SYNC_TSF); // für den Systemmonitor
+    // für den Systemmonitor: Grundfehler = größte Abweichung einer verwendeten Schätzung vom Median
+    noteClockSync(CLOCK_SYNC_TSF, (uint32_t)(devMax / 1000ULL), gStar);
     // Zeit gilt jetzt als gültig → keine "Zeit veraltet"-Warnung; clockSynced (= NTP) bleibt bewusst unverändert
     if(g_tracker != nullptr)
         g_tracker->lastSucceededTestTime = millis();
@@ -530,22 +526,6 @@ void requestTsfFallback() {
     if(g_settings == nullptr || !g_settings->tsfFallbackEnabled || g_storedCount == 0)
         return;
     g_fallbackTrigger = true;
-}
-
-// true, wenn ein Snapshot von Hand erlaubt ist: NTP-Abgleich in dieser Wachphase höchstens 10 min her.
-// Wach läuft die Systemzeit über den Hauptquarz (≤ ~20 ppm → ≤ ~12 ms in 10 min); nach einem Deep Sleep
-// ist sie über den RC-Takt gelaufen (≈ 1,5 %) und darf nicht als NTP-Anker gespeichert werden.
-bool isTsfSnapshotAllowed() {
-    return msSinceNtpThisBoot() <= MANUAL_SNAPSHOT_MAX_NTP_AGE_S * 1000UL;
-}
-
-// Manueller Snapshot-Auslöser (z.B. per Web-API); ignoriert laufende Scans und zu alte NTP-Zeit
-void triggerTsfSnapshot() {
-    if(!isTsfSnapshotAllowed())
-        return;
-    if(g_captureRunning)
-        return;
-    g_ntpSyncedTrigger = true;
 }
 
 // Hauptschleife: startet nach jedem Sync-Versuch eine Beacon-Erfassung — nach NTP-Erfolg als Snapshot
@@ -641,7 +621,6 @@ String getTsfStatusJson() {
             if(e.drift_hist[k] != TSF_DRIFT_UNKNOWN)
                 h.add(e.drift_hist[k]);
     }
-    doc["snapshotAllowed"] = isTsfSnapshotAllowed();
     // Genauigkeitstest beim letzten Snapshot (checkAps = 0: noch keiner)
     doc["checkAps"] = g_checkAps;
     doc["checkMaxDevMs"] = g_checkMaxDevMs;

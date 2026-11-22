@@ -28,6 +28,11 @@
   $: goodNightDuration = $configStore.goodNightDuration || 30;
   $: alarmDuration = $configStore.alarmDuration || 30;
 
+  // „Standard: 30 min“ unter der Bezeichnung (Wert aus limits.defaults der Firmware)
+  function stdText(value, _t) {
+    return $t("set.std", { v: `${value} min` });
+  }
+
   // Dauer muss eine ganze Zahl von 1 bis limits.durationMax (1440) Minuten sein, sonst Meldung und kein Senden
   function validDuration(raw, label, inputEl) {
     const value = Number(raw);
@@ -100,7 +105,7 @@
       <h3 id="section-durations">{$t("main.durations")}</h3>
       <!-- Raster: Bezeichnung | Feld | Einheit → Felder stehen genau untereinander -->
       <div class="duration-grid">
-        <label for="goodNightDuration">{$t("main.goodNight")}</label>
+        <label for="goodNightDuration">{$t("main.goodNight")}<small class="std">{stdText($limits.defaults.durationMin, $t)}</small></label>
         <input
           type="number"
           id="goodNightDuration"
@@ -111,7 +116,7 @@
         />
         <span class="unit">{$t("main.min")}</span>
 
-        <label for="alarmDuration">{$t("main.alarm")}</label>
+        <label for="alarmDuration">{$t("main.alarm")}<small class="std">{stdText($limits.defaults.durationMin, $t)}</small></label>
         <input
           type="number"
           id="alarmDuration"
@@ -286,6 +291,13 @@
     align-items: center;
     gap: 0.5rem var(--row-gap);
     padding: var(--row-pad);
+  }
+
+  /* Standardwert unter der Bezeichnung („Standard: 30 min“) */
+  .duration-grid .std {
+    display: block;
+    font-size: 0.72rem;
+    color: var(--secondary-text-color, #888);
   }
 
   .duration-grid label {

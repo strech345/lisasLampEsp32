@@ -8,6 +8,7 @@
 #include "clock_sync.h"
 #include "system_utils.h"
 #include "wifi_controller.h"
+#include "rds_clock.h"
 
 // Quellen (globaler Zustand aus main.cpp, nur in loop() geändert)
 static const FullConfig* s_srcConfig = nullptr;
@@ -32,6 +33,9 @@ static StatusSnapshot collectStatus() {
     st.ntpAt = lastClockSyncAt(CLOCK_SYNC_NTP);
     st.rdsAt = lastClockSyncAt(CLOCK_SYNC_RDS);
     st.tsfAt = lastClockSyncAt(CLOCK_SYNC_TSF);
+    st.clientAt = lastClockSyncAt(CLOCK_SYNC_CLIENT);
+    st.clock = getClockState();
+    st.rdsNextInS = rdsNextAttemptInS();
     return st;
 }
 

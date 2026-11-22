@@ -42,6 +42,21 @@ static_assert(MAX_ALARMS * 80 + MAX_LIGHT_SETS * 70 + 200 <= MAX_BODY_SIZE,
 #define DEFAULT_SYNC_RETRY_MIN 300     // nach Fehlschlag: neuer Versuch nach 5 h
 #define MIN_SYNC_INTERVAL_MIN 5        // kürzer lohnt nicht (Deep Sleep braucht ≥ 2 min Fenster)
 #define MAX_SYNC_INTERVAL_MIN 720      // höchstens 12 h: NTP-Zeit gilt nach 24 h als veraltet
+// Wiederholungen je WLAN bei einem Abgleich (Heimnetz, dann Ersatz-WLAN); insgesamt gilt STA_SYNC_TIMEOUT_MS
+#define DEFAULT_STA_RETRIES 3
+#define MIN_STA_RETRIES 0
+#define MAX_STA_RETRIES 10
+// NTP-Server: Komma-Liste mit 1–NTP_SERVER_MAX_COUNT Rechnernamen oder IPs (in der Weboberfläche
+// einstellbar, insgesamt höchstens NTP_SERVER_MAX_LEN Zeichen); kein fester Rückfallserver
+#define NTP_SERVER_MAX_LEN 63
+#define NTP_SERVER_MAX_COUNT 3 // mehr kann SNTP nicht (CONFIG_LWIP_SNTP_MAX_SERVERS)
+#define DEFAULT_NTP_SERVER "pool.ntp.org"
+// Dauer „Gute Nacht“ und Wecker (Minuten) nach dem Zurücksetzen
+#define DEFAULT_DURATION_MIN 30
+// RDS: neuer Abgleich so lange nach einem Erfolg (nach „kein Sender“ fest nach 1 h, rds_clock.cpp)
+#define DEFAULT_RDS_INTERVAL_MIN 1440  // 24 h
+#define MIN_RDS_INTERVAL_MIN 60
+#define MAX_RDS_INTERVAL_MIN 1440      // höchstens 24 h: eine Zeitquelle über 24 h alt gilt als veraltet
 
 // Systemeinstellungen: eigener Hotspot (AP), zwei externe WLANs (mit Fallback), Schalter,
 // persönliche Daten (Name, Party-Tage), Debug-Optionen und Zeiten für Hotspot/Zeitabgleich.
@@ -73,9 +88,19 @@ struct SystemSettings {
     uint16_t apTimeoutMin;    // Hotspot aus nach so vielen Minuten ohne Bedienung; 0 = unbegrenzt
     uint16_t syncIntervalMin; // nächster Zeitabgleich nach erfolgreichem Sync
     uint16_t syncRetryMin;    // nächster Versuch, wenn der letzte Sync fehlgeschlagen ist
+    // --- NTP und RDS ---
+    char ntpServer[NTP_SERVER_MAX_LEN + 1]; // NTP-Server (Rechnername oder IP)
+    uint16_t rdsIntervalMin;                // RDS: neuer Abgleich so lange nach einem Erfolg
+    uint8_t staRetries;                     // Wiederholungen je WLAN bei einem Abgleich (0–10)
 };
 
 // MAX_TSF_ENTRIES, TsfEntry: siehe lamp_model.h
+
+// Uhrzeit des Browsers für STATE_CHANGE_SET_TIME: Date.now() und Empfangszeitpunkt (esp_timer_get_time)
+struct ClientTime {
+    int64_t unixMs;
+    int64_t receivedMonoUs;
+};
 
 // Art der Zustandsänderung / des Auftrags vom Webserver an die loop().
 // Der Callback queueWebCommand (web_commands.cpp) läuft im async_tcp-Task und legt nur einen Auftrag
@@ -89,7 +114,8 @@ enum StateChangeType {
     STATE_CHANGE_RDS_CLOCK,     // (bool*) RDS-Uhrzeit an/aus (kein WLAN-Neustart)
     STATE_CHANGE_RTC_CRYSTAL,   // (bool*) RTC-Quarz an/aus, danach verzögerter Neustart
     STATE_CHANGE_NTP_RESYNC,    // (nullptr) NTP-Resync auslösen
-    STATE_CHANGE_TSF_SNAPSHOT,  // (nullptr) TSF-Snapshot auslösen
+    STATE_CHANGE_RDS_SYNC,      // (nullptr) RDS-Suchlauf von Hand starten
+    STATE_CHANGE_SET_TIME,      // (ClientTime*) Uhrzeit des verbundenen Geräts übernehmen
     STATE_CHANGE_RESTART,       // (nullptr) verzögerter Neustart
     STATE_CHANGE_FACTORY_RESET, // (nullptr) verzögerter Werksreset + Neustart
     STATE_CHANGE_LED_COUNT,     // (uint8_t*) Anzahl der LEDs, wird sofort angewendet und gespeichert

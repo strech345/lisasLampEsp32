@@ -43,6 +43,22 @@ class ApiSystemTest(HotspotTest):
         self.post_rejected("/set_system_config", {"syncIntervalMin": lim["syncMin"] - 1}, "Sync-Intervall")
         self.post_rejected("/set_system_config", {"syncRetryMin": lim["syncMax"] + 1}, "Wiederholungs")
 
+    def test_ntp_server_und_rds_intervall(self):
+        """NTP-Server, RDS-Intervall, Wiederholungen je WLAN: gültige Werte übernommen, ungültige abgelehnt."""
+        lim = self.saved_system["limits"]
+        self.post_ok("/set_system_config", {"ntpServer": "de.pool.ntp.org", "rdsIntervalMin": 120, "staRetries": 5})
+        self.wait_json("/get_system_config",
+                       lambda s: (s["ntpServer"], s["rdsIntervalMin"], s["staRetries"]) == ("de.pool.ntp.org", 120, 5))
+        self.post_rejected("/set_system_config", {"staRetries": lim["staRetriesMax"] + 1}, "Wiederholungen")
+        self.post_rejected("/set_system_config", {"ntpServer": ""}, "NTP-Server")
+        self.post_rejected("/set_system_config", {"ntpServer": "bad server"}, "NTP-Server")
+        self.post_rejected("/set_system_config", {"ntpServer": "a.b,c.d,e.f,g.h"}, "NTP-Server")  # mehr als 3
+        self.post_rejected("/set_system_config", {"ntpServer": "a.b,,c.d"}, "NTP-Server")  # leerer Eintrag
+        self.post_ok("/set_system_config", {"ntpServer": " fritz.box ,de.pool.ntp.org"})
+        self.wait_json("/get_system_config", lambda s: s["ntpServer"] == "fritz.box, de.pool.ntp.org")
+        self.assertEqual(lim["defaults"]["ntpServer"], "pool.ntp.org")
+        self.post_rejected("/set_system_config", {"rdsIntervalMin": lim["rdsMin"] - 1}, "RDS-Intervall")
+
     def test_maskiertes_passwort_aendert_nichts(self):
         """Das zurückgelieferte "******" darf beim Speichern kein neues Passwort setzen –
         sonst flöge der Adapter beim WLAN-Neustart aus dem Hotspot."""

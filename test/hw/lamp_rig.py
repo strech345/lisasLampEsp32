@@ -20,7 +20,8 @@ PROFILE = "lamp"    # WLAN-Profil des Hotspots in rig.toml
 
 # Felder, die die API-Tests ändern und am Ende wiederherstellen
 CONFIG_FIELDS = ["sets", "activeSet", "goodNightDuration", "alarmDuration", "animationSpeed", "alarms"]
-SYSTEM_FIELDS = ["lampName", "celebrations", "apTimeoutMin", "syncIntervalMin", "syncRetryMin"]
+SYSTEM_FIELDS = ["lampName", "celebrations", "apTimeoutMin", "syncIntervalMin", "syncRetryMin", "ntpServer",
+                 "rdsIntervalMin", "staRetries"]
 
 
 class LampTest(unittest.TestCase):

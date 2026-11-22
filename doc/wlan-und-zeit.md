@@ -23,6 +23,14 @@ Ebenso schalten `apOff()` / `staOff()` nur ihren Modus ab (APSTA → STA bzw. AP
 **nur** per langem Tastendruck, ein Hotspot-Start verbindet nicht mit dem Heimnetz. Ohne Heim-WLAN bleibt das
 WLAN nach dem Start aus.
 
+**Ein gemeinsamer Funkkanal:** Der ESP32-C3 hat nur ein Funkteil. Im APSTA-Modus laufen Hotspot und
+Heimnetz deshalb zwangsläufig auf **demselben Kanal** – den bestimmt der Router. Verbindet sich die Lampe
+mit dem Heimnetz, zieht der Hotspot auf dessen Kanal um (z. B. von dem beim Start gewählten Kanal 11 auf 6).
+Geräte am Hotspot verlieren dabei kurz die Verbindung (Beacon-Timeout) und müssen sich neu einwählen.
+Das passiert bei jedem Abgleich, auch direkt nach dem Start. Nach dem Abgleich bleibt der Hotspot auf dem
+neuen Kanal. Für Hardware-Tests heißt das: nach einem Neustart erst den Abgleich abwarten
+([testrig.md](testrig.md), `wait_boot_done()`).
+
 Nach dem Speichern der WLAN-Einstellungen startet nur der betroffene Modus neu (`web_commands.cpp`):
 geänderter Hotspot-Name/-Passwort → `restartAccessPoint()` (nur wenn er läuft); geänderte externe WLANs →
 `restartStaSync()` (neuer Abgleich mit den neuen Daten).
@@ -38,15 +46,22 @@ geänderter Hotspot-Name/-Passwort → `restartAccessPoint()` (nur wenn er läuf
 ### Automatischer Start und Stopp
 
 Die drei Zeiten stehen in `SystemSettings` und sind in der Weboberfläche einstellbar: Hotspot-Laufzeit
-unter **WLAN → Hotspot**, die beiden Intervalle unter **Synchronisation**. Sie wirken ab der
-nächsten Prüfung, ohne WLAN-Neustart. Den Stand (letzte Abgleiche je Quelle, nächster Abgleich) zeigt der
-**Systemmonitor** in der Gruppe *Uhr*.
+unter **WLAN → Hotspot**, NTP-Server und die beiden NTP-Intervalle unter **Synchronisation → NTP**, das RDS-Intervall unter
+**Synchronisation → RDS**. Sie wirken ab der
+nächsten Prüfung, ohne WLAN-Neustart. Den Stand (Bezug der Uhrzeit mit geschätzter Abweichung, letzte und
+nächste NTP-/RDS-Abgleiche) zeigt der **Systemmonitor** in der Gruppe *Uhr*. Von Hand unter **Synchronisation → Jetzt synchronisieren** je Quelle ein Knopf: **von NTP**, **von RDS**
+(sofortiger Suchlauf; automatisch springt RDS dagegen erst an, wenn der letzte NTP-Erfolg über 24 h her ist
+oder es nie einen gab) und **vom Gerät**: stellt die Uhr auf die Uhrzeit des Handys
+(`POST /set_time`); das erzeugt keinen TSF-Snapshot, weil die Handyzeit nicht NTP-genau sein muss.
 
 | Einstellung (`SystemSettings`) | Standard | Bereich | Wirkung |
 |---|---|---|---|
 | `apTimeoutMin` | 10 min | 0–1440 | Hotspot-Laufzeit ohne Bedienung; 0 = unbegrenzt |
 | `syncIntervalMin` | 300 min (5 h) | 5–720 | nächster Zeitabgleich, wenn der letzte geklappt hat |
 | `syncRetryMin` | 300 min (5 h) | 5–720 | nächster Versuch, wenn der letzte fehlgeschlagen ist |
+| `ntpServer` | `pool.ntp.org` | 1–3 durch Komma getrennt, zusammen ≤ 63 Zeichen (je Eintrag Buchstaben, Ziffern, `.`, `-`); gespeichert als `a, b, c` | NTP-Server-Liste, der erste erreichbare wird genutzt; kein fester Rückfall (SNTP kann höchstens 3). Änderung stellt SNTP sofort um (`applyNtpServer()`) |
+| `rdsIntervalMin` | 1440 min (24 h) | 60–1440 | RDS: neuer Abgleich nach einem Erfolg (nach „kein Sender“ fest 1 h) |
+| `staRetries` | 3 | 0–10 | Wiederholungen je WLAN innerhalb eines Abgleichs (Heimnetz, dann Ersatz-WLAN); insgesamt gilt das 1-min-Zeitlimit, danach zählt der Abgleich als fehlgeschlagen |
 
 `checkWifiStop()` prüft beide Modi getrennt:
 
@@ -119,7 +134,7 @@ Unbekannte URLs leiten auf die Startseite um.
 
 | Quelle | Wann | Genauigkeit |
 |---|---|---|
-| **NTP** (`pool.ntp.org`, `time.nist.gov`) | sobald das externe WLAN eine IP vergibt | Millisekunden |
+| **NTP** (einstellbar, Standard `pool.ntp.org`) | sobald das externe WLAN eine IP vergibt | Millisekunden |
 | **Gespeicherte Zeit** (NVS) | beim Start, wenn die Uhr noch leer ist | Stand des letzten Speicherns (bei jedem Abgleich und vor jedem Deep Sleep) |
 | **TSF-Fallback** | WLAN läuft, aber kein NTP | wenige Sekunden |
 | **RDS** (optional) | kein WLAN, Schalter aktiv, Modul bestückt | Minutenauflösung |
@@ -166,9 +181,9 @@ Fallback (Zeit unbekannt): unix_jetzt = unix_ref + (tsf_jetzt − tsf_ref) · (1
   neu gestartete APs und Ausreißer werden neu basiert). Je 2 s Lauschen auf dem aktuellen Kanal.
 - **Gangkorrektur:** Gang je AP gemessen zwischen zwei NTP-Snapshots mit ≥ 2 h Abstand, gemittelt.
 - **Generation** je Bezug (0 = NTP, n = abgeleitet) nur zur Information; gerechnet wird mit allen.
-- **Snapshot von Hand** nur bis 10 min nach einem NTP-Abgleich in der aktuellen Wachphase
-  (`isTsfSnapshotAllowed()` über `msSinceNtpThisBoot()`, sonst 409); nach Deep Sleep ist die Systemzeit über
-  den RC-Takt gelaufen.
+- **Kein Snapshot von Hand:** Snapshots gibt es nur direkt nach einem NTP-Erfolg (sonst landete eine
+  gedriftete Uhrzeit als NTP-Bezug in der Liste); „Uhr jetzt synchronisieren“ löst NTP und damit den
+  Snapshot aus.
 - Liste mit bis zu 16 APs im NVS (Schlüssel `tsfData4`), je AP mit den letzten 4 Gangmessungen.
 - Erfolg zählt als gültige Zeitquelle für die Systemwarnung (nicht als NTP).
 - Schalter: **TSF-Fallback** (Standard an).

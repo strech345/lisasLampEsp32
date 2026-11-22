@@ -21,6 +21,8 @@ void stopWifi();          // beides aus
 void stopAccessPoint();   // nur Hotspot aus; Heimnetz (APSTA → STA) bleibt verbunden
 void restartAccessPoint(); // Hotspot neu starten (nur wenn er läuft), Heimnetz unberührt
 void restartStaSync();    // Heimnetz mit neuen Daten neu verbinden, Hotspot unberührt
+void markClockValid();    // Uhr wurde von außen gestellt (z. B. vom Gerät): Zeitpunkt für /get_status merken
+void applyNtpServer();    // SNTP auf die NTP-Server-Liste aus den Einstellungen umstellen (Start, nach Änderung)
 void requestTimeSync();   // Abgleich von Hand: Heimnetz verbinden (falls aus), sonst NTP neu anfragen
 
 void handleClientRequests();  // DNS-Captive-Portal-Anfragen verarbeiten
@@ -28,7 +30,6 @@ void checkWifiStart();        // Zeitabgleich übers Heimnetz nach nextSyncInter
 unsigned long nextSyncIntervalMs(); // nach Erfolg syncIntervalMin, nach Fehlschlag syncRetryMin (in ms)
 bool isStaActive();           // Heimnetz gerade verbunden/im Aufbau (nur während Abgleich oder Test)
 bool lastSyncOk();            // letzter Abgleich-Versuch erfolgreich
-unsigned long msSinceNtpThisBoot(); // ms seit NTP-Erfolg in dieser Wachphase; ULONG_MAX = keiner
 long msUntilNextSync();       // Restzeit bis zum nächsten Abgleich; 0 = läuft gerade, -1 = kein Heimnetz
 void checkWifiStop();         // Hotspot und Heimnetz getrennt nach ihren Regeln abschalten
 bool isWiFiActive();

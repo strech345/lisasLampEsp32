@@ -194,11 +194,10 @@ void checkLampState() {
         // Alter der letzten Zeitquelle aus den Abgleich-Zeitpunkten im RTC-Speicher (clock_sync): Sie
         // überstehen den Deep Sleep — millis() beginnt nach jedem Aufwachen bei 0, darüber erschiene die
         // Warnung im Schlafbetrieb nie. Nach dem Einschalten (Speicher leer) gilt eine Schonfrist von 30 min.
-        time_t lastSync = lastClockSyncAt(CLOCK_SYNC_NTP);
-        if(lastClockSyncAt(CLOCK_SYNC_RDS) > lastSync)
-            lastSync = lastClockSyncAt(CLOCK_SYNC_RDS);
-        if(lastClockSyncAt(CLOCK_SYNC_TSF) > lastSync)
-            lastSync = lastClockSyncAt(CLOCK_SYNC_TSF);
+        time_t lastSync = 0;
+        for(uint8_t i = 0; i < CLOCK_SYNC_SOURCES; i++)
+            if(lastClockSyncAt((ClockSyncSource)i) > lastSync)
+                lastSync = lastClockSyncAt((ClockSyncSource)i);
         bool stale;
         if(lastSync == 0)
             stale = millis() > 30UL * 60 * 1000; // seit dem Einschalten noch kein Abgleich

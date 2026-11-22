@@ -16,10 +16,6 @@ void onNtpSynced();
 void requestTsfFallback();
 // true, solange ein Snapshot/Fallback angefordert ist oder die Beacon-Erfassung läuft (WLAN dann nicht umschalten)
 bool isTsfCaptureBusy();
-// true, wenn ein Snapshot von Hand erlaubt ist (NTP-Abgleich höchstens 10 min her)
-bool isTsfSnapshotAllowed();
-// Erzwingt manuell einen neuen TSF-Snapshot (z.B. über Web-API); ohne frische NTP-Zeit wirkungslos
-void triggerTsfSnapshot();
 // Gibt den aktuellen TSF-Modul-Status als JSON-String zurück
 String getTsfStatusJson();
 

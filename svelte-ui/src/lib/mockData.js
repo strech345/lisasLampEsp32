@@ -54,6 +54,9 @@ export const mockSystemSettings = {
   apTimeoutMin: 10,
   syncIntervalMin: 300,
   syncRetryMin: 300,
+  ntpServer: "pool.ntp.org",
+  rdsIntervalMin: 1440,
+  staRetries: 3,
 };
 
 // Check if mocking is enabled via URL parameter
@@ -88,10 +91,10 @@ export const mockFetch = (url, options) => {
           { ssid: "Cafe offen", rssi: -84, secure: false },
         ] }) });
       } else if (url.includes("/get_tsf_fallback")) {
-        resolve({ ok: true, json: () => Promise.resolve({ enabled: false, storedAps: 16, lastSnapshotMs: 3600000,
+        resolve({ ok: true, json: () => Promise.resolve({ enabled: true, storedAps: 16, lastSnapshotMs: 3600000,
           lastCalcResult: "success", lastCalcAps: 5, lastCalcDeviationMs: 4, lastCalcMaxDevMs: 12,
           checkAps: 7, checkMaxDevMs: 38, checkSpanS: 18120,
-          storedNtpAps: 12, storedDriftAps: 9, lastCalcGen: 0, snapshotAllowed: false,
+          storedNtpAps: 12, storedDriftAps: 9, lastCalcGen: 0,
           aps: [{ id: "3a:4f:c1", gen: 0, drift: 12200, hist: [12400, 12100, 13000, 11900] },
                 { id: "9e:02:7b", gen: 0, drift: -8150, hist: [-8300, -8000] },
                 { id: "51:aa:10", gen: 1, drift: 3000, hist: [3000] },
@@ -127,7 +130,8 @@ export const mockFetch = (url, options) => {
           ], tempC: r(38, 44), resetReason: "poweron",
           lastCrash: "task_wdt: task async_tcp pc 0x40384f58 ra 0x40384f48 cause 0",
           clock: { now: Math.floor(Date.now() / 1000), ntpAt: Math.floor(Date.now() / 1000) - 1260, rdsAt: 0,
-            tsfAt: Math.floor(Date.now() / 1000) - 7400, lastSyncOk: true, staActive: false, nextSyncInMs: 17880000 },
+            tsfAt: Math.floor(Date.now() / 1000) - 7400, lastSyncOk: true, staActive: false, nextSyncInMs: 17880000,
+            ref: "ntp", refAt: Math.floor(Date.now() / 1000) - 1260, refGen: 0, errMs: 75, rdsNextInS: -2 },
         }) });
       } else if (url.includes("/get_event_log")) {
         resolve({ ok: true, json: () => Promise.resolve({ uptimeMs: 60000, unixTime: 0, events: [] }) });

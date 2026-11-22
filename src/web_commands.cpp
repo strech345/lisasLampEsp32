@@ -8,12 +8,14 @@
 #include <freertos/queue.h>
 #include <freertos/semphr.h>
 #include "alarm.h"
+#include "clock_sync.h"
 #include "debug_utils.h"
 #include "ota.h"
 #include "event_log.h"
 #include "json_utils.h"
 #include "lamp_state.h"
 #include "led.h"
+#include "rds_clock.h"
 #include "shared_state.h"
 #include "store.h"
 #include "tsf_clock.h"
@@ -50,7 +52,9 @@ struct PendingCommands {
     bool hasLedCount = false;
     uint8_t ledCount = 0;
     bool ntpResync = false;
-    bool tsfSnapshot = false;
+    bool rdsSync = false;
+    bool hasClientTime = false;
+    ClientTime clientTime = {0, 0};
     bool restart = false;
     bool factoryReset = false;
 };
@@ -135,6 +139,13 @@ static void applySystemJson(const char* body) {
     cur.apTimeoutMin = neu.apTimeoutMin;
     cur.syncIntervalMin = neu.syncIntervalMin;
     cur.syncRetryMin = neu.syncRetryMin;
+    cur.rdsIntervalMin = neu.rdsIntervalMin; // gilt ab dem nächsten RDS-Erfolg
+    cur.staRetries = neu.staRetries;         // gilt ab dem nächsten Verbindungsabbruch
+    if(strcmp(cur.ntpServer, neu.ntpServer) != 0) {
+        memcpy(cur.ntpServer, neu.ntpServer, sizeof(cur.ntpServer));
+        applyNtpServer(); // SNTP auf den neuen Server umstellen (nächster Abgleich nutzt ihn)
+        logEvent("NTP server changed");
+    }
     // Persönliches (kein WLAN-Neustart nötig)
     memcpy(cur.lampName, neu.lampName, sizeof(cur.lampName));
     cur.celebrationCount = neu.celebrationCount;
@@ -202,8 +213,12 @@ void queueWebCommand(StateChangeType type, void* data) {
     case STATE_CHANGE_NTP_RESYNC:
         s_pending.ntpResync = true;
         break;
-    case STATE_CHANGE_TSF_SNAPSHOT:
-        s_pending.tsfSnapshot = true;
+    case STATE_CHANGE_RDS_SYNC:
+        s_pending.rdsSync = true;
+        break;
+    case STATE_CHANGE_SET_TIME:
+        s_pending.clientTime = *static_cast<ClientTime*>(data);
+        s_pending.hasClientTime = true;
         break;
     case STATE_CHANGE_RESTART:
         s_pending.restart = true;
@@ -237,8 +252,8 @@ void processWebCommands() {
     xSemaphoreTake(s_pendingMutex, portMAX_DELAY);
     bool any = s_pending.hasWarnings || s_pending.hasDeepSleep ||
                s_pending.hasTsf || s_pending.hasRds || s_pending.hasRtc || s_pending.hasLedCount || s_pending.hasStatusLed ||
-               s_pending.hasSerialLog || s_pending.hasEventLog || s_pending.hasLogUsb || s_pending.ntpResync ||
-               s_pending.tsfSnapshot || s_pending.restart || s_pending.factoryReset;
+               s_pending.hasSerialLog || s_pending.hasEventLog || s_pending.hasLogUsb || s_pending.ntpResync || s_pending.rdsSync || s_pending.hasClientTime ||
+               s_pending.restart || s_pending.factoryReset;
     if(any) {
         cmd = s_pending;
         s_pending = PendingCommands();
@@ -299,12 +314,13 @@ void processWebCommands() {
             logEvent("RTC: setting changed, restarting");
             cmd.restart = true;
         }
+        if(cmd.hasClientTime && setClockFromClient(cmd.clientTime.unixMs, cmd.clientTime.receivedMonoUs))
+            markClockValid(); // gilt wie NTP/RDS als gültige Zeitquelle (/get_status everSynced)
+        if(cmd.rdsSync)
+            requestRdsSync(); // protokolliert selbst („RDS: sync requested“)
         if(cmd.ntpResync) {
             logEvent("NTP sync triggered via web");
             requestTimeSync(); // verbindet bei Bedarf erst das Heimnetz
-        }
-        if(cmd.tsfSnapshot) {
-            triggerTsfSnapshot();
         }
         if(cmd.restart || cmd.factoryReset) {
             logEvent(cmd.factoryReset ? "Factory reset via web" : "Restart via web");

@@ -1,6 +1,6 @@
 <!-- Systemmonitor: fragt /get_system_info alle 5 s ab, zeichnet CPU-Last, RAM und WLAN-Signal zum Router als SVG-Liniendiagramm
-     und zeigt darunter die Kennzahlen der letzten Abfrage in Gruppen: Uhr (Systemzeit zum Abfragezeitpunkt, letzte
-     Abgleiche, nächster NTP-Abgleich),
+     und zeigt darunter die Kennzahlen der letzten Abfrage in Gruppen: Uhr (Systemzeit zum Abfragezeitpunkt, Bezug der
+     Uhrzeit mit geschätzter Abweichung, letzte und nächste NTP-/RDS-Abgleiche),
      WLAN, Speicher, System. Der Verlauf liegt im systemInfoStore. -->
 <script>
   import { onMount, onDestroy } from "svelte";
@@ -8,6 +8,7 @@
   import { t, lang, localeFor } from "../lib/i18n.js";
   import { systemInfoHistory, addSystemInfoPoint, MAX_POINTS } from "../stores/systemInfoStore.js";
   import { UI_VERSION } from "../stores/systemStore.js";
+  import { clockRefText, clockErrText } from "../lib/clockText.js";
 
   const INTERVAL_MS = 5000;
   // Diagramm-Geometrie im viewBox-Koordinatensystem (skaliert per width:100%)
@@ -83,17 +84,25 @@
     return `${fmtShort(atMs, $lang)} · ${ago((nowMs ?? atMs) - atMs, $t)}`;
   }
 
-  // Absolut = jüngerer der beiden echten Zeitquellen NTP (Internet) und RDS (Radio), mit Quelle
   $: clk = info && info.clock;
-  $: absAt = clk ? Math.max(clk.ntpAt || 0, clk.rdsAt || 0) : 0;
-  $: absSrc = clk && absAt ? (clk.ntpAt >= clk.rdsAt ? "NTP" : "RDS") : "";
+
+  // Restzeit in Minuten als "in … min" / "in … h … min"
+  function inText(min, _t) {
+    return min < 60 ? $t("set.sysmon.inMin", { n: min }) : $t("set.sysmon.inHour", { h: Math.floor(min / 60), m: min % 60 });
+  }
 
   // Nächster NTP-Abgleich: -1 = kein Heimnetz, 0 = läuft gerade, sonst Restzeit
   function nextText(ms, _t) {
     if (ms === -1) return $t("set.sysmon.noHomeWifi");
     if (ms === 0) return $t("set.sysmon.running");
-    const min = Math.ceil(ms / 60000);
-    return min < 60 ? $t("set.sysmon.inMin", { n: min }) : $t("set.sysmon.inHour", { h: Math.floor(min / 60), m: min % 60 });
+    return inText(Math.ceil(ms / 60000), $t);
+  }
+
+  // Nächster RDS-Versuch (s): -1 = ruht, solange NTP/Heimnetz geht, 0 = läuft gerade, sonst Restzeit
+  function rdsNextText(s, _t) {
+    if (s === -1) return $t("set.sysmon.rdsResting");
+    if (s === 0) return $t("set.sysmon.running");
+    return inText(Math.ceil(s / 60), $t);
   }
 
   // Linien: Schlüssel im Messpunkt, i18n-Label, CSS-Farbvariable
@@ -185,13 +194,26 @@
       <h4 class="sm-group">{$t("set.sysmon.grpClock")}</h4>
       <dl class="sm-list">
         <dt>{$t("set.sysmon.systemTime")}</dt><dd>{deviceNowMs ? fmtDateTime(deviceNowMs, $lang) : "–"}</dd>
-        <dt>{$t("set.sysmon.absSync")}</dt><dd>{syncText(absAt, deviceNowMs, $t)}{absSrc ? ` (${absSrc})` : ""}</dd>
-        <dt>{$t("set.sysmon.relSync")}</dt><dd>{syncText(clk.tsfAt, deviceNowMs, $t)}</dd>
+        <!-- Worauf sich die Uhrzeit stützt, seit wann, und wie weit sie seitdem höchstens danebenliegt -->
+        <dt>{$t("set.sysmon.ref")}</dt><dd>{clockRefText(clk, $t)}</dd>
+        {#if clk.refAt}
+          <dt>{$t("set.sysmon.refSince")}</dt><dd>{syncText(clk.refAt, deviceNowMs, $t)}</dd>
+        {/if}
+        <dt>{$t("set.sysmon.err")}</dt><dd>{clockErrText(clk.errMs, $t, localeFor($lang))}</dd>
+        <!-- NTP: letzter Erfolg, Ergebnis des letzten Versuchs, nächster Versuch -->
+        <dt>{$t("set.sysmon.lastNtp")}</dt><dd>{syncText(clk.ntpAt, deviceNowMs, $t)}</dd>
         {#if clk.nextSyncInMs !== -1}
           <dt>{$t("set.sysmon.lastAttempt")}</dt>
           <dd class={clk.lastSyncOk ? "sm-ok" : "sm-bad"}>{clk.lastSyncOk ? $t("set.sysmon.ok") : $t("set.sysmon.failed")}</dd>
         {/if}
         <dt>{$t("set.sysmon.nextSync")}</dt><dd>{nextText(clk.nextSyncInMs, $t)}</dd>
+        <!-- RDS nur mit eingeschaltetem Modul (rdsNextInS -2 = aus/kein Modul) oder früherem RDS-Abgleich -->
+        {#if clk.rdsNextInS !== -2 || clk.rdsAt}
+          <dt>{$t("set.sysmon.lastRds")}</dt><dd>{syncText(clk.rdsAt, deviceNowMs, $t)}</dd>
+          {#if clk.rdsNextInS !== -2}
+            <dt>{$t("set.sysmon.nextRds")}</dt><dd>{rdsNextText(clk.rdsNextInS, $t)}</dd>
+          {/if}
+        {/if}
       </dl>
     {/if}
 

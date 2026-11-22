@@ -63,7 +63,8 @@ static volatile uint8_t g_lastRssi = 0;
 RTC_DATA_ATTR static bool s_modulePresent = false;
 
 #define RDS_RETRY_NO_SIGNAL_MS (60UL * 60UL * 1000UL)       // nach "kein Signal": in 1 h erneut versuchen
-#define RDS_RESYNC_AFTER_DONE_MS (24UL * 60UL * 60UL * 1000UL) // nach Erfolg: nach 24 h neu abgleichen
+// nach Erfolg: neuer Abgleich nach rdsIntervalMin (Einstellung, Standard 24 h)
+#define RDS_RESYNC_AFTER_DONE_MS ((unsigned long)g_settings->rdsIntervalMin * 60UL * 1000UL)
 // So lange hält ein laufender RDS-Abgleich die Lampe pro Wachphase vom Deep Sleep ab (isRdsBusy). Danach
 // darf sie schlafen; der Scan macht nach dem Aufwachen am gemerkten Kanal weiter (s_resumeCh).
 #define RDS_WAKE_BUDGET_MS (3UL * 60UL * 1000UL)
@@ -77,6 +78,9 @@ RTC_DATA_ATTR static uint16_t s_resumeCh = 0;      // unterbrochener Scan: hier 
 RTC_DATA_ATTR static uint16_t s_resumeStartCh = 0; // … und dessen Startkanal (Ende des Bandscans erkennen)
 
 static unsigned long g_activeSinceMs = 0; // Beginn des Abgleichs in dieser Wachphase (für das Budget)
+// Abgleich von Hand angefordert (requestRdsSync): startet sofort, unabhängig von Zeitplan und NTP-Stand;
+// endet mit dem nächsten Ruhezustand (enterIdle)
+static bool s_manual = false;
 
 // true, wenn die Systemuhr plausibel ist (dann gelten die Unix-Zeitpunkte im RTC-Speicher)
 static bool timeValid() {
@@ -86,6 +90,7 @@ static bool timeValid() {
 // Wechselt in einen Ruhezustand (DONE/NO_SIGNAL): Modul aus, Zeitpunkt für den nächsten Versuch merken
 // (in dieser Wachphase per millis(), über Deep Sleep hinweg als Unix-Zeit), Bandscan abgeschlossen
 static void enterIdle(RdsState state) {
+    s_manual = false;
     digitalWrite(PIN_RDS_POWER, LOW);
     g_state = state;
     g_idleSinceMs = millis();
@@ -114,6 +119,40 @@ static bool attemptDue(bool fromIdle) {
 bool isRdsBusy() {
     bool active = g_state == RDS_STATE_POWERING || g_state == RDS_STATE_TUNING || g_state == RDS_STATE_LOCKED;
     return active && millis() - g_activeSinceMs < RDS_WAKE_BUDGET_MS;
+}
+
+// Nächster RDS-Versuch (gleiche Bedingungen wie rdsClockLoop): -2 aus/kein Modul, -1 ruht wegen
+// NTP/Heimnetz, 0 läuft gerade oder startet sofort, sonst Sekunden bis zum Versuch laut Zeitplan
+long rdsNextAttemptInS() {
+    if(g_settings == nullptr || !g_settings->rdsClockEnabled || !s_modulePresent)
+        return -2;
+    if(s_manual)
+        return 0;
+    if(g_tracker != nullptr && (g_tracker->clockSynced || g_tracker->staConfigValid))
+        return -1;
+    if(g_state == RDS_STATE_POWERING || g_state == RDS_STATE_TUNING || g_state == RDS_STATE_LOCKED)
+        return 0;
+    if(timeValid() && s_nextAttemptAt != 0) {
+        const time_t now = time(nullptr);
+        return s_nextAttemptAt > now ? (long)(s_nextAttemptAt - now) : 0;
+    }
+    if(g_state == RDS_STATE_OFF)
+        return 0;
+    // Ruhezustand ohne gültige Uhr: Wartezeit dieser Wachphase (millis)
+    const unsigned long waitMs = g_state == RDS_STATE_DONE ? RDS_RESYNC_AFTER_DONE_MS : RDS_RETRY_NO_SIGNAL_MS;
+    const unsigned long idleMs = millis() - g_idleSinceMs;
+    return idleMs >= waitMs ? 0 : (long)((waitMs - idleMs) / 1000UL);
+}
+
+// Abgleich von Hand („Jetzt synchronisieren → von RDS“): Suchlauf sofort starten — auch wenn NTP noch als
+// frisch gilt oder der Zeitplan erst später dran wäre. Nur aus loop().
+bool requestRdsSync() {
+    if(g_settings == nullptr || !g_settings->rdsClockEnabled || !s_modulePresent)
+        return false;
+    if(!s_manual)
+        logEvent("RDS: sync requested");
+    s_manual = true;
+    return true;
 }
 
 // Schreibt ein 16-Bit-Register des RDA5807M per I2C (Big-Endian)
@@ -230,7 +269,7 @@ static bool tryParseCt(uint16_t blockB, uint16_t blockC, uint16_t blockD, uint16
 
     struct timeval tv = { utc, 0 };
     settimeofday(&tv, nullptr);
-    noteClockSync(CLOCK_SYNC_RDS); // für den Systemmonitor
+    noteClockSync(CLOCK_SYNC_RDS, CLOCK_BASE_ERR_RDS_MS); // für den Systemmonitor
     // Zeit gilt jetzt als gültig → keine "Zeit veraltet"-Warnung; clockSynced (= NTP) bleibt unverändert
     if (g_tracker != nullptr) g_tracker->lastSucceededTestTime = millis();
     return true;
@@ -296,7 +335,7 @@ void rdsClockLoop() {
         return;
     }
 
-    if (g_tracker != nullptr && (g_tracker->clockSynced || g_tracker->staConfigValid)) {
+    if (!s_manual && g_tracker != nullptr && (g_tracker->clockSynced || g_tracker->staConfigValid)) {
         if (g_state != RDS_STATE_OFF && g_state != RDS_STATE_DONE) {
             digitalWrite(PIN_RDS_POWER, LOW);
             g_state = RDS_STATE_OFF;
@@ -310,7 +349,7 @@ void rdsClockLoop() {
 
     switch (g_state) {
     case RDS_STATE_OFF:
-        if (!attemptDue(false)) break; // Zeitplan aus dem RTC-Speicher (z. B. nach Erfolg erst in 24 h)
+        if (!s_manual && !attemptDue(false)) break; // Zeitplan aus dem RTC-Speicher (z. B. nach Erfolg erst in 24 h)
         digitalWrite(PIN_RDS_POWER, HIGH);
         g_stateMs = millis();
         g_activeSinceMs = g_stateMs;
@@ -404,11 +443,11 @@ void rdsClockLoop() {
 
     case RDS_STATE_DONE:
         // Erneut abgleichen, damit die Uhr bei dauerhaft wacher Lampe ohne WLAN nicht wegdriftet
-        if (attemptDue(true)) g_state = RDS_STATE_OFF;
+        if (s_manual || attemptDue(true)) g_state = RDS_STATE_OFF;
         break;
     case RDS_STATE_NO_SIGNAL:
         // Später erneut versuchen (Empfang kann sich ändern)
-        if (attemptDue(true)) g_state = RDS_STATE_OFF;
+        if (s_manual || attemptDue(true)) g_state = RDS_STATE_OFF;
         break;
     }
 }

@@ -8,6 +8,7 @@
 
 #include <Arduino.h>
 #include "types.h"
+#include "clock_sync.h"
 
 // Status für /get_status und /get_system_info (alle 250 ms aus loop() aktualisiert)
 struct StatusSnapshot {
@@ -15,7 +16,9 @@ struct StatusSnapshot {
     bool staActive;          // Heimnetz gerade an (Verbindung oder Aufbau)
     bool lastSyncOk;         // letzter Abgleich-Versuch erfolgreich
     long nextSyncInMs;       // Restzeit bis zum nächsten Abgleich; 0 = läuft gerade, -1 = kein Heimnetz
-    time_t ntpAt, rdsAt, tsfAt; // letzte Abgleiche je Quelle (Unix-Sekunden, 0 = noch nie)
+    time_t ntpAt, rdsAt, tsfAt, clientAt; // letzte Abgleiche je Quelle (Unix-Sekunden, 0 = noch nie)
+    ClockState clock;        // Bezug der Uhr, seit wann, geschätzte Abweichung
+    long rdsNextInS;         // nächster RDS-Versuch (siehe rdsNextAttemptInS)
 };
 
 // Merkt sich die Quellen (globaler Zustand aus main.cpp) und veröffentlicht sofort den ersten Stand.
