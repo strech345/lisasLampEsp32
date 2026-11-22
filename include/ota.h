@@ -1,11 +1,15 @@
 #ifndef OTA_H
 #define OTA_H
-// Update über die Weboberfläche (OTA): POST /update?target=firmware|fs mit der Datei als multipart-Upload
-// (firmware.bin bzw. littlefs.bin aus .pio/build/esp32c3/). Nur über den eigenen Hotspot (4.3.2.1) und
-// nur von der eigenen Seite (Origin passt zum Host). Nach Erfolg startet die Lampe neu; der Hotspot wird
-// danach automatisch wieder eingeschaltet (otaRestartStartsHotspot, Merker im NVS), damit gleich das zweite
-// Teil-Update folgen kann. Die Partitionstabelle (min_spiffs.csv) hat zwei App-Partitionen, die alte Firmware bleibt bis
-// zum erfolgreichen Abschluss aktiv. Eine neue Firmware läuft zuerst im Probelauf: Erst nach 60 s stabilem
+// Update über die Weboberfläche (OTA): POST /update mit dem Update-Paket als multipart-Upload
+// (.pio/build/esp32c3/lisas-lamp-update.bin aus ./build.sh all, siehe scripts/make_update.py). Das Paket
+// enthält Firmware und Oberfläche aus demselben Build; beide werden in einem Upload geschrieben und per MD5
+// geprüft, danach startet die Lampe einmal neu. Zum Debuggen gehen einzelne Teile weiter per
+// ?target=firmware|fs (firmware.bin bzw. littlefs.bin) — die Weboberfläche bietet nur das Paket an.
+// Nur über den eigenen Hotspot (4.3.2.1) und nur von der eigenen Seite (Origin passt zum Host). Nach Erfolg
+// wird der Hotspot nach dem Neustart automatisch wieder eingeschaltet (otaRestartStartsHotspot, Merker im NVS).
+// Die Partitionstabelle (min_spiffs.csv) hat zwei App-Partitionen, die alte Firmware bleibt bis
+// zum erfolgreichen Abschluss aktiv; scheitert im Paket das Dateisystem, bleibt die alte Firmware gewählt.
+// Eine neue Firmware läuft zuerst im Probelauf: Erst nach 60 s stabilem
 // Lauf (oder einem geordneten Neustart/Deep Sleep) wird sie bestätigt; stürzt sie vorher ab, startet der
 // Bootloader wieder die alte Version (Rollback, im Ereignisprotokoll „OTA: zurückgerollt“).
 

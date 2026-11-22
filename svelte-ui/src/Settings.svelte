@@ -528,11 +528,32 @@
     testBusy = false;
   }
 
-  // --- Update über die Weboberfläche (POST /update?target=firmware|fs, siehe src/ota.cpp) ---
-  let otaTarget = "firmware"; // "firmware" (firmware.bin) oder "fs" (littlefs.bin = Oberfläche)
+  // --- Update über die Weboberfläche (POST /update, siehe src/ota.cpp) ---
+  // Nur das Update-Paket (lisas-lamp-update.bin aus ./build.sh all): Firmware und Oberfläche aus demselben
+  // Build in einem Upload. Einzelne Teile (?target=firmware|fs) gehen nur noch per curl zum Debuggen.
   let otaFile = null;
+  let otaVersion = ""; // Build-Version aus dem Paketkopf
+  let otaFileError = ""; // gewählte Datei ist kein Update-Paket
   let otaProgress = -1; // -1 = kein Upload, sonst 0–100
   let otaStatus = "";   // "" | "done" | Fehlermeldung
+
+  // Prüft den Kopf der gewählten Datei (Kennung "LLU1", Version) — siehe scripts/make_update.py
+  async function handleOtaFile(event) {
+    otaFile = null;
+    otaVersion = "";
+    otaFileError = "";
+    otaStatus = "";
+    const file = event.target.files[0];
+    if (!file) return;
+    const head = new Uint8Array(await file.slice(0, 96).arrayBuffer());
+    const magic = String.fromCharCode(...head.slice(0, 4));
+    if (head.length < 96 || magic !== "LLU1") {
+      otaFileError = $t("set.ota.notPackage");
+      return;
+    }
+    otaVersion = new TextDecoder().decode(head.slice(76, 96)).replace(/\0+$/, "");
+    otaFile = file;
+  }
 
   // Lädt die gewählte Datei per XMLHttpRequest hoch (fetch kennt keinen Upload-Fortschritt)
   function handleOtaUpload() {
@@ -550,7 +571,7 @@
     const form = new FormData();
     form.append("file", otaFile, otaFile.name);
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", `/update?target=${otaTarget}`);
+    xhr.open("POST", "/update");
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) otaProgress = Math.round((100 * e.loaded) / e.total);
     };
@@ -1056,12 +1077,12 @@
 
         <section class="warnings-section group">
           <span class="sub-label">{$t("set.ota.title")}</span>
-          <select id="otaTarget" bind:value={otaTarget} disabled={otaProgress >= 0}>
-            <option value="firmware">{$t("set.ota.firmware")}</option>
-            <option value="fs">{$t("set.ota.fs")}</option>
-          </select>
-          <input type="file" accept=".bin" disabled={otaProgress >= 0}
-            on:change={(e) => { otaFile = e.target.files[0] || null; otaStatus = ""; }} />
+          <input type="file" accept=".bin" disabled={otaProgress >= 0} on:change={handleOtaFile} />
+          {#if otaVersion}
+            <small>{$t("set.ota.version", { v: otaVersion })}</small>
+          {:else if otaFileError}
+            <small class="test-result bad">{otaFileError}</small>
+          {/if}
           <button class="btn-small" type="button" disabled={!otaFile || otaProgress >= 0 || !$online}
             on:click={handleOtaUpload}>
             {otaProgress >= 0 ? $t("set.ota.progress", { p: otaProgress }) : $t("set.ota.start")}

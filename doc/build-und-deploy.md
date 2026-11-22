@@ -28,7 +28,7 @@ Node.js ≥ 20.11 mit npm.
 | Befehl | Wirkung |
 |---|---|
 | `./deploy.sh` | UI bauen, Firmware bauen, **Dateisystem und Firmware** aufspielen (Normalfall) |
-| `./build.sh all` | UI und Firmware bauen (ohne Aufspielen) |
+| `./build.sh all` | UI, Firmware und Update-Paket `lisas-lamp-update.bin` bauen (ohne Aufspielen) |
 | `./build.sh ui` | nur UI bauen → `data/app.js.gzip`, `data/index.html.gzip` |
 | `./build.sh firmware` | nur Firmware bauen |
 | `./build.sh upload` | nur Firmware aufspielen (UI/Dateisystem unverändert) |
@@ -71,23 +71,41 @@ Verdrahtung, Pinbelegung und Bedienung: [doc/testrig.md](testrig.md).
 
 ## Update ohne Kabel (OTA)
 
-Unter **Einstellungen → System → Update** lassen sich Firmware und Oberfläche über den Hotspot der Lampe
-einspielen (`src/ota.cpp`, `POST /update?target=firmware|fs`, multipart-Upload):
+Unter **Einstellungen → System → Update** werden Firmware und Oberfläche **immer zusammen** über den
+Hotspot der Lampe eingespielt (`src/ota.cpp`, `POST /update`, multipart-Upload):
 
-1. Bauen: `./build.sh all` (Firmware) und `pio run -e esp32c3 -t buildfs` (Dateisystem-Image).
+1. Bauen: `./build.sh all` — erzeugt neben Firmware und Dateisystem-Image das Update-Paket
+   `.pio/build/esp32c3/lisas-lamp-update.bin` (`scripts/make_update.py`).
 2. Mit dem Hotspot der Lampe verbinden, Weboberfläche öffnen.
-3. Erst **Firmware** (`.pio/build/esp32c3/firmware.bin`), dann **Oberfläche**
-   (`.pio/build/esp32c3/littlefs.bin`) hochladen. Nach jedem Teil startet die Lampe neu; der Hotspot geht
-   danach von selbst wieder an (Merker im RTC-Speicher).
+3. Das Paket hochladen. Die Oberfläche prüft vorher den Paketkopf und zeigt die Version an. Die Lampe
+   schreibt erst die Firmware, dann die Oberfläche, startet einmal neu, und der Hotspot geht danach von
+   selbst wieder an (Merker im NVS).
+
+**Paketaufbau:** 96 Byte Kopf (`LLU1`, Größe und MD5 beider Teile, Build-Version), dahinter `firmware.bin`
+und `littlefs.bin` aus demselben Build. Beide Teile werden per MD5 geprüft. Scheitert die Oberfläche, bleibt
+die alte Firmware gewählt.
+
+**Zum Debuggen** gehen einzelne Teile weiter, aber nur per curl, nicht über die Oberfläche:
+
+```bash
+curl -H "Origin: http://4.3.2.1" -F "file=@.pio/build/esp32c3/firmware.bin" "http://4.3.2.1/update?target=firmware"
+curl -H "Origin: http://4.3.2.1" -F "file=@.pio/build/esp32c3/littlefs.bin" "http://4.3.2.1/update?target=fs"
+```
+
+Danach meldet die Oberfläche in der Regel „verschiedene Builds“. Empfohlen bleibt das Paket bzw. per
+Kabel `./deploy.sh`.
 
 Sicherheit: nur über den Hotspot (lokale Adresse 4.3.2.1) und nur von der eigenen Seite (Origin = Host).
 Die Firmware landet in der jeweils anderen App-Partition (`min_spiffs.csv`: zwei OTA-Slots); ist der Upload
-unvollständig oder kaputt, bleibt die alte Firmware aktiv. Ein Dateisystem-Image, das mit `0xE9` beginnt
-(= Firmware), wird abgelehnt.
+unvollständig oder kaputt, bleibt die alte Firmware aktiv. Eine neue Firmware läuft zuerst im Probelauf
+und wird nach 60 s bestätigt; stürzt sie vorher ab, startet wieder die alte („OTA: zurückgerollt“). Ein
+einzelnes Dateisystem-Image, das mit `0xE9` beginnt (= Firmware), wird abgelehnt.
 
-**Version:** Firmware und Oberfläche tragen dieselbe Build-Version aus git (`scripts/version.py`,
-`vite.config.js`). Passt sie nicht zusammen (z. B. nur eines von beiden eingespielt), zeigt die UI beim
-Verbinden eine Warnung; beide Versionen stehen im Systemmonitor.
+**Version:** Firmware und Oberfläche tragen die Build-Version aus git (`git describe --dirty`,
+`scripts/version.py`, `vite.config.js`). Sie ändert sich mit jedem Commit. Wird nur eines von beiden neu
+gebaut und eingespielt (z. B. `pio run -t upload` nach einem Commit), zeigt die UI beim Verbinden die Warnung
+„verschiedene Builds“, auch wenn sich an der API nichts geändert hat. Beide Versionen stehen im
+Systemmonitor. Abhilfe: Paket oder `./deploy.sh`.
 
 ## Dateien in `data/`
 

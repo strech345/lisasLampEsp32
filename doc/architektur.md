@@ -175,7 +175,7 @@ POSTs ohne Nutzdaten senden `{}`.
 | `/get_wifi_scan` | GET | `{"status":"idle\|running\|done\|failed","networks":[{ssid,rssi,secure}]}`, stärkstes zuerst, max. 20 |
 | `/test_wifi` | POST | `{"slot":1\|2,"ssid":…,"password":…}` Verbindungstest; `******` = gespeichertes Passwort des Feldes |
 | `/get_wifi_test` | GET | `{"status":"idle\|running\|done","result":"ok\|wrong_password\|not_found\|timeout\|failed"}` |
-| `/update` | POST (multipart) | OTA: `?target=firmware` (firmware.bin) oder `?target=fs` (littlefs.bin); nur über den Hotspot, Origin muss passen; danach Neustart, Hotspot bleibt an (siehe [build-und-deploy.md](build-und-deploy.md)) |
+| `/update` | POST (multipart) | OTA: ohne Parameter das Update-Paket (`lisas-lamp-update.bin`, Firmware + Oberfläche, MD5-geprüft); zum Debuggen einzeln `?target=firmware` (firmware.bin) oder `?target=fs` (littlefs.bin). Nur über den Hotspot, Origin muss passen; danach Neustart, Hotspot bleibt an (siehe [build-und-deploy.md](build-und-deploy.md)) |
 | `/restart`, `/factory_reset` | POST | Neustart bzw. Werksreset (verzögert) |
 
 Der Webserver ist ohne Login erreichbar; Schutz bietet das Hotspot-Passwort. Damit das auch während des

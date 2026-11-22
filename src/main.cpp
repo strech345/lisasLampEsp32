@@ -119,7 +119,7 @@ void setup() {
     // Beim Start nur das Heim-WLAN (Uhrzeit per NTP), kein Hotspot — den schaltet nur ein langer
     // Druck auf den Drehknopf dazu. Ohne eingetragenes Heim-WLAN bleibt das WLAN aus.
     startWifi(false);
-    // Neustart nach einem OTA-Update: Hotspot gleich wieder an, damit das zweite Teil-Update folgen kann
+    // Neustart nach einem OTA-Update: Hotspot gleich wieder an (Ergebnis prüfen, ggf. weiteres Update)
     if(otaRestartStartsHotspot())
         startWifi(true);
 

@@ -116,6 +116,7 @@ const PATTERNS = [
   [/^TSF: time set, (\d+) APs \+-(\d+)ms$/, "TSF: Zeit gesetzt, $1 APs ±$2ms"],
   [/^TSF: time set, (\d+) APs gen (\d+) \+-(\d+)ms$/, (m) => `TSF: Zeit gesetzt, ${m[1]} APs ${m[2] === "0" ? "(NTP-Bezug)" : `(abgeleitet, Stufe ${m[2]})`} max. ±${m[3]}ms`],
   [/^RDS: time set ([\d.]+)MHz$/, "RDS: Zeit gesetzt $1MHz"],
+  [/^OTA package (.*)$/, "OTA-Paket $1"],
 ];
 
 // Übersetzt eine Firmware-Meldung ins Deutsche; unbekannte Meldungen kommen unverändert zurück

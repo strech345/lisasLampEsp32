@@ -11,7 +11,7 @@ export default {
   "status.rds.off": "off",
   // --- App / Verbindung ---
   "app.connLost": "Lost connection to the lamp – inputs are locked.",
-  "app.versionMismatch": "Web interface ({ui}) and firmware ({fw}) do not match – please update both (./deploy.sh or Settings → System → Update).",
+  "app.versionMismatch": "Web interface ({ui}) and firmware ({fw}) come from different builds – please install the update package (Settings → System → Update or ./deploy.sh).",
   "api.noConn": "Cannot reach the lamp ({msg})",
 
   // --- Hauptseite ---
@@ -289,11 +289,11 @@ export default {
   "set.sys.factory": "Factory reset",
   "set.sys.resetting": "Resetting…",
   "set.ota.title": "Update",
-  "set.ota.firmware": "Firmware (firmware.bin)",
-  "set.ota.fs": "Web interface (littlefs.bin)",
   "set.ota.start": "Upload",
   "set.ota.progress": "Uploading… {p} %",
   "set.ota.done": "Update done – the lamp restarts, the hotspot stays on. The page reloads shortly.",
   "set.ota.failed": "Update failed: {msg}",
-  "set.ota.hint": "Files from .pio/build/esp32c3/ (after ./build.sh all or pio run -t buildfs). Firmware first, then the web interface – the lamp restarts in between. Only via the lamp's hotspot.",
+  "set.ota.version": "Update package, version {v}",
+  "set.ota.notPackage": "This is not an update package – please choose lisas-lamp-update.bin.",
+  "set.ota.hint": "Update package lisas-lamp-update.bin from .pio/build/esp32c3/ (after ./build.sh all). It contains firmware and web interface – both are installed together, then the lamp restarts once. Only via the lamp's hotspot.",
 };

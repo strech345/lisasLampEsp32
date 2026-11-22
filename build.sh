@@ -1,6 +1,8 @@
 #!/bin/bash
 
 # Build-Skript für Lisas Lampe (ESP32) mit Svelte-UI: ui | firmware | upload | all | dev | clean
+# `all` baut zusätzlich das Update-Paket .pio/build/esp32c3/lisas-lamp-update.bin (Firmware + Oberfläche
+# aus einem Build, für Einstellungen → System → Update).
 
 # PlatformIO-Binary: bevorzugt die Standard-Installation, sonst `pio` aus dem PATH
 PIO="${HOME}/.platformio/penv/bin/pio"
@@ -80,6 +82,18 @@ upload_firmware() {
     echo "✅ Firmware upload complete!"
 }
 
+# Baut das Dateisystem-Image und packt es mit der Firmware zum Update-Paket (scripts/make_update.py).
+# Die Version ist dieselbe wie in Firmware und UI (git describe), solange dazwischen nichts committet wurde.
+build_package() {
+    echo "📦 Building update package..."
+    require_pio
+    "$PIO" run -e esp32c3 -t buildfs
+    local version
+    version="$(git describe --always --dirty --tags 2>/dev/null || echo unknown)"
+    python3 scripts/make_update.py .pio/build/esp32c3/firmware.bin .pio/build/esp32c3/littlefs.bin \
+        .pio/build/esp32c3/lisas-lamp-update.bin "$version"
+}
+
 # Function to show file system contents
 show_data_files() {
     echo "📋 Files in data/ directory:"
@@ -115,6 +129,7 @@ case "${1:-all}" in
         show_data_files
         echo ""
         build_firmware
+        build_package
         ;;
     "dev")
         build_ui
@@ -142,7 +157,7 @@ case "${1:-all}" in
         echo "  ui        - Build only the Svelte UI and compress for ESP32"
         echo "  firmware  - Build only the ESP32 firmware"  
         echo "  upload    - Upload firmware to ESP32"
-        echo "  all       - Build both UI and firmware (default)"
+        echo "  all       - Build UI, firmware and the update package (default)"
         echo "  dev       - Start development server for UI"
         echo "  clean     - Clean all build artifacts"
         echo ""

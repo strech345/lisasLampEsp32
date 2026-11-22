@@ -1,6 +1,8 @@
 // Update über die Weboberfläche (OTA) — Implementierung (siehe ota.h)
 // Der Upload läuft im async_tcp-Task und schreibt Stück für Stück mit Update.write() in die freie
 // App-Partition bzw. die Dateisystem-Partition. loop() wird nur für den Neustart beauftragt.
+// Normalfall ist das Update-Paket (scripts/make_update.py): Kopf + firmware.bin + littlefs.bin in einem
+// Upload, beide Teile per MD5 geprüft. Einzelne Teile (?target=firmware|fs) gibt es nur noch zum Debuggen.
 // Rückfall: Eine neue Firmware startet im Probelauf (ESP_OTA_IMG_PENDING_VERIFY) und wird erst nach einer
 // stabilen Phase bestätigt. Startet sie vorher neu (Absturz, Watchdog), nimmt der Bootloader die alte Version.
 // Merker über den Neustart hinweg liegen im NVS, nicht im RTC_NOINIT-Speicher: Alte und neue Firmware
@@ -39,10 +41,31 @@ static void setNvsFlag(const char* key, bool value) {
     p.end();
 }
 
+// Kopf des Update-Pakets (96 Bytes, Little Endian), dahinter firmware.bin und littlefs.bin.
+// Muss zu scripts/make_update.py passen.
+#define OTA_PACKAGE_MAGIC "LLU1"
+struct __attribute__((packed)) PackageHeader {
+    char magic[4];      // "LLU1"
+    uint32_t fwSize;    // Länge von firmware.bin
+    uint32_t fsSize;    // Länge von littlefs.bin
+    char fwMd5[32];     // MD5 als Hex (ohne Nullbyte)
+    char fsMd5[32];
+    char version[20];   // Build-Version (git describe), mit Nullbytes aufgefüllt
+};
+static_assert(sizeof(PackageHeader) == 96, "Paketkopf muss 96 Bytes haben");
+
+// Abschnitt beim Lesen eines Pakets
+enum PackagePhase : uint8_t { PHASE_HEADER, PHASE_FW, PHASE_FS, PHASE_DONE };
+
 // Zustand eines Uploads (in request->_tempObject, die Bibliothek gibt ihn mit free() frei)
 struct OtaState {
     bool owner;      // dieser Request schreibt gerade (nur einer gleichzeitig)
     bool failed;
+    bool package;    // Update-Paket (sonst einzelner Teil zum Debuggen)
+    PackagePhase phase;
+    uint8_t headerLen;        // bisher empfangene Bytes des Kopfs
+    uint32_t partDone;        // geschriebene Bytes des aktuellen Teils
+    PackageHeader header;
     char error[80];
 };
 
@@ -53,6 +76,9 @@ static volatile unsigned long s_lastChunkMs = 0; // letztes empfangenes Stück (
 // LittleFS benutzt nur der async_tcp-Task (Datei-Routen, Systemmonitor) — derselbe Task wie der Upload,
 // daher kein gleichzeitiger Zugriff beim Aus- und Einhängen.
 static volatile bool s_fsUnmounted = false;
+// Paket: Firmware fertig geschrieben und schon als Boot-Partition eingetragen, Dateisystem steht noch aus.
+// Global (nicht im Request-Zustand), damit auch ein neuer Upload nach einem abgerissenen das zurücknimmt.
+static volatile bool s_bootSwitched = false;
 
 bool fsAvailable() {
     return !s_fsUnmounted;
@@ -139,6 +165,100 @@ static void fail(OtaState* st, const char* msg) {
     }
 }
 
+// Räumt nach einem gescheiterten oder abgebrochenen Upload auf: Update abbrechen, eine im Paket schon
+// geschriebene Firmware wieder abwählen (die laufende bleibt Boot-Partition), Dateisystem einhängen
+static void cleanUp() {
+    if(Update.isRunning())
+        Update.abort();
+    if(s_bootSwitched) {
+        esp_ota_set_boot_partition(esp_ota_get_running_partition());
+        s_bootSwitched = false;
+    }
+    s_busy = false;
+    remountFs(); // Partition evtl. halb beschrieben — einhängen klappt dann nicht, die Lampe läuft trotzdem
+}
+
+// Startet einen Teil des Pakets mit bekannter Größe und erwarteter MD5 (Update.end() prüft sie)
+static bool beginPackagePart(OtaState* st, bool fs) {
+    if(fs) {
+        LittleFS.end(); // nicht eingehängt lassen, während die Partition überschrieben wird
+        s_fsUnmounted = true;
+    }
+    if(!Update.begin(fs ? st->header.fsSize : st->header.fwSize, fs ? U_SPIFFS : U_FLASH)) {
+        fail(st, Update.errorString());
+        return false;
+    }
+    char md5[33];
+    memcpy(md5, fs ? st->header.fsMd5 : st->header.fwMd5, 32);
+    md5[32] = '\0';
+    if(!Update.setMD5(md5)) {
+        fail(st, "Paket: Prüfsumme ungültig.");
+        return false;
+    }
+    st->partDone = 0;
+    return true;
+}
+
+// Verarbeitet ein Stück des Update-Pakets: erst den Kopf sammeln, dann Firmware, dann Dateisystem
+// schreiben. Ein Stück kann über die Grenze zweier Abschnitte reichen, daher die Schleife.
+static void writePackage(OtaState* st, uint8_t* data, size_t len) {
+    while(len > 0 && !st->failed) {
+        if(st->phase == PHASE_HEADER) {
+            size_t n = min(len, sizeof(PackageHeader) - st->headerLen);
+            memcpy((uint8_t*)&st->header + st->headerLen, data, n);
+            st->headerLen += n;
+            data += n;
+            len -= n;
+            if(st->headerLen < sizeof(PackageHeader))
+                return;
+            if(memcmp(st->header.magic, OTA_PACKAGE_MAGIC, 4) != 0) {
+                fail(st, "Kein Update-Paket (lisas-lamp-update.bin).");
+                return;
+            }
+            if(st->header.fwSize == 0 || st->header.fsSize == 0) {
+                fail(st, "Paket unvollständig (Teil fehlt).");
+                return;
+            }
+            st->header.version[sizeof(st->header.version) - 1] = '\0';
+            char msg[52];
+            snprintf(msg, sizeof(msg), "OTA package %.19s", st->header.version);
+            logEvent(msg);
+            serialPrint(msg);
+            if(!beginPackagePart(st, false))
+                return;
+            st->phase = PHASE_FW;
+        } else if(st->phase == PHASE_FW || st->phase == PHASE_FS) {
+            uint32_t size = st->phase == PHASE_FW ? st->header.fwSize : st->header.fsSize;
+            size_t n = min(len, (size_t)(size - st->partDone));
+            if(Update.write(data, n) != n) {
+                fail(st, Update.errorString());
+                return;
+            }
+            st->partDone += n;
+            data += n;
+            len -= n;
+            if(st->partDone < size)
+                continue;
+            if(!Update.end()) { // prüft Größe und MD5; bei der Firmware auch das Image, dann Boot-Partition
+                fail(st, Update.errorString());
+                return;
+            }
+            if(st->phase == PHASE_FW) {
+                s_bootSwitched = true;
+                if(!beginPackagePart(st, true))
+                    return;
+                st->phase = PHASE_FS;
+            } else {
+                st->phase = PHASE_DONE;
+                s_bootSwitched = false; // beide Teile fertig → neue Firmware bleibt Boot-Partition
+            }
+        } else {
+            fail(st, "Paket länger als angegeben.");
+            return;
+        }
+    }
+}
+
 // Upload-Stück (läuft im async_tcp-Task)
 static void handleUpload(AsyncWebServerRequest* request, const String& filename, size_t index, uint8_t* data,
                          size_t len, bool final) {
@@ -160,31 +280,39 @@ static void handleUpload(AsyncWebServerRequest* request, const String& filename,
             fail(st, "Es läuft schon ein Update.");
             return;
         }
-        s_busy = false; // ggf. Rest eines abgerissenen Uploads (Verbindung weg, handleDone nie aufgerufen)
-        remountFs();    // dito, falls dieser Rest ein Oberflächen-Update war
-        bool fs = request->hasParam("target") && request->getParam("target")->value() == "fs";
-        // Dateisystem-Image darf keine Firmware sein (Firmware beginnt mit 0xE9; die App-Partition prüft das selbst)
-        if(fs && len > 0 && data[0] == 0xE9) {
-            fail(st, "Das ist eine Firmware-Datei, kein Dateisystem-Image.");
+        cleanUp(); // ggf. Rest eines abgerissenen Uploads (Verbindung weg, handleDone nie aufgerufen)
+        // Ohne target: Update-Paket (Normalfall, Weboberfläche). target=firmware|fs: einzelner Teil (Debuggen)
+        String target = request->hasParam("target") ? request->getParam("target")->value() : String();
+        bool fs = target == "fs";
+        if(target.isEmpty()) {
+            st->package = true;
+            st->phase = PHASE_HEADER;
+        } else if(!fs && target != "firmware") {
+            fail(st, "Unbekanntes Update-Ziel.");
             return;
-        }
-        if(Update.isRunning())
-            Update.abort(); // Rest eines abgebrochenen Uploads
-        if(fs) {
-            LittleFS.end(); // nicht eingehängt lassen, während die Partition überschrieben wird
-            s_fsUnmounted = true;
-        }
-        if(!Update.begin(UPDATE_SIZE_UNKNOWN, fs ? U_SPIFFS : U_FLASH)) {
-            fail(st, Update.errorString());
-            remountFs();
-            return;
+        } else {
+            // Dateisystem-Image darf keine Firmware sein (Firmware beginnt mit 0xE9; die App-Partition prüft das selbst)
+            if(fs && len > 0 && data[0] == 0xE9) {
+                fail(st, "Das ist eine Firmware-Datei, kein Dateisystem-Image.");
+                return;
+            }
+            if(fs) {
+                LittleFS.end(); // nicht eingehängt lassen, während die Partition überschrieben wird
+                s_fsUnmounted = true;
+            }
+            if(!Update.begin(UPDATE_SIZE_UNKNOWN, fs ? U_SPIFFS : U_FLASH)) {
+                fail(st, Update.errorString());
+                remountFs();
+                return;
+            }
         }
         s_busy = true;
         s_lastChunkMs = millis();
         st->owner = true;
         noteWebActivity();
         char msg[52];
-        snprintf(msg, sizeof(msg), "OTA start: %s %.30s", fs ? "fs" : "fw", filename.c_str());
+        snprintf(msg, sizeof(msg), "OTA start: %s %.30s", st->package ? "pkg" : (fs ? "fs" : "fw"),
+                 filename.c_str());
         logEvent(msg);
         serialPrint(msg);
     }
@@ -192,22 +320,23 @@ static void handleUpload(AsyncWebServerRequest* request, const String& filename,
     if(st == nullptr || !st->owner || st->failed)
         return;
     s_lastChunkMs = millis();
-    if(len > 0 && Update.write(data, len) != len) {
+    if(st->package) {
+        writePackage(st, data, len);
+        if(!st->failed && final && st->phase != PHASE_DONE)
+            fail(st, "Paket unvollständig.");
+    } else if(len > 0 && Update.write(data, len) != len) {
         fail(st, Update.errorString());
-        Update.abort();
-        s_busy = false;
-        remountFs(); // Partition halb beschrieben — einhängen klappt evtl. nicht, die Lampe läuft trotzdem
+    } else if(final && !Update.end(true)) {
+        fail(st, Update.errorString());
+    }
+    if(st->failed) {
+        cleanUp();
         return;
     }
     if(index % (64 * 1024) < len)
         noteWebActivity(); // langer Upload: Hotspot-Laufzeit nicht ablaufen lassen
-    if(final) {
-        if(!Update.end(true)) {
-            fail(st, Update.errorString());
-            remountFs();
-        }
+    if(final)
         s_busy = false;
-    }
 }
 
 // Upload fertig (oder abgelehnt): Antwort senden, bei Erfolg Neustart beauftragen
@@ -218,9 +347,7 @@ static void handleDone(AsyncWebServerRequest* request) {
         return;
     }
     if(st->owner && s_busy) { // Verbindung vor dem letzten Stück abgerissen
-        Update.abort();
-        s_busy = false;
-        remountFs();
+        cleanUp();
         fail(st, "Upload unvollständig.");
     }
     if(st->failed) {

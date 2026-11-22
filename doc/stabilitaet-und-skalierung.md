@@ -649,7 +649,7 @@ Ins Ereignisprotokoll: „OTA: neue Firmware bestätigt“ bzw. nach Rückfall �
 
 > **Erledigt:** `verifyRollbackLater()` liefert true (`src/ota.cpp`). `otaBootCheck()` erkennt beim Start den
 > Probelauf („OTA: neue Firmware im Probelauf“), `otaLoop()` bestätigt nach 60 s („OTA: Firmware bestätigt“).
-> Vor geordnetem Neustart (z. B. zweites Teil-Update) und vor Deep Sleep wird sofort bestätigt
+> Vor geordnetem Neustart (z. B. ein weiteres Update) und vor Deep Sleep wird sofort bestätigt
 > (`otaBeforeRestart()` / `otaConfirmIfPending()`), sonst würde genau dieser Neustart zurückrollen. Die
 > Merker „Probelauf läuft“ und „Hotspot nach Neustart“ liegen im NVS (Namensraum `ota`): Im Test lag der
 > zunächst verwendete `RTC_NOINIT`-Merker in der neuen Firmware an anderer Adresse und wurde beim Start von
@@ -772,6 +772,25 @@ Das TODO fordert Versionsfeld + Migration, die Entscheidung lautet „Reset beim
   Text wird im Grenzfall nur abgeschnitten.
 - `src/rtc_crystal.cpp`: Mit aktiviertem Quarz wird er bei **jedem** Aufwachen neu geprüft (≈ 0,3 s wach,
   Licht kommt trotzdem sofort) — unkritisch, könnte nach Deep Sleep entfallen.
+
+### 38. 🟢 Versionswarnung „passen nicht zusammen“, obwohl nichts aktualisiert wurde
+
+**Stellen:** `svelte-ui/src/stores/systemStore.js` (`loadLampName`), `scripts/version.py`, `svelte-ui/vite.config.js`
+
+**Problem:** Die Version ist `git describe --dirty` zum Bauzeitpunkt. Wird nur die Firmware neu gebaut und
+aufgespielt (so geschehen bei den OTA-Tests: Firmware `a197314-dirty`, Oberfläche noch `b59fbc5`), meldet die
+UI zu Recht „verschiedene Builds“ — auch wenn sich an der API nichts geändert hat. Ursache war das getrennte
+Einspielen, das die Weboberfläche bisher sogar als Normalweg anbot (erst Firmware, dann Oberfläche).
+
+> **Erledigt:** Update-Paket `lisas-lamp-update.bin` (`scripts/make_update.py`, von `./build.sh all` gebaut):
+> 96-Byte-Kopf (`LLU1`, Größen, MD5 beider Teile, Version), dahinter `firmware.bin` und `littlefs.bin` aus
+> demselben Build. Die Weboberfläche bietet nur noch dieses Paket an und prüft den Kopf schon vor dem
+> Hochladen. `POST /update` ohne Parameter erwartet das Paket; die Firmware schreibt erst die Firmware, dann
+> das Dateisystem, beide mit MD5-Prüfung. Scheitert das Dateisystem, wird die laufende Firmware wieder als
+> Boot-Partition eingetragen. Einzelteile (`?target=firmware|fs`) gibt es nur noch per curl zum Debuggen.
+> **Am Gerät geprüft:** firmware.bin ohne Ziel → abgelehnt; abgeschnittenes Paket → „Paket unvollständig“;
+> falsche Oberflächen-Prüfsumme → „MD5 Check Failed“, kein Probelauf; gutes Paket → Neustart, Probelauf,
+> Hotspot wieder da, Firmware und UI mit gleicher Version, nach 60 s bestätigt.
 
 ### 39. 🟠 Hotspot geht mitten im Upload aus
 

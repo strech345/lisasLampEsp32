@@ -11,7 +11,7 @@ export default {
   "status.rds.off": "aus",
   // --- App / Verbindung ---
   "app.connLost": "Verbindung zur Lampe verloren – Eingaben sind gesperrt.",
-  "app.versionMismatch": "Oberfläche ({ui}) und Firmware ({fw}) passen nicht zusammen – bitte beide aktualisieren (./deploy.sh oder Einstellungen → System → Update).",
+  "app.versionMismatch": "Oberfläche ({ui}) und Firmware ({fw}) stammen aus verschiedenen Builds – bitte das Update-Paket einspielen (Einstellungen → System → Update oder ./deploy.sh).",
   "api.noConn": "Keine Verbindung zur Lampe ({msg})",
 
   // --- Hauptseite ---
@@ -289,11 +289,11 @@ export default {
   "set.sys.factory": "Werkseinstellungen",
   "set.sys.resetting": "Wird zurückgesetzt…",
   "set.ota.title": "Update",
-  "set.ota.firmware": "Firmware (firmware.bin)",
-  "set.ota.fs": "Oberfläche (littlefs.bin)",
   "set.ota.start": "Hochladen",
   "set.ota.progress": "Lade hoch… {p} %",
   "set.ota.done": "Update fertig – die Lampe startet neu, der Hotspot bleibt an. Die Seite lädt gleich neu.",
   "set.ota.failed": "Update fehlgeschlagen: {msg}",
-  "set.ota.hint": "Dateien aus .pio/build/esp32c3/ (nach ./build.sh all bzw. pio run -t buildfs). Erst die Firmware, dann die Oberfläche – dazwischen startet die Lampe neu. Nur über den Hotspot der Lampe.",
+  "set.ota.version": "Update-Paket, Version {v}",
+  "set.ota.notPackage": "Das ist kein Update-Paket – bitte lisas-lamp-update.bin wählen.",
+  "set.ota.hint": "Update-Paket lisas-lamp-update.bin aus .pio/build/esp32c3/ (nach ./build.sh all). Es enthält Firmware und Oberfläche – beide werden zusammen eingespielt, danach startet die Lampe einmal neu. Nur über den Hotspot der Lampe.",
 };
