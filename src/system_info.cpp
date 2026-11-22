@@ -7,6 +7,7 @@
 #include <esp_system.h>
 #include <esp_wifi.h>
 #include <esp_netif.h>
+#include <soc/rtc.h> // rtc_clk_cal, rtc_clk_slow_src_get (RTC-Takt)
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <freertos/semphr.h>
@@ -69,6 +70,7 @@ struct DriverValues {
     uint8_t apCount = 0;
     ApClient ap[ESP_WIFI_MAX_CONN_NUM];
     float tempC = 0;
+    float rtcHz = 0;  // gemessener RTC-Takt (Hz), 0 = Messung fehlgeschlagen
 };
 static DriverValues s_cache;
 static StaticSemaphore_t s_cacheMutexBuf;
@@ -102,16 +104,44 @@ static void readApClients(DriverValues& v) {
     v.apCount = n;
 }
 
+// Misst den aktuellen RTC-Takt (Quarz oder RC-Oszillator) gegen den 40-MHz-Hauptquarz: 256 Takte,
+// ≈ 8 ms beim 32-kHz-Quarz, ≈ 2 ms beim RC-Oszillator; Auflösung ≈ 3 ppm. 0 bei Zeitüberschreitung.
+// Nur aus loop() aufrufen (nutzt die Kalibrier-Einheit des Timers, nicht nebenläufig).
+static float measureRtcHz() {
+    const uint32_t cal = rtc_clk_cal(RTC_CAL_RTC_MUX, 256); // Periode in µs × 2^19
+    return cal ? (float)(1000000.0 * (1 << 19) / cal) : 0.0f;
+}
+
+// Zeitpunkt (millis) der letzten Abfrage von /get_system_info; aus dem Webserver-Task geschrieben
+// (32-Bit-Zugriff, atomar). 0 = noch nie abgefragt.
+static volatile unsigned long s_lastRequestMs = 0;
+// Solange misst systemInfoLoop() nach der letzten Abfrage weiter (Systemmonitor fragt alle 5 s)
+#define SYSTEM_INFO_ACTIVE_MS 15000
+// Messabstand, solange der Systemmonitor offen ist
+#define SYSTEM_INFO_INTERVAL_MS 2000
+// Zeitpunkt (millis) der letzten Messung; 0 = noch keine
+static volatile unsigned long s_cacheAtMs = 0;
+
 void systemInfoLoop() {
-    static unsigned long lastMs = 0;
-    if(!isTimeForAction(&lastMs, 2000))
+    // Nur messen, solange jemand den Systemmonitor offen hat (sonst braucht die Werte niemand).
+    // Erst den Stempel lesen, dann millis() (siehe checkWifiStop): sonst könnte die Differenz negativ werden.
+    const unsigned long lastRequest = s_lastRequestMs;
+    if(lastRequest == 0 || millis() - lastRequest >= SYSTEM_INFO_ACTIVE_MS)
         return;
+    static unsigned long lastMs = 0;
+    // Erste Abfrage nach einer Pause: sofort messen, sonst im festen Abstand
+    const bool stale = s_cacheAtMs == 0 || millis() - s_cacheAtMs >= SYSTEM_INFO_ACTIVE_MS;
+    if(!stale && !isTimeForAction(&lastMs, SYSTEM_INFO_INTERVAL_MS))
+        return;
+    lastMs = millis();
     DriverValues v;
     v.rssi = (WiFi.status() == WL_CONNECTED) ? WiFi.RSSI() : 0; // nur als Client sinnvoll
     readApClients(v);
     v.tempC = temperatureRead();
+    v.rtcHz = measureRtcHz();
     xSemaphoreTake(s_cacheMutex, portMAX_DELAY);
     s_cache = v;
+    s_cacheAtMs = millis() | 1; // nie 0 (= noch keine Messung)
     xSemaphoreGive(s_cacheMutex);
 }
 
@@ -140,6 +170,23 @@ const char* resetReasonName() {
     return resetReasonToString(esp_reset_reason());
 }
 
+// Ereignistyp (Ev::RESET_*) zum Grund des letzten Neustarts, für das Ereignisprotokoll
+Ev resetReasonEvent() {
+    switch(esp_reset_reason()) {
+    case ESP_RST_POWERON: return Ev::RESET_POWERON;
+    case ESP_RST_SW: return Ev::RESET_SOFTWARE;
+    case ESP_RST_PANIC: return Ev::RESET_PANIC;
+    case ESP_RST_INT_WDT: return Ev::RESET_INT_WDT;
+    case ESP_RST_TASK_WDT: return Ev::RESET_TASK_WDT;
+    case ESP_RST_WDT: return Ev::RESET_WDT;
+    case ESP_RST_BROWNOUT: return Ev::RESET_BROWNOUT;
+    case ESP_RST_DEEPSLEEP: return Ev::RESET_DEEPSLEEP;
+    case ESP_RST_EXT: return Ev::RESET_EXT;
+    case ESP_RST_USB: return Ev::RESET_USB;
+    default: return Ev::RESET_UNKNOWN;
+    }
+}
+
 String getSystemInfoJson(IPAddress requesterIp) {
     // Ändert sich zur Laufzeit nicht: einmal ermitteln (getSketchSize liest sonst den Flash)
     static bool staticReady = false;
@@ -153,12 +200,18 @@ String getSystemInfoJson(IPAddress requesterIp) {
         staticReady = true;
     }
 
-    // Treiberwerte nur aus dem Zwischenspeicher (hier läuft der Webserver-Task, nicht loop())
+    // Treiberwerte nur aus dem Zwischenspeicher (hier läuft der Webserver-Task, nicht loop()).
+    // Die Abfrage weckt die Messung in systemInfoLoop(); war sie lange nicht nötig, ist der Speicher veraltet
+    // → "fresh": false, die Oberfläche fragt dann kurz darauf erneut.
+    s_lastRequestMs = millis() | 1;
     xSemaphoreTake(s_cacheMutex, portMAX_DELAY);
     const DriverValues v = s_cache;
+    const unsigned long cacheAt = s_cacheAtMs;
     xSemaphoreGive(s_cacheMutex);
+    const bool fresh = cacheAt != 0 && millis() - cacheAt < SYSTEM_INFO_ACTIVE_MS;
 
     JsonDocument doc;
+    doc["fresh"] = fresh; // false: rssi/apClients/tempC/rtcHz stammen von früher (oder fehlen)
     doc["uptimeMs"] = millis();
     doc["cpuLoad"] = measureCpuLoad();
     doc["cpuMhz"] = getCpuFrequencyMhz(); // aktueller Takt (platformio.ini: board_build.f_cpu)
@@ -175,6 +228,10 @@ String getSystemInfoJson(IPAddress requesterIp) {
     doc["rssi"] = v.rssi;
     fillApClients(doc["apClients"].to<JsonArray>(), v, requesterIp);
     doc["tempC"] = round1(v.tempC);
+    // RTC-Takt (läuft auch im Deep Sleep): Quelle, Nennfrequenz und gemessene Frequenz (systemInfoLoop)
+    doc["rtcSrc"] = rtc_clk_slow_src_get() == SOC_RTC_SLOW_CLK_SRC_XTAL32K ? "xtal" : "rc";
+    doc["rtcNomHz"] = rtc_clk_slow_freq_get_hz();
+    doc["rtcHz"] = round1(v.rtcHz);
     doc["resetReason"] = resetReason;
     doc["fwVersion"] = FW_VERSION;
     doc["wifiMsgDropped"] = wifiMsgDropped(); // verworfene WLAN-Nachrichten (Queue voll), sollte 0 sein

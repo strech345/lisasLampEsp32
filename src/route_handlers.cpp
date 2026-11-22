@@ -358,6 +358,15 @@ static void handleGetRtcCrystal(AsyncWebServerRequest* request, const String&) {
     request->send(200, "application/json", getRtcCrystalStatusJson());
 }
 
+// POST /search_rtc_crystal: Quarz-Suche starten (Ergebnis über GET /get_rtc_crystal, searching=false wenn fertig)
+static void handleSearchRtcCrystal(AsyncWebServerRequest* request, const String&) {
+    if(!requestRtcCrystalSearch()) {
+        sendError(request, 409, "Quarz ist bereits aktiv.");
+        return;
+    }
+    request->send(200, "application/json", "{\"status\":\"ok\"}");
+}
+
 // POST /trigger_wifi_scan: WLAN-Suche starten (Ergebnis über GET /get_wifi_scan abholen)
 static void handleTriggerWifiScan(AsyncWebServerRequest* request, const String&) {
     if(!requestWifiScan()) {
@@ -430,6 +439,7 @@ std::vector<Route> initRouteHandlers(GenericStateUpdateCallback stateCallback) {
             {"/get_tsf_fallback", HTTP_GET, handleGetTsfFallback},
             {"/get_rds_clock", HTTP_GET, handleGetRdsClock},
             {"/get_rtc_crystal", HTTP_GET, handleGetRtcCrystal},
+            {"/search_rtc_crystal", HTTP_POST, handleSearchRtcCrystal},
             {"/trigger_ntp_sync", HTTP_POST, handleTriggerNtpSync},
             {"/trigger_rds_sync", HTTP_POST, handleTriggerRdsSync},
             {"/set_time", HTTP_POST, handleSetTime},

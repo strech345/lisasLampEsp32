@@ -37,7 +37,7 @@ Stromversorgung der Peripherie:
 
 | GPIO | Konstante (`pins.h`) | Funktion | Modul | Richtung | Anmerkungen |
 |-----:|---|---|---|:---:|---|
-| 0 | — | XTAL_32K_P | RTC-Quarz (optional) | — | fest im Chip; Anlauf-Pulse beim Aktivieren |
+| 0 | — | XTAL_32K_P | RTC-Quarz (optional) | — | fest im Chip; Anlauf-Pulse bei Suche/Aktivierung |
 | 1 | — | XTAL_32K_N | RTC-Quarz (optional) | — | fest im Chip; nichts anderes anschließen |
 | 2 | `PIN_ENCODER_DT` | Encoder DT | KY-040 | IN | interner Pullup (Modul hat eigene Pullups) |
 | 3 | `PIN_ENCODER_SW` | Encoder-Taster | KY-040 | IN | gedrückt = LOW; Pullup + Pad-Hold im Deep Sleep → **Wakeup** |
@@ -51,7 +51,7 @@ Stromversorgung der Peripherie:
 | 18 | — | USB D− | USB-JTAG | BIDIR | Aufspielen + USB-Log; im Deep Sleep abgeschaltet · **Reserve-Pin**, siehe unten |
 | 19 | — | USB D+ | USB-JTAG | BIDIR | Aufspielen + USB-Log; im Deep Sleep abgeschaltet · **Reserve-Pin**, siehe unten |
 | 20 | — | RX0 | UART0 | IN | frei |
-| 21 | — | TX0 | UART0 | OUT | serielles Log (115200 Baud, z. B. FTDI-Adapter); alternativ USB, Einstellungen → Debug |
+| 21 | — | TX0 | UART0 | OUT | serielles Log (115200 Baud), mitgelesen vom Test-Adapter (C6 GPIO18, [testrig.md](testrig.md)); alternativ USB, Einstellungen → System |
 | 12–17 | — | Flash-SPI | internes Flash | — | reserviert, nie als GPIO verwenden |
 
 **Deep-Sleep-Wakeup** funktioniert nur an RTC-fähigen GPIOs (0–5). `PIN_ENCODER_SW` und `PIN_ENCODER_CLK`
@@ -122,8 +122,26 @@ nicht geändert. Der Systemmonitor zeigt ihn unter **System → CPU-Takt** (`cpu
 | Interner RC-Oszillator | ca. 1–2 % (bei 5 h Deep Sleep einige Minuten) |
 | Externer 32k-Quarz | ca. 20–100 ppm (wenige Sekunden pro Tag) |
 
-`src/rtc_crystal.cpp` prüft bei **jedem Einschalten** (nicht nach Deep Sleep) per `rtc_clk_cal()`, ob ein
-Quarz schwingt (32.000–33.000 Hz) — auch wenn er deaktiviert ist. Ohne erkannten Quarz ist der Schalter
-in der Weboberfläche gesperrt; ist er aktiviert, aber nicht vorhanden, bleibt der RC-Oszillator aktiv. Ein- und ausschalten über die Weboberfläche
-(Einstellungen → Synchronisation); die Umschaltung erfordert einen Neustart.
+`src/rtc_crystal.cpp` sucht den Quarz per `rtc_clk_cal()` (schwingt er mit 32.000–33.000 Hz?):
+
+- **Deaktiviert:** beim Start keine Suche. Nach dem Anlöten in der Weboberfläche (Einstellungen →
+  Synchronisation) **Quarz suchen** drücken (`POST /search_rtc_crystal`); die Suche läuft nicht blockierend
+  in `rtcCrystalLoop()`. Erst mit gefundenem Quarz lässt sich der Schalter einschalten.
+- **Aktiviert, beim Einschalten/Neustart:** Prüfung, dann Umschalten der Taktquelle. Ein Quarz braucht nach dem
+  ersten Einschalten eine Weile zum Anschwingen (am Gerät gemessen 0,5–0,8 s); die Prüfung misst deshalb sofort
+  und dann bis zu 2 s lang alle 50 ms. Nach einem Neustart schwingt er meist noch (≈ 35 ms). Nach dem Umschalten
+  wird der Kalibrierwert der Systemzeit neu gesetzt (`esp_clk_slowclk_cal_set`), sonst rechnete die RTC-Zeit
+  mit der Periode des RC-Oszillators weiter.
+- **Aktiviert, nach Deep Sleep:** dieselbe Prüfung (der Quarz schwingt im Schlaf weiter → ≈ 35 ms), denn der
+  Startcode stellt die Taktquelle bei jedem Start auf den RC-Oszillator zurück. War der Quarz beim Einschalten
+  nicht da, wird nach dem Aufwachen nicht erneut gesucht (sonst 2 s pro Aufwachen).
+- **Aktiviert, aber fehlt** (abgelötet, kalte Lötstelle): Die Prüfung schlägt fehl, die Lampe bleibt auf dem
+  RC-Oszillator, protokolliert „RTC: kein Quarz“ und meldet in der Oberfläche „Beim letzten Einschalten nicht
+  gefunden“. Fällt er **während** des Betriebs aus, bemerkt das die Firmware nicht (siehe README → Mögliche TODOs).
+
+Das Log zeigt `RTC: Kalibrierung … Anlauf … ms` und `RTC: Kalibrierwert alt -> neu`. Die Umschaltung
+erfordert einen Neustart.
 Der Deep-Sleep-Vorlauf rechnet mit 1,5 % (RC) bzw. 100 ppm (Quarz) Abweichung.
+Der Systemmonitor zeigt unter **System → RTC-Takt** die aktive Quelle und die live gemessene Frequenz mit
+Abweichung vom Nennwert (`rtcSrc`/`rtcNomHz`/`rtcHz` in `/get_system_info`, gemessen in `systemInfoLoop()` nur bei offenem Monitor
+per `rtc_clk_cal()` gegen den 40-MHz-Hauptquarz, der selbst ±10 ppm hat).

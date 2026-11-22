@@ -1,20 +1,26 @@
-<!-- Event-Log-Anzeige: lädt /get_event_log alle 10 s und zeigt die Ereignisse als Tabelle. Nach dem ersten
-     Laden werden nur neue Einträge geholt (?since=<lastSeq>) und vorne angefügt (höchstens MAX_EVENTS). -->
+<!-- Event-Log-Anzeige: lädt /get_event_log alle 10 s und zeigt die Ereignisse als Tabelle. Die Lampe liefert je
+     Eintrag nur die Typnummer (ev), das Alter in Minuten vor dem Abruf (ago, null = unbekannt) und gap
+     (Zeitlücke davor). Beim Abruf wird daraus der Zeitpunkt "at" (Browser-Zeit in ms) gemerkt; angezeigt wird
+     die Zeit relativ zu jetzt ("vor 5 min"), alle 30 s neu berechnet. Tooltip: absolute Uhrzeit.
+     Der Text kommt aus den Sprachdateien (Schlüssel "ev.<nummer>"). Nach dem ersten Laden werden nur neue
+     Einträge geholt und vorne angefügt; die Abgleich-Logik (since, Zusammenführen, Neuladen) steht getestet
+     in lib/eventLogSync.js. -->
 <script>
   import { onMount, onDestroy } from "svelte";
   import { getJson } from "../lib/api.js";
   import { messageStore } from "../stores/messageStore.js";
   import { t, lang } from "../lib/i18n.js";
-  import { translateEvent } from "../lib/logTranslations.js";
   import { get } from "svelte/store";
   import { sseConnected, LOG_EVENT } from "../lib/events.js";
+  import { initialLogState, logUrl, applyLogResponse } from "../lib/eventLogSync.js";
 
-  const MAX_EVENTS = 200; // wie der Ringpuffer der Lampe (event_log.cpp)
-  let logData = null;
-  let lastSeq = 0; // Nummer des neuesten geladenen Eintrags; 0 = noch nichts geladen
+  let logState = initialLogState(); // { entries (neuester zuerst, null = nichts geladen), lastSeq }
+  $: entries = logState.entries;
   let loading = false;
   let error = null;
   let refreshInterval = null;
+  let tickInterval = null;
+  let nowMs = Date.now(); // wird alle 30 s erneuert, damit die relative Zeit mitläuft
 
   // Lädt das Event-Log vom Gerät; background = automatisches Nachladen (zählt nicht als Bedienung)
   async function loadLog(background = false) {
@@ -22,19 +28,17 @@
     const hadError = error !== null;
     error = null;
     try {
-      const url = lastSeq > 0 ? `/get_event_log?since=${lastSeq}` : "/get_event_log";
-      const d = await getJson(url, { background });
-      const newSeq = d.lastSeq || 0;
-      // Lampe neu gestartet (Nummern beginnen wieder bei 1, Laufzeit kleiner) → komplett neu laden
-      if (lastSeq > 0 && logData && (newSeq < lastSeq || d.uptimeMs < logData.uptimeMs)) {
-        lastSeq = 0;
-        logData = null;
+      const d = await getJson(logUrl(logState), { background });
+      const fetchedAt = Date.now();
+      const r = applyLogResponse(logState, d, fetchedAt);
+      // Lampe hat neu nummeriert → komplett neu laden
+      if (r.reload) {
+        logState = initialLogState();
         loading = false;
         return loadLog(background);
       }
-      const events = lastSeq > 0 && logData ? [...d.events, ...logData.events].slice(0, MAX_EVENTS) : d.events;
-      logData = { ...d, events };
-      lastSeq = newSeq;
+      logState = r.state;
+      nowMs = fetchedAt; // Bezug „jetzt“ = Zeitpunkt des Abrufs (sonst wirkt alles eine Minute jünger)
     } catch (e) {
       error = $t("log.loadFailed", { msg: e.message });
       // Meldung nur beim ersten Fehler, nicht alle 10 s erneut
@@ -48,55 +52,38 @@
     }
   }
 
-  // Format relative time from millisecond delta
-  function formatRelative(deltaMs) {
-    const s = Math.floor(deltaMs / 1000);
-    if (s < 5) return $t("log.justNow");
-    if (s < 60) return `${s}s`;
-    const m = Math.floor(s / 60);
-    if (m < 60) return `${m}min`;
-    const h = Math.floor(m / 60);
-    if (h < 24) return `${h}h ${m % 60}min`;
-    return `${Math.floor(h / 24)}d ${h % 24}h`;
+  // Text eines Eintrags: Übersetzung zu "ev.<nummer>", sonst der Platzhalter "Ereignis <nummer>"
+  function eventText(ev) {
+    const key = "ev." + ev;
+    const text = $t(key);
+    return text === key ? $t("log.unknownEvent", { n: ev }) : text;
   }
 
-  // Format absolute time from unix timestamp (seconds)
-  function formatAbsolute(unixSec) {
-    const d = new Date(unixSec * 1000);
+  // Relative Zeit eines Eintrags, kompakt: "-3 min", "-1:05 h", "-2 T 3 h" (Englisch "-2 d 3 h");
+  // at = Zeitpunkt in ms, null → "?". Nimmt now als Parameter, damit Svelte die Anzeige bei jeder Änderung
+  // von nowMs neu berechnet.
+  function formatAgo(at, now) {
+    if (at === null || at === undefined) return "?";
+    const min = Math.max(0, Math.floor((now - at) / 60000));
+    if (min < 60) return $t("log.relMin", { m: min });
+    if (min < 1440) return $t("log.relHour", { h: Math.floor(min / 60), m: String(min % 60).padStart(2, "0") });
+    return $t("log.relDay", { d: Math.floor(min / 1440), h: Math.floor((min % 1440) / 60) });
+  }
+
+  // Zeitstempel (nach der Uhr des Browsers): Deutsch TT.MM. HH:MM, Englisch MM/TT HH:MM; null → "?"
+  function formatAbsolute(at) {
+    if (at === null || at === undefined) return "?";
+    const d = new Date(at);
     const pad = (n) => String(n).padStart(2, "0");
-    const time = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-    // Deutsch: Tag.Monat. — Englisch: Monat/Tag
+    const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
     return $lang === "en"
       ? `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${time}`
       : `${pad(d.getDate())}.${pad(d.getMonth() + 1)}. ${time}`;
   }
 
-  // Get the best absolute time for an event:
-  // Prefer event.unixTime if set, otherwise estimate from current unix + uptime diff.
-  function eventAbsoluteTime(event) {
-    if (!logData) return null;
-    if (event.unixTime > 0) {
-      return formatAbsolute(event.unixTime);
-    }
-    // Reconstruct if we now have a known time
-    if (logData.unixTime > 0) {
-      const diffMs = logData.uptimeMs - event.uptimeMs;
-      const estimated = logData.unixTime - Math.floor(diffMs / 1000);
-      if (estimated > 1577836800) {
-        return "~" + formatAbsolute(estimated);
-      }
-    }
-    return null;
-  }
-
-  function eventRelativeTime(event) {
-    if (!logData) return "?";
-    const delta = logData.uptimeMs - event.uptimeMs;
-    return $t("log.ago", { t: formatRelative(delta) });
-  }
-
   onMount(() => {
     loadLog();
+    tickInterval = setInterval(() => (nowMs = Date.now()), 30000);
     // Mit Push-Verbindung meldet die Lampe neue Einträge selbst (LOG_EVENT); Polling nur ohne sie
     refreshInterval = setInterval(() => {
       if (!get(sseConnected)) loadLog(true);
@@ -106,6 +93,7 @@
 
   onDestroy(() => {
     if (refreshInterval) clearInterval(refreshInterval);
+    if (tickInterval) clearInterval(tickInterval);
     window.removeEventListener(LOG_EVENT, onLogEvent);
   });
 
@@ -131,9 +119,9 @@
 
   {#if error}
     <p class="log-error">{error}</p>
-  {:else if !logData}
+  {:else if !entries}
     <p class="log-empty">{$t("log.loading")}</p>
-  {:else if logData.events.length === 0}
+  {:else if entries.length === 0}
     <p class="log-empty">{$t("log.empty")}</p>
   {:else}
     <div class="log-table-wrap">
@@ -141,23 +129,23 @@
         <thead>
           <tr>
             <th>{$t("log.colTime")}</th>
-            <th>{$t("log.colAgo")}</th>
+            <th>{$t("log.colAge")}</th>
             <th>{$t("log.colEvent")}</th>
           </tr>
         </thead>
         <tbody>
-          {#each logData.events as event}
+          {#each entries as event (event.seq)}
             <tr>
-              <td class="col-time">
-                {#if eventAbsoluteTime(event)}
-                  {eventAbsoluteTime(event)}
-                {:else}
-                  <span class="no-time">–</span>
-                {/if}
-              </td>
-              <td class="col-rel">{eventRelativeTime(event)}</td>
-              <td class="col-msg">{$lang === "de" ? translateEvent(event.msg) : event.msg}</td>
+              <td class="col-time">{formatAbsolute(event.at)}</td>
+              <td class="col-age">{formatAgo(event.at, nowMs)}</td>
+              <td class="col-msg">{eventText(event.ev)}</td>
             </tr>
+            <!-- gap = Zeitlücke VOR diesem Eintrag, also in der Anzeige (neueste zuerst) darunter -->
+            {#if event.gap}
+              <tr class="gap-row">
+                <td colspan="3">{$t("log.gap")}</td>
+              </tr>
+            {/if}
           {/each}
         </tbody>
       </table>
@@ -237,24 +225,30 @@
     border-bottom: none;
   }
 
-  .col-time {
+  /* Zeitstempel und Alter: schmal, eine Zeile, gleich breite Ziffern */
+  .col-time,
+  .col-age {
     white-space: nowrap;
+    width: 1%;
     color: var(--pico-muted-color, #888);
-    min-width: 90px;
+    font-variant-numeric: tabular-nums;
   }
 
-  .col-rel {
-    white-space: nowrap;
-    color: var(--pico-muted-color, #888);
-    min-width: 70px;
+  .col-age {
+    text-align: right;
   }
 
   .col-msg {
     word-break: break-word;
   }
 
-  .no-time {
-    color: var(--pico-muted-color, #aaa);
+  /* Trennlinie bei Zeitlücke: Abstand zum älteren Eintrag unbekannt */
+  .gap-row td {
+    text-align: center;
+    font-style: italic;
+    color: var(--pico-muted-color, #888);
+    border-top: 1px dashed var(--pico-muted-color, #888);
+    padding: 0.2rem 0.5rem;
   }
 
   .log-error {

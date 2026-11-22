@@ -8,16 +8,15 @@
 #include <sys/time.h>
 #include <esp_timer.h>
 #include "event_log.h"
+#include "rtc_persist.h"
 
-#define CLOCK_SYNC_RTC_MAGIC 0xC10C5003u // geändert, wenn sich der Aufbau von ClockSyncRtc ändert
 #define MIN_VALID_EPOCH 1577836800L // 2020-01-01: davor gilt die Uhr als unbekannt
 #define NO_SOURCE 0xFF
 
 // RTC_NOINIT: übersteht Deep Sleep, ESP.restart(), Watchdog, Panic und den Neustart nach OTA — die
 // Systemzeit läuft dabei weiter, also gelten auch die Abgleich-Zeitpunkte weiter. Nach dem Einschalten ist
-// der Speicher zufällig → die Kennung fehlt und initClockSync() setzt alles auf 0.
+// der Speicher zufällig → rtc_persist die Daten für ungültig erklärt und initClockSync() setzt alles auf 0.
 struct ClockSyncRtc {
-    uint32_t magic;
     time_t lastSyncAt[CLOCK_SYNC_SOURCES]; // Unix-Sekunden je Quelle (Index = ClockSyncSource); 0 = noch nie
     uint8_t failsSincePowerOn;  // gescheiterte Abgleiche, solange noch keine Quelle die Uhr gestellt hat
     uint8_t lastSource;         // Quelle des jüngsten Abgleichs (ClockSyncSource); NO_SOURCE = keiner
@@ -45,7 +44,7 @@ static void accountSleep(time_t now) {
 
 void initClockSync() {
     const time_t now = time(nullptr);
-    bool valid = s_rtc.magic == CLOCK_SYNC_RTC_MAGIC && now >= MIN_VALID_EPOCH &&
+    bool valid = rtcDataValid() && now >= MIN_VALID_EPOCH &&
                  (s_rtc.lastSource < CLOCK_SYNC_SOURCES || s_rtc.lastSource == NO_SOURCE);
     for(int i = 0; valid && i < CLOCK_SYNC_SOURCES; i++)
         if(s_rtc.lastSyncAt[i] > now + 60)
@@ -55,7 +54,6 @@ void initClockSync() {
         return;
     }
     memset(&s_rtc, 0, sizeof(s_rtc));
-    s_rtc.magic = CLOCK_SYNC_RTC_MAGIC;
     s_rtc.lastSource = NO_SOURCE;
 }
 
@@ -113,7 +111,7 @@ bool setClockFromClient(int64_t unixMs, int64_t receivedMonoUs) {
     tv.tv_usec = (suseconds_t)(us % 1000000LL);
     settimeofday(&tv, nullptr);
     noteClockSync(CLOCK_SYNC_CLIENT, CLOCK_BASE_ERR_CLIENT_MS);
-    logEvent("Time set from client");
+    logEvent(Ev::TIME_FROM_CLIENT);
     return true;
 }
 

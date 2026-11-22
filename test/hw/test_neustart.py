@@ -19,6 +19,7 @@ class NeustartTest(HotspotTest):
         self.wait_json("/get_config", lambda c: c["goodNightDuration"] == 41, what="gespeichert")
         self.wait_json("/get_system_config", lambda s: s["lampName"] == "Neustarttest", what="gespeichert")
 
+        before = self.get_json("/get_event_log")["lastSeq"]  # Protokoll muss den Neustart überstehen
         seq = self.rig.mark("Neustart")
         self.post_ok("/restart", "{}")
         self.wait_boot_done(seq)
@@ -30,8 +31,14 @@ class NeustartTest(HotspotTest):
         cfg = self.get_json("/get_config")
         self.assertEqual({k: cfg[k] for k in cfg_change}, cfg_change)
         self.assertEqual(self.get_json("/get_system_config")["lampName"], sys_change["lampName"])
+        # Ereignisprotokoll (RTC-Speicher): alte Einträge noch da, danach Neustart-Grund und Start
+        # Typnummern aus include/event_types.h: 1 = BOOT, 4 = RESET_SOFTWARE
         log = self.get_json("/get_event_log")
-        self.assertTrue(any(e["msg"] == "Boot" for e in log["events"]), "kein Boot-Eintrag im Ereignisprotokoll")
+        seqs = {e["seq"] for e in log["entries"]}
+        self.assertIn(before, seqs, "Einträge von vor dem Neustart fehlen")
+        after = [e["ev"] for e in log["entries"] if e["seq"] > before]
+        self.assertIn(4, after, "kein Eintrag 'Neustart: Software'")
+        self.assertIn(1, after, "kein Start-Eintrag")
 
 
 if __name__ == "__main__":

@@ -98,7 +98,7 @@ static void applyConfigJson(const char* body) {
     String error;
     if(!parseConfigJson(String(body), tmp, &error)) {
         // Der Handler hat gegen den Schnappschuss geprüft; inzwischen kann sich der Stand geändert haben
-        logEvent("Config update rejected");
+        logEventf(Ev::CONFIG_REJECTED, "Config update rejected");
         serialPrintf("Config-Auftrag verworfen: %s", error.c_str());
         return;
     }
@@ -107,7 +107,7 @@ static void applyConfigJson(const char* body) {
     checkAndApplyColorMode(*s_appConfig);
     setAlarms(s_appConfig->alarms);
     saveFullConfig(*s_appConfig, true);
-    logEvent("Config updated via WiFi");
+    logEventf(Ev::CONFIG_UPDATED_WEB, "Config updated via WiFi");
     serialPrint("Full configuration updated via WiFi.");
 }
 
@@ -118,7 +118,7 @@ static void applySystemJson(const char* body) {
     SystemSettings neu = *s_systemSettings;
     String error;
     if(!parseSystemConfigJson(String(body), neu, &error)) {
-        logEvent("System settings rejected");
+        logEventf(Ev::SETTINGS_REJECTED, "System settings rejected");
         serialPrintf("System-Auftrag verworfen: %s", error.c_str());
         return;
     }
@@ -144,7 +144,7 @@ static void applySystemJson(const char* body) {
     if(strcmp(cur.ntpServer, neu.ntpServer) != 0) {
         memcpy(cur.ntpServer, neu.ntpServer, sizeof(cur.ntpServer));
         applyNtpServer(); // SNTP auf den neuen Server umstellen (nächster Abgleich nutzt ihn)
-        logEvent("NTP server changed");
+        logEventf(Ev::NTP_SERVER_CHANGED, "NTP server changed");
     }
     // Persönliches (kein WLAN-Neustart nötig)
     memcpy(cur.lampName, neu.lampName, sizeof(cur.lampName));
@@ -159,7 +159,7 @@ static void applySystemJson(const char* body) {
         if(s_wifiRestartAt == 0)
             s_wifiRestartAt = 1;
     }
-    logEvent("System settings updated via WiFi");
+    logEventf(Ev::SETTINGS_UPDATED_WEB, "System settings updated via WiFi");
     serialPrint("System settings updated via WiFi.");
 }
 
@@ -265,31 +265,29 @@ void processWebCommands() {
         if(cmd.hasWarnings) {
             s_systemSettings->warningsEnabled = cmd.warnings;
             s_settingsDirty = true;
-            logEvent(cmd.warnings ? "Warnings enabled" : "Warnings disabled");
+            logEventf(cmd.warnings ? Ev::WARNINGS_ON : Ev::WARNINGS_OFF, "%s", cmd.warnings ? "Warnings enabled" : "Warnings disabled");
         }
         if(cmd.hasDeepSleep) {
             s_systemSettings->deepSleepEnabled = cmd.deepSleep;
             s_settingsDirty = true;
-            logEvent(cmd.deepSleep ? "Deep sleep enabled" : "Deep sleep disabled");
+            logEventf(cmd.deepSleep ? Ev::DEEPSLEEP_ON : Ev::DEEPSLEEP_OFF, "%s", cmd.deepSleep ? "Deep sleep enabled" : "Deep sleep disabled");
         }
         if(cmd.hasTsf) {
             s_systemSettings->tsfFallbackEnabled = cmd.tsf;
             s_settingsDirty = true;
-            logEvent(cmd.tsf ? "TSF fallback enabled" : "TSF fallback disabled");
+            logEventf(cmd.tsf ? Ev::TSF_FALLBACK_ON : Ev::TSF_FALLBACK_OFF, "%s", cmd.tsf ? "TSF fallback enabled" : "TSF fallback disabled");
         }
         if(cmd.hasRds) {
             s_systemSettings->rdsClockEnabled = cmd.rds;
             s_settingsDirty = true;
-            logEvent(cmd.rds ? "RDS clock enabled" : "RDS clock disabled");
+            logEventf(cmd.rds ? Ev::RDS_CLOCK_ON : Ev::RDS_CLOCK_OFF, "%s", cmd.rds ? "RDS clock enabled" : "RDS clock disabled");
         }
         if(cmd.hasLedCount) {
             // LED-Anzahl sofort anwenden und speichern
             setLedCount(cmd.ledCount);
             s_systemSettings->ledCount = cmd.ledCount;
             s_settingsDirty = true;
-            char buf[40];
-            snprintf(buf, sizeof(buf), "LED count: %u", cmd.ledCount);
-            logEvent(buf);
+            logEventf(Ev::LED_COUNT_CHANGED, "LED count: %u", cmd.ledCount);
         }
         // Debug-Schalter: sofort anwenden und speichern
         if(cmd.hasStatusLed || cmd.hasSerialLog || cmd.hasEventLog || cmd.hasLogUsb) {
@@ -305,13 +303,13 @@ void processWebCommands() {
             setSerialLogging(s_systemSettings->serialLogEnabled, s_systemSettings->logToUsb);
             setEventLogEnabled(s_systemSettings->eventLogEnabled);
             s_settingsDirty = true;
-            logEvent("Debug settings changed");
+            logEventf(Ev::DEBUG_SETTINGS_CHANGED, "Debug settings changed");
         }
         if(cmd.hasRtc) {
             // Taktquelle ist nur beim Boot umschaltbar → speichern und verzögert neu starten
             s_systemSettings->rtcCrystalEnabled = cmd.rtc;
             s_settingsDirty = true;
-            logEvent("RTC: setting changed, restarting");
+            logEventf(Ev::RTC_SETTING_RESTART, "RTC: setting changed, restarting");
             cmd.restart = true;
         }
         if(cmd.hasClientTime && setClockFromClient(cmd.clientTime.unixMs, cmd.clientTime.receivedMonoUs))
@@ -319,11 +317,12 @@ void processWebCommands() {
         if(cmd.rdsSync)
             requestRdsSync(); // protokolliert selbst („RDS: sync requested“)
         if(cmd.ntpResync) {
-            logEvent("NTP sync triggered via web");
+            logEventf(Ev::NTP_SYNC_TRIGGERED_WEB, "NTP sync triggered via web");
             requestTimeSync(); // verbindet bei Bedarf erst das Heimnetz
         }
         if(cmd.restart || cmd.factoryReset) {
-            logEvent(cmd.factoryReset ? "Factory reset via web" : "Restart via web");
+            logEventf(cmd.factoryReset ? Ev::FACTORY_RESET_WEB : Ev::RESTART_WEB, "%s",
+                      cmd.factoryReset ? "Factory reset via web" : "Restart via web");
             s_factoryResetOnRestart = s_factoryResetOnRestart || cmd.factoryReset;
             s_restartAt = millis() + DEFERRED_ACTION_DELAY_MS;
             if(s_restartAt == 0) s_restartAt = 1;

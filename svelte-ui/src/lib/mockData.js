@@ -119,7 +119,7 @@ export const mockFetch = (url, options) => {
         // Leicht schwankende Zufallswerte für den Systemmonitor
         const r = (a, b) => a + Math.random() * (b - a);
         resolve({ ok: true, json: () => Promise.resolve({
-          uptimeMs: Math.floor(performance.now()) + 90061000, cpuLoad: r(5, 35), cpuMhz: 160,
+          fresh: true, uptimeMs: Math.floor(performance.now()) + 90061000, cpuLoad: r(5, 35), cpuMhz: 160,
           heapTotal: 320000, heapFree: Math.floor(r(150000, 190000)), heapMinFree: 120000, heapMaxAlloc: 110000,
           fsTotal: 1441792, fsUsed: Math.floor(r(400000, 420000)),
           sketchSize: 1100000, sketchFree: 900000, flashSize: 4194304,
@@ -128,13 +128,25 @@ export const mockFetch = (url, options) => {
             { ip: "192.168.4.2", rssi: Math.floor(r(-60, -50)), you: true },
             { ip: "192.168.4.3", rssi: Math.floor(r(-78, -68)), you: false },
           ], tempC: r(38, 44), resetReason: "poweron",
+          rtcSrc: "xtal", rtcNomHz: 32768, rtcHz: r(32767.8, 32768.4),
           lastCrash: "task_wdt: task async_tcp pc 0x40384f58 ra 0x40384f48 cause 0",
           clock: { now: Math.floor(Date.now() / 1000), ntpAt: Math.floor(Date.now() / 1000) - 1260, rdsAt: 0,
             tsfAt: Math.floor(Date.now() / 1000) - 7400, lastSyncOk: true, staActive: false, nextSyncInMs: 17880000,
             ref: "ntp", refAt: Math.floor(Date.now() / 1000) - 1260, refGen: 0, errMs: 75, rdsNextInS: -2 },
         }) });
       } else if (url.includes("/get_event_log")) {
-        resolve({ ok: true, json: () => Promise.resolve({ uptimeMs: 60000, unixTime: 0, events: [] }) });
+        // Format: ago = Minuten vor jetzt oder null, ev = Typnummer (include/event_types.h), gap = Zeitlücke davor;
+        // ?since=<seq> liefert wie die Lampe nur Einträge mit seq > since
+        const since = Number(new URL(url, "http://mock").searchParams.get("since") || 0);
+        resolve({ ok: true, json: () => Promise.resolve({ next: 6, lastSeq: 5, entries: [
+          { seq: 5, ago: 0, ev: 132 },
+          { seq: 4, ago: 3, ev: 98 },
+          { seq: 3, ago: 75, ev: 91, gap: true },
+          { seq: 2, ago: 1500, ev: 3 },
+          { seq: 1, ago: null, ev: 1 },
+        ].filter((e) => e.seq > since) }) });
+      } else if (url.includes("/search_rtc_crystal")) {
+        resolve({ ok: true, json: () => Promise.resolve({ status: "ok" }) });
       } else if (/\/get_(tsf_fallback|rds_clock|rtc_crystal)/.test(url)) {
         resolve({ ok: true, json: () => Promise.resolve({ enabled: false, present: false, available: false }) });
       } else {

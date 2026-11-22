@@ -110,7 +110,7 @@ static bool s_syncFailPending = false;
 // nächste erst nach syncRetryMin (Standard 5 h) — mit falscher Uhrzeit für Wecker und Feier-Modus.
 static const uint16_t POWER_ON_BACKOFF_MIN[] = {1, 2, 5, 10, 30};
 static void dropStaAfterFail();
-static void syncFailed(const char* why);
+static void syncFailed(Ev ev, const char* text);
 
 // Verbindet mit dem externen WLAN an Index idx; fällt auf primäres zurück wenn kein Fallback konfiguriert
 static void beginSta(uint8_t idx) {
@@ -120,9 +120,8 @@ static void beginSta(uint8_t idx) {
     s_staIdx = useFallback ? 1 : 0;
     s_lastSyncOk = false; // neuer Versuch: gilt als fehlgeschlagen, bis NTP antwortet
     s_staStartMs = millis();
-    char buf[52]; // passt zu EVENT_MSG_LEN: 24 Zeichen Präfix + 27 SSID-Zeichen
-    snprintf(buf, sizeof(buf), "STA connect%s: %.27s", useFallback ? " (fallback)" : "", ssid);
-    logEvent(buf);
+    logEventf(useFallback ? Ev::STA_CONNECT_FALLBACK : Ev::STA_CONNECT, "STA connect%s: %s",
+              useFallback ? " (fallback)" : "", ssid); // SSID nur seriell
     WiFi.setTxPower(WIFI_TX_POWER); // nach WiFi.mode(): sonst Standardleistung → Anmeldung scheitert
     WiFi.begin(ssid, pw);
 }
@@ -242,21 +241,17 @@ void wifiLoop() {
     checkWifiStop();
     updateTelemetryWiFiStatus();
 
-    // WLAN-Status jede Minute auf Serial (Debug)
+    // WLAN-Status jede Minute auf Serial (Debug), nur bei laufendem WLAN
     static unsigned long lastStatusMs = 0;
-    if(isTimeForAction(&lastStatusMs, 60000)) {
-        if(!isWiFiActive()) {
-            serialPrint("WiFi: aus");
-        } else {
-            uint8_t primaryCh = 0;
-            wifi_second_chan_t secondCh;
-            esp_wifi_get_channel(&primaryCh, &secondCh);
-            wifi_country_t country = {};
-            esp_wifi_get_country(&country);
-            char cc[3] = {country.cc[0], country.cc[1], '\0'}; // cc ist nicht null-terminiert
-            serialPrintf("WiFi: mode=%d ch=%u IP=%s clients=%d txpwr=%d country=%s", (int)WiFi.getMode(), (unsigned)primaryCh,
-                         WiFi.softAPIP().toString().c_str(), (int)WiFi.softAPgetStationNum(), (int)WiFi.getTxPower(), cc);
-        }
+    if(isWiFiActive() && isTimeForAction(&lastStatusMs, 60000)) {
+        uint8_t primaryCh = 0;
+        wifi_second_chan_t secondCh;
+        esp_wifi_get_channel(&primaryCh, &secondCh);
+        wifi_country_t country = {};
+        esp_wifi_get_country(&country);
+        char cc[3] = {country.cc[0], country.cc[1], '\0'}; // cc ist nicht null-terminiert
+        serialPrintf("WiFi: mode=%d ch=%u IP=%s clients=%d txpwr=%d country=%s", (int)WiFi.getMode(), (unsigned)primaryCh,
+                     WiFi.softAPIP().toString().c_str(), (int)WiFi.softAPgetStationNum(), (int)WiFi.getTxPower(), cc);
     }
 }
 
@@ -285,22 +280,23 @@ void noteWebActivity() {
 }
 
 // Schaltet nur den Hotspot ab: APSTA → STA (Heimnetz bleibt), AP → WLAN aus. Ohne Hotspot nichts.
-static void apOff(const char* logMsg) {
+// ev = Ereignistyp, text = Meldung fürs serielle Log
+static void apOff(Ev ev, const char* text) {
     wifi_mode_t mode = WiFi.getMode();
     if(mode != WIFI_MODE_AP && mode != WIFI_MODE_APSTA)
         return;
-    logEvent(logMsg);
-    serialPrint(logMsg); // auch im seriellen Log sichtbar (das Ereignisprotokoll überlebt keinen Stromausfall)
+    logEventf(ev, "%s", text); // Typ ins Ereignisprotokoll, Text seriell
     dnsServer.stop();
     WiFi.mode(mode == WIFI_MODE_APSTA ? WIFI_MODE_STA : WIFI_MODE_NULL);
 }
 
 // Schaltet nur das Heimnetz ab: APSTA → AP (Hotspot bleibt), STA → WLAN aus. Ohne STA nichts.
-static void staOff(const char* logMsg) {
+// ev = Ereignistyp, text = Meldung fürs serielle Log
+static void staOff(Ev ev, const char* text) {
     wifi_mode_t mode = WiFi.getMode();
     if(mode != WIFI_MODE_STA && mode != WIFI_MODE_APSTA)
         return;
-    logEvent(logMsg);
+    logEventf(ev, "%s", text);
     g_wifiTracker->staConfigValid = false;
     WiFi.mode(mode == WIFI_MODE_APSTA ? WIFI_MODE_AP : WIFI_MODE_NULL);
 }
@@ -319,7 +315,7 @@ void checkWifiStop() {
     if(!apOn || apTimeoutMs == 0 || hasWifiClients()) {
         s_wifiStopTimerMs = millis();
     } else if(isTimeForAction(&s_wifiStopTimerMs, STOP_WIFI_AFTER_MS)) {
-        apOff("Hotspot off: no client");
+        apOff(Ev::HOTSPOT_OFF_NO_CLIENT, "Hotspot off: no client");
     }
     // Ohne Bedienung → aus, auch wenn noch ein Gerät verbunden ist (Handys bleiben oft im Hintergrund
     // verbunden; sonst liefe der Hotspot ewig und verhinderte den Deep Sleep)
@@ -328,14 +324,14 @@ void checkWifiStop() {
     // Differenz liefe unter 0, als unsigned riesig, und der Hotspot ginge mitten im Upload aus.
     unsigned long lastActivityMs = s_lastWebActivityMs;
     if(apOn && apTimeoutMs > 0 && millis() - lastActivityMs >= apTimeoutMs) {
-        apOff("Hotspot off: idle timeout");
+        apOff(Ev::HOTSPOT_OFF_IDLE, "Hotspot off: idle timeout");
     }
 
     // --- Heimnetz (nur für den Zeitabgleich) ---
     // Nicht während WLAN-Suche/-Test und nicht, solange nach Erfolg noch der TSF-Snapshot läuft
     if(staOn && !s_toolActive && !s_dropStaPending && !s_syncFailPending && !isTsfCaptureBusy()
        && millis() - s_staStartMs >= STA_SYNC_TIMEOUT_MS) {
-        syncFailed("STA failed: sync timeout");
+        syncFailed(Ev::STA_FAILED_SYNC_TIMEOUT, "STA failed: sync timeout");
     }
 }
 
@@ -419,7 +415,7 @@ void updateTelemetryWiFiStatus() {
         if(millis() - s_lastNtpSyncMs >= NTP_STALE_AFTER_MS) {
             // Kein Sync seit 24 h: NTP-Status zurücknehmen (TSF-/RDS-Fallback darf wieder greifen)
             g_wifiTracker->clockSynced = false;
-            logEvent("NTP stale");
+            logEventf(Ev::NTP_STALE, "NTP stale");
         } else if(isTimeForAction(&lastSaveMs, NTP_SAVE_INTERVAL_MS)) {
             saveLastKnownTime(time(NULL)); // Zeitstempel für Neustart-Restore sichern
         }
@@ -446,7 +442,10 @@ void startWifi(bool withAP) {
     if(withAP) {
         if(apOn)
             return;
-        logEvent(staOn ? "Hotspot started (STA stays)" : "Hotspot started");
+        if(staOn)
+            logEventf(Ev::HOTSPOT_STARTED_STA_STAYS, "Hotspot started (STA stays)");
+        else
+            logEventf(Ev::HOTSPOT_STARTED, "Hotspot started");
         WiFi.mode(staOn ? WIFI_MODE_APSTA : WIFI_MODE_AP);
         startAccessPoint(staOn ? "APSTA" : "AP");
         startCaptivePortal();
@@ -455,7 +454,10 @@ void startWifi(bool withAP) {
     } else {
         if(staOn || strlen(s->externalSSID) == 0)
             return; // läuft schon bzw. kein Heimnetz eingetragen
-        logEvent(apOn ? "STA started (sync, hotspot stays)" : "WiFi started (STA sync)");
+        if(apOn)
+            logEventf(Ev::STA_STARTED_HOTSPOT_STAYS, "STA started (sync, hotspot stays)");
+        else
+            logEventf(Ev::WIFI_STARTED_STA, "WiFi started (STA sync)");
         WiFi.mode(apOn ? WIFI_MODE_APSTA : WIFI_MODE_STA);
         beginSta(0); // Fallback-WLAN übernimmt handleStaDisconnected() nach staRetries Wiederholungen
     }
@@ -469,7 +471,7 @@ void startWifi(bool withAP) {
 
 // Schaltet nur den Hotspot ab (Drehknopf): bei APSTA bleibt das Heimnetz verbunden
 void stopAccessPoint() {
-    apOff("Hotspot off (user action)");
+    apOff(Ev::HOTSPOT_OFF_USER, "Hotspot off (user action)");
 }
 
 // Startet den Hotspot neu (z. B. nach geändertem Hotspot-Namen/-Passwort), nur wenn er gerade läuft;
@@ -478,7 +480,7 @@ void restartAccessPoint() {
     wifi_mode_t mode = WiFi.getMode();
     if(mode != WIFI_MODE_AP && mode != WIFI_MODE_APSTA)
         return;
-    apOff("Hotspot restart (settings)");
+    apOff(Ev::HOTSPOT_RESTART_SETTINGS, "Hotspot restart (settings)");
     startWifi(true);
 }
 
@@ -501,7 +503,7 @@ void requestTimeSync() {
 
 // Startet einen neuen Abgleich mit den (geänderten) Heimnetz-Daten; der Hotspot bleibt unberührt
 void restartStaSync() {
-    staOff("STA restart (settings)");
+    staOff(Ev::STA_RESTART_SETTINGS, "STA restart (settings)");
     startWifi(false);
 }
 
@@ -512,7 +514,7 @@ void stopWifi() {
         serialPrint("WiFi is not active. Nothing to stop.");
         return;
     }
-    logEvent("WiFi stopped");
+    logEventf(Ev::WIFI_STOPPED, "WiFi stopped");
 
     dnsServer.stop();
     WiFi.mode(WIFI_MODE_NULL);
@@ -620,10 +622,7 @@ static void handleStaDisconnected(uint8_t reason) {
     if(s_syncFailPending)
         return;
     // Kein Telemetrie-Update nötig: der NTP-Status hängt nicht mehr an der Verbindung
-    char buf[40];
-    snprintf(buf, sizeof(buf), "STA disconnected: reason %u", (unsigned)reason);
-    logEvent(buf);
-    serialPrint(buf);
+    logEventf(Ev::STA_DISCONNECTED, "STA disconnected: reason %u", (unsigned)reason); // Grund nur seriell
 
     wifi_mode_t curMode = WiFi.getMode();
     if(curMode != WIFI_MODE_APSTA && curMode != WIFI_MODE_STA)
@@ -646,15 +645,15 @@ static void handleStaDisconnected(uint8_t reason) {
     }
 
     s_staIdx = 0;
-    syncFailed("STA failed: max retries"); // erst TSF-Fallback, dann Heimnetz aus (Hotspot bleibt)
+    syncFailed(Ev::STA_FAILED_MAX_RETRIES, "STA failed: max retries"); // erst TSF-Fallback, dann Heimnetz aus (Hotspot bleibt)
 }
 
 // NTP-Versuch gescheitert (Fehlversuche oder Zeitlimit): Verbindungsversuch beenden, Funkteil aber
 // anlassen, TSF-Fallback beauftragen (Uhrzeit aus den Bezugspunkten, neu gestartete APs neu basieren)
 // und das Heimnetz erst danach abschalten (dropStaAfterFail). Ohne TSF geht es sofort aus.
-static void syncFailed(const char* why) {
-    logEvent(why);
-    serialPrint(why);
+// Meldet einen gescheiterten Abgleich (ev = Ereignistyp, text = Meldung fürs serielle Log)
+static void syncFailed(Ev ev, const char* text) {
+    logEventf(ev, "%s", text);
     s_lastSyncOk = false;
     noteClockSyncFailed(); // Backoff nach dem Einschalten (nextSyncIntervalMs)
     g_wifiTracker->staConfigValid = false;
@@ -668,7 +667,7 @@ static void dropStaAfterFail() {
     if(!s_syncFailPending || isTsfCaptureBusy())
         return;
     s_syncFailPending = false;
-    staOff("STA off after failed sync");
+    staOff(Ev::STA_OFF_AFTER_FAILED_SYNC, "STA off after failed sync");
 }
 
 // Trennt nach dem NTP-Abgleich die Heimnetz-Verbindung: APSTA → nur Hotspot, STA-only → WLAN aus.
@@ -678,7 +677,10 @@ static void dropStaAfterSync() {
     if(!s_dropStaPending || s_toolActive || isTsfCaptureBusy())
         return;
     s_dropStaPending = false;
-    staOff(WiFi.getMode() == WIFI_MODE_APSTA ? "STA off after NTP, hotspot stays" : "STA off after NTP");
+    if(WiFi.getMode() == WIFI_MODE_APSTA)
+        staOff(Ev::STA_OFF_AFTER_NTP_HOTSPOT_STAYS, "STA off after NTP, hotspot stays");
+    else
+        staOff(Ev::STA_OFF_AFTER_NTP, "STA off after NTP");
 }
 
 // Arbeitet die Nachrichten aus den Event-Handlern im Hauptthread ab
@@ -687,10 +689,7 @@ static void processWifiEvents() {
     static uint32_t reportedDropped = 0;
     uint32_t dropped = s_msgDropped;
     if(dropped != reportedDropped) {
-        char buf[52];
-        snprintf(buf, sizeof(buf), "WiFi msgs dropped: %lu", (unsigned long)dropped);
-        logEvent(buf);
-        serialPrint(buf);
+        logEventf(Ev::WIFI_MSGS_DROPPED, "WiFi msgs dropped: %lu", (unsigned long)dropped);
         reportedDropped = dropped;
     }
     WifiMsg m;
@@ -705,7 +704,7 @@ static void processWifiEvents() {
             // Verbindung erfolgreich → NTP-Sync sofort starten
             s_retryCount = 0;
             serialPrintf("STA IP: %s", WiFi.localIP().toString().c_str()); // Heimnetz-Adresse (API dort gesperrt)
-            logEvent("STA connected, NTP sync");
+            logEventf(Ev::STA_CONNECTED, "STA connected, NTP sync");
             g_wifiTracker->staConfigValid = true;
             g_wifiTracker->lastStaConnectionTime = millis();
             syncTimeWithNTP();
@@ -715,17 +714,14 @@ static void processWifiEvents() {
             break;
         case MSG_NTP_SYNCED:
             if(m.hasDrift) {
-                char buf[52];
-                snprintf(buf, sizeof(buf), "NTP sync: drift %+ldms", (long)m.driftMs);
-                logEvent(buf);
-                serialPrint(buf);
+                logEventf(Ev::NTP_SYNC_DRIFT, "NTP sync: drift %+ldms", (long)m.driftMs); // Wert nur seriell
             } else {
-                logEvent("NTP sync: no reference time");
+                logEventf(Ev::NTP_SYNC_NO_REF, "NTP sync: no reference time");
             }
             // NTP-Status hier setzen (nicht per Polling): Zeitpunkt merken, Tracker aktualisieren, Zeit sichern
             s_lastNtpSyncMs = millis();
             if(!g_wifiTracker->clockSynced)
-                logEvent("NTP sync successful");
+                logEventf(Ev::NTP_SYNC_OK, "NTP sync successful");
             g_wifiTracker->clockSynced = true;
             s_lastSyncOk = true; // nächster Abgleich nach syncIntervalMin
             noteClockSync(CLOCK_SYNC_NTP, CLOCK_BASE_ERR_NTP_MS); // Systemmonitor + Zeit im NVS sichern, Fehlerzähler auf 0
@@ -957,9 +953,17 @@ static void finishTest(const char* result) {
     s_testResult = result;
     s_testState = TOOL_DONE;
     xSemaphoreGive(s_toolMutex);
-    char buf[52];
-    snprintf(buf, sizeof(buf), "WiFi test: %s", result);
-    logEvent(buf);
+    // Ereignistyp je Ergebnis; unbekannte Ergebnisse zählen als "failed"
+    Ev ev = Ev::WIFI_TEST_FAILED;
+    if(strcmp(result, "ok") == 0)
+        ev = Ev::WIFI_TEST_OK;
+    else if(strcmp(result, "wrong_password") == 0)
+        ev = Ev::WIFI_TEST_WRONG_PASSWORD;
+    else if(strcmp(result, "not_found") == 0)
+        ev = Ev::WIFI_TEST_NOT_FOUND;
+    else if(strcmp(result, "timeout") == 0)
+        ev = Ev::WIFI_TEST_TIMEOUT;
+    logEventf(ev, "WiFi test: %s", result);
 }
 
 // Hauptthread: führt Suche und Test schrittweise aus (blockiert nie)
@@ -980,7 +984,7 @@ static void wifiToolsLoop() {
         xSemaphoreGive(s_toolMutex);
         if(r == WIFI_SCAN_FAILED)
             s_toolStartMs -= SCAN_TIMEOUT_MS; // im nächsten Durchlauf als fehlgeschlagen behandeln
-        logEvent("WiFi scan started");
+        logEventf(Ev::WIFI_SCAN_STARTED, "WiFi scan started");
     } else if(s_scanState == TOOL_RUNNING) {
         int n = WiFi.scanComplete();
         if(n >= 0) {
@@ -995,7 +999,7 @@ static void wifiToolsLoop() {
             s_scanFailed = true;
             s_scanState = TOOL_DONE;
             xSemaphoreGive(s_toolMutex);
-            logEvent("WiFi scan failed");
+            logEventf(Ev::WIFI_SCAN_FAIL, "WiFi scan failed");
         }
     }
 
@@ -1014,9 +1018,7 @@ static void wifiToolsLoop() {
         xSemaphoreTake(s_toolMutex, portMAX_DELAY);
         s_testState = TOOL_RUNNING;
         xSemaphoreGive(s_toolMutex);
-        char buf[52];
-        snprintf(buf, sizeof(buf), "WiFi test: %.36s", s_testSsid);
-        logEvent(buf);
+        logEventf(Ev::WIFI_TEST_STARTED, "WiFi test: %s", s_testSsid); // SSID nur seriell
     } else if(s_testState == TOOL_RUNNING) {
         uint8_t reason = s_lastDisconnectReason;
         unsigned long elapsed = millis() - s_toolStartMs;

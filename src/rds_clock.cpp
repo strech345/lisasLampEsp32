@@ -150,7 +150,7 @@ bool requestRdsSync() {
     if(g_settings == nullptr || !g_settings->rdsClockEnabled || !s_modulePresent)
         return false;
     if(!s_manual)
-        logEvent("RDS: sync requested");
+        logEventf(Ev::RDS_SYNC_REQUESTED, "RDS: sync requested");
     s_manual = true;
     return true;
 }
@@ -339,7 +339,7 @@ void rdsClockLoop() {
         if (g_state != RDS_STATE_OFF && g_state != RDS_STATE_DONE) {
             digitalWrite(PIN_RDS_POWER, LOW);
             g_state = RDS_STATE_OFF;
-            logEvent("RDS: module off");
+            logEventf(Ev::RDS_MODULE_OFF, "RDS: module off");
         }
         return;
     }
@@ -354,13 +354,16 @@ void rdsClockLoop() {
         g_stateMs = millis();
         g_activeSinceMs = g_stateMs;
         g_state = RDS_STATE_POWERING;
-        logEvent(s_resumeCh ? "RDS: scan resumed" : "RDS: scan started");
+        if(s_resumeCh)
+            logEventf(Ev::RDS_SCAN_RESUMED, "RDS: scan resumed");
+        else
+            logEventf(Ev::RDS_SCAN_STARTED, "RDS: scan started");
         break;
 
     case RDS_STATE_POWERING:
         if (millis() - g_stateMs < POWER_UP_MS) break;
         if (!chipInit()) {
-            logEvent("RDS: module not responding (I2C)");
+            logEventf(Ev::RDS_NO_MODULE, "RDS: module not responding (I2C)");
             enterIdle(RDS_STATE_NO_SIGNAL);
             break;
         }
@@ -396,7 +399,7 @@ void rdsClockLoop() {
             uint16_t next = nextChannel(g_currentCh);
             if (next == g_scanStartCh) {
                 enterIdle(RDS_STATE_NO_SIGNAL);
-                logEvent("RDS: no signal found");
+                logEventf(Ev::RDS_NO_SIGNAL, "RDS: no signal found");
             } else {
                 g_currentCh = next;
                 rememberScanPosition();
@@ -415,12 +418,10 @@ void rdsClockLoop() {
         if (!isTimeForAction(&lastRdsCheckMs, 100)) break;
 
         if (checkRds()) {
-            char msg[52];
-            snprintf(msg, sizeof(msg), "RDS: time set %.1fMHz", g_currentCh / 10.0f);
-            logEvent(msg);
+            logEventf(Ev::RDS_TIME_SET, "RDS: time set %.1fMHz", g_currentCh / 10.0f); // Frequenz nur seriell
             g_lastSyncMs = millis();
             enterIdle(RDS_STATE_DONE);
-            logEvent("RDS: module off");
+            logEventf(Ev::RDS_MODULE_OFF, "RDS: module off");
             break;
         }
         // Mit gemerktem ersten CT-Paket auf das zweite warten (CT kommt ~1x pro Minute)
@@ -428,7 +429,7 @@ void rdsClockLoop() {
             uint16_t next = nextChannel(g_currentCh);
             if (next == g_scanStartCh) {
                 enterIdle(RDS_STATE_NO_SIGNAL);
-                logEvent("RDS: no signal found");
+                logEventf(Ev::RDS_NO_SIGNAL, "RDS: no signal found");
             } else {
                 g_currentCh = next;
                 rememberScanPosition();

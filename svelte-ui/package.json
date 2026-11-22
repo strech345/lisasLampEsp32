@@ -6,7 +6,8 @@
   "scripts": {
     "build": "vite build",
     "dev": "vite dev --host",
-    "build:esp32": "npm run build && node build-esp32.js"
+    "build:esp32": "npm run build && node build-esp32.js",
+    "test": "node --test src/lib/*.test.js"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.0.0",

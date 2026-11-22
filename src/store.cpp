@@ -342,7 +342,7 @@ void loadFullConfigOrDefault(FullConfig& config) {
     // Plausibilisieren (lib/lamp_logic/config_sanitize.cpp): unmögliche Werte nach einem Speicherfehler auf
     // sichere Werte klemmen, damit kein Modul mit kaputten Indizes arbeitet; korrigiert → gleich speichern
     if(sanitizeFullConfig(config)) {
-        logEvent("Config repaired after load");
+        logEventf(Ev::CONFIG_REPAIRED, "Config repaired after load");
         serialPrint("FullConfig: unplausible Werte korrigiert");
         saveFullConfig(config, false);
     }

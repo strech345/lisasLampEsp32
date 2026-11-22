@@ -102,9 +102,9 @@ Bis zu **16 Wecker**, je Zeile: Ein/Aus, Wochentag bzw. Datum, Uhrzeit, Löschen
 ## Einstellungen in der Weboberfläche
 
 **Sprache:** Unter **Einstellungen → Persönlich → Sprache / Language** zwischen Deutsch und Englisch wählen.
-Die Wahl wird im Browser gespeichert (pro Gerät/Browser). Das Ereignisprotokoll schreibt die Firmware
-einheitlich auf Englisch; bei Deutsch übersetzt die Weboberfläche die Meldungen
-(`svelte-ui/src/lib/logTranslations.js`).
+Die Wahl wird im Browser gespeichert (pro Gerät/Browser). Das Ereignisprotokoll speichert die Firmware
+als Typnummern; die Weboberfläche zeigt sie in der gewählten Sprache (`ev.<nr>` in
+`svelte-ui/src/lib/i18n/de.js` bzw. `en.js`).
 
 Die Weboberfläche prüft alle 10 s die Verbindung zur Lampe (`/ping`). Ist sie nicht erreichbar, erscheint
 „Verbindung zur Lampe verloren“ und **alle Felder und Knöpfe sind gesperrt** (nur ⚙ und „Zurück“ bleiben
@@ -116,11 +116,11 @@ Bereiche der Einstellungen:
 |---|---|
 | Persönlich | Sprache, Name der Lampe, Party-Tage |
 | WLAN | Hotspot (inkl. Laufzeit), externes WLAN, Fallback |
-| Synchronisation | Oben die Zeile „Uhrzeit von … (NTP, RDS, TSF oder Gerät), gestellt …, Abweichung …“. Danach je Quelle eine Rubrik: **NTP (Internet)** — NTP-Server (bis zu 3 Rechnernamen oder IPs, durch Komma getrennt, z. B. `fritz.box, de.pool.ntp.org`; genutzt wird der erste erreichbare, kein fester Rückfall; Standard `pool.ntp.org`), Intervalle **Nach Erfolg alle** (bis zum nächsten Abgleich) und **Nach Fehlschlag alle** (bis zum Wiederholversuch), **Wiederholungen je WLAN** (0–10, Standard 3: so oft verbindet sich die Lampe innerhalb eines Abgleichs erneut mit Heimnetz bzw. Ersatz-WLAN; insgesamt höchstens 1 min), Zeile „Letzter Erfolg … · nächster Versuch in …“ und Knopf **Synchronisieren von NTP** (nur mit gespeichertem Heimnetz; Meldung „per NTP gestellt“, „NTP nicht erreichbar – per TSF gestellt“ oder Fehlschlag). **TSF-Zeitfallback** mit gespeicherten APs, letztem Snapshot, Genauigkeit beim letzten Snapshot, letzter Berechnung und aufklappbarer Tabelle **Gespeicherte Access Points** (je AP eine Zeile: Bezug NTP oder abgeleitete Stufe, Gang in ppm und umgerechnet pro Tag, letzte drei Gangmessungen; ppm = Millionstel, 1 ppm ≈ 86 ms pro Tag). **RDS-Zeitfallback** mit Status, Intervall **Neuer Abgleich alle** (nach einem Erfolg, 60–1440 min; nach „kein Sender“ fest 1 h) und Knopf **Synchronisieren von RDS** (nur mit erkanntem Modul und eingeschaltetem Schalter; sofortiger Suchlauf, bis einige Minuten; Meldung „per RDS gestellt“ oder „kein Sender gefunden“). **Externer 32-kHz-Quarz** (Umschalten mit Neustart). Zum Schluss **Synchronisieren vom Gerät** — schickt die Uhrzeit des Handys/Rechners (`POST /set_time`) und meldet, wie weit die Lampe vorher vor- oder nachging. Ausgegraute Knöpfe nennen darunter den Grund. Unter jeder Feldbezeichnung steht der Standardwert („Standard: 300 min“) — ebenso bei Hotspot-Laufzeit, LED-Anzahl und den Dauern auf der Startseite; die Werte liefert die Firmware (`limits.defaults`) |
+| Synchronisation | Oben die Zeile „Uhrzeit von … (NTP, RDS, TSF oder Gerät), gestellt …, Abweichung …“. Danach je Quelle eine Rubrik: **NTP (Internet)** — NTP-Server (bis zu 3 Rechnernamen oder IPs, durch Komma getrennt, z. B. `fritz.box, de.pool.ntp.org`; genutzt wird der erste erreichbare, kein fester Rückfall; Standard `pool.ntp.org`), Intervalle **Nach Erfolg alle** (bis zum nächsten Abgleich) und **Nach Fehlschlag alle** (bis zum Wiederholversuch), **Wiederholungen je WLAN** (0–10, Standard 3: so oft verbindet sich die Lampe innerhalb eines Abgleichs erneut mit Heimnetz bzw. Ersatz-WLAN; insgesamt höchstens 1 min), Zeile „Letzter Erfolg … · nächster Versuch in …“ und Knopf **Synchronisieren von NTP** (nur mit gespeichertem Heimnetz; Meldung „per NTP gestellt“, „NTP nicht erreichbar – per TSF gestellt“ oder Fehlschlag). **TSF-Zeitfallback** mit gespeicherten APs, letztem Snapshot, Genauigkeit beim letzten Snapshot, letzter Berechnung und aufklappbarer Tabelle **Gespeicherte Access Points** (je AP eine Zeile: Bezug NTP oder abgeleitete Stufe, Gang in ppm und umgerechnet pro Tag, letzte drei Gangmessungen; ppm = Millionstel, 1 ppm ≈ 86 ms pro Tag). **RDS-Zeitfallback** mit Status, Intervall **Neuer Abgleich alle** (nach einem Erfolg, 60–1440 min; nach „kein Sender“ fest 1 h) und Knopf **Synchronisieren von RDS** (nur mit erkanntem Modul und eingeschaltetem Schalter; sofortiger Suchlauf, bis einige Minuten; Meldung „per RDS gestellt“ oder „kein Sender gefunden“). **Externer 32-kHz-Quarz** (Knopf **Quarz suchen** nach dem Anlöten, erst dann einschaltbar; Umschalten mit Neustart; fehlt ein eingeschalteter Quarz beim Einschalten, läuft die Lampe auf dem RC-Oszillator weiter). Zum Schluss **Synchronisieren vom Gerät** — schickt die Uhrzeit des Handys/Rechners (`POST /set_time`) und meldet, wie weit die Lampe vorher vor- oder nachging. Ausgegraute Knöpfe nennen darunter den Grund. Unter jeder Feldbezeichnung steht der Standardwert („Standard: 300 min“) — ebenso bei Hotspot-Laufzeit, LED-Anzahl und den Dauern auf der Startseite; die Werte liefert die Firmware (`limits.defaults`) |
 | LEDs | **Anzahl der LEDs** (1–16, Standard 4), LED-Warnungen, Status-LED auf der Platine |
 | System | Deep Sleep, Ereignisprotokoll, serielle Logs (siehe unten), Werksreset |
 | Systemmonitor | Verlauf und Kennzahlen (siehe unten) |
-| Ereignisprotokoll | letzte 200 Ereignisse |
+| Ereignisprotokoll | letzte 200 Ereignisse mit Alter („vor 5 min“, Tooltip: Uhrzeit), minutengenau; übersteht Neustart und Deep Sleep, nicht Stromausfall oder Firmware-Update |
 
 **Speichern ohne Knopf:** Zahlen- und Textfelder (Name, Party-Tage, Hotspot-Laufzeit, Sync-Intervalle,
 LED-Anzahl) werden gespeichert, sobald man das Feld verlässt — wie die Dauer-Felder der Startseite.
@@ -175,7 +175,7 @@ zeigt Ballons. Gespeichert wird beim Verlassen des Feldes bzw. sofort beim Hinzu
 |---|---|
 | Ereignisprotokoll aufzeichnen | aus = keine neuen Einträge, vorhandene bleiben |
 | Serielle Logs (Monitor) | Textausgabe für `pio device monitor` an/aus |
-| Ausgabe über | **UART** (TX = GPIO21, RX = GPIO20, z. B. FTDI) oder **USB** (USB-CDC des ESP32-C3) |
+| Ausgabe über | **UART** (TX = GPIO21, RX = GPIO20; mitgelesen vom Test-Adapter, siehe [testrig.md](testrig.md)) oder **USB** (USB-CDC des ESP32-C3) |
 
 USB-Logs gibt es nur, solange die Lampe wach ist: Im Deep Sleep ist der USB-Anschluss abgeschaltet.
 

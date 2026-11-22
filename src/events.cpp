@@ -52,6 +52,12 @@ void eventsLoop(const LampState* lampState) {
     static unsigned long lastCheckMs = 0, lastLogMs = 0, lastPingMs = 0;
     if(!isTimeForAction(&lastCheckMs, SSE_CHECK_INTERVAL_MS))
         return;
+    // Ohne verbundene Oberfläche nichts vergleichen; beim nächsten Client den Stand neu merken. Änderungen ohne
+    // Client wurden auch vorher nicht gesendet (die Oberfläche lädt beim Start alles und fragt ohne Push per Polling)
+    if(s_events.count() == 0) {
+        s_haveLast = false;
+        return;
+    }
 
     FullConfig cfg;
     copyConfigSnapshot(cfg); // Rohkopie (memcpy): gleiche Füllbytes, memcmp ist zuverlässig
@@ -70,37 +76,30 @@ void eventsLoop(const LampState* lampState) {
         return;
     }
 
-    const bool clients = s_events.count() > 0;
     char buf[80];
     if(*lampState != s_lastState || activeSet != s_lastActiveSet || brightness != s_lastBrightness) {
         s_lastState = *lampState;
         s_lastActiveSet = activeSet;
         s_lastBrightness = brightness;
-        if(clients) {
-            snprintf(buf, sizeof(buf), "{\"state\":%d,\"activeSet\":%u,\"brightness\":%u}", s_lastState,
-                     (unsigned)activeSet, (unsigned)brightness);
-            s_events.send(buf, "lamp");
-            serialPrintf("SSE lamp: %s", buf);
-        }
+        snprintf(buf, sizeof(buf), "{\"state\":%d,\"activeSet\":%u,\"brightness\":%u}", s_lastState,
+                 (unsigned)activeSet, (unsigned)brightness);
+        s_events.send(buf, "lamp");
+        serialPrintf("SSE lamp: %s", buf);
     }
     if(memcmp(&cfg, &s_lastConfig, sizeof(cfg)) != 0) {
         memcpy(&s_lastConfig, &cfg, sizeof(cfg));
         s_configRev++;
-        if(clients) {
-            snprintf(buf, sizeof(buf), "{\"rev\":%lu}", (unsigned long)s_configRev);
-            s_events.send(buf, "config");
-            serialPrintf("SSE config: %s", buf);
-        }
+        snprintf(buf, sizeof(buf), "{\"rev\":%lu}", (unsigned long)s_configRev);
+        s_events.send(buf, "config");
+        serialPrintf("SSE config: %s", buf);
     }
     if(logSeq != s_lastLogSeq && millis() - lastLogMs >= SSE_LOG_MIN_INTERVAL_MS) {
         s_lastLogSeq = logSeq;
         lastLogMs = millis();
-        if(clients) {
-            snprintf(buf, sizeof(buf), "{\"lastSeq\":%lu}", (unsigned long)logSeq);
-            s_events.send(buf, "log");
-            serialPrintf("SSE log: %s", buf);
-        }
+        snprintf(buf, sizeof(buf), "{\"lastSeq\":%lu}", (unsigned long)logSeq);
+        s_events.send(buf, "log");
+        serialPrintf("SSE log: %s", buf);
     }
-    if(clients && isTimeForAction(&lastPingMs, SSE_PING_INTERVAL_MS))
+    if(isTimeForAction(&lastPingMs, SSE_PING_INTERVAL_MS))
         s_events.send("{}", "ping");
 }

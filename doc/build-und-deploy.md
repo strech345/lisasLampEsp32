@@ -44,21 +44,25 @@ pio run                              # Firmware bauen
 pio run -t upload                    # Firmware aufspielen
 pio run -t uploadfs                  # Dateisystem (data/) aufspielen
 pio run -t upload -t monitor         # aufspielen und seriellen Monitor öffnen
-pio device monitor                   # serieller Monitor (115200 Baud, über monitor_port)
+pio device monitor                   # serieller Monitor (115200 Baud, über monitor_port; nur bei USB-Log)
 ```
 
 Die Lampe muss für das Aufspielen **wach** sein: Im Deep Sleep ist ihr USB-Anschluss abgeschaltet.
 Kurz auf den Drehknopf drücken, dann erscheint der Port.
 
-Das serielle Log läuft standardmäßig über UART0 (TX = GPIO21, z. B. FTDI-Adapter). Unter
-**Einstellungen → System** lässt es sich auf USB umstellen oder ganz abschalten.
+Das serielle Log läuft standardmäßig über UART0 (TX = GPIO21, 115200 Baud). Mitgelesen wird es über
+den Test-Adapter (`rig log -f --src uart0`, siehe [testrig.md](testrig.md)); ein eigener USB-UART-Adapter
+ist nicht nötig. Unter **Einstellungen → System** lässt sich das Log auf USB umstellen (dann
+`pio device monitor` über den USB-Port der Lampe) oder ganz abschalten.
 
 ---
 
 ## Tests und CI
 
 - `./test/native/run.sh` — Host-Tests der Rechenlogik aus `lib/lamp_logic` (Weckzeit, Schlafdauer, TSF),
-  gebaut mit dem `g++` des Rechners. Details: `test/README`.
+  gebaut mit dem `g++` des Rechners. Details: `test/README`. Danach die Logik-Tests der Weboberfläche
+  (`svelte-ui/src/lib/*.test.js`, z. B. Abgleich des Ereignisprotokolls) mit `node --test`; einzeln:
+  `npm test` in `svelte-ui/`.
 - `rig test` — Hardware-Tests in `test/hw/` gegen die echte Lampe über den Test-Adapter, siehe
   [testrig.md](testrig.md#hardware-tests). Nicht Teil der CI.
 - `.github/workflows/ci.yml` — bei jedem Push: Host-Tests, Weboberfläche (`npm ci`, `npm run build:esp32`)
@@ -151,5 +155,5 @@ svelte-ui/src/
 ├── components/             AlarmTable, CheckButton, ColorPicker, EventLog, SystemMonitor, MessageAlert, Snowfall, Balloons
 ├── stores/                 configStore (Lampe), systemStore (WLAN), systemInfoStore (Monitor-Verlauf), messageStore (Meldungen)
 └── lib/                    api.js (Fetch-Helfer), mockData.js (Mock-Modus), i18n.js + i18n/de.js, en.js
-                            (Sprachen), logTranslations.js (Protokoll-Meldungen → Deutsch)
+                            (Sprachen, auch Texte der Ereignistypen `ev.<nr>`)
 ```

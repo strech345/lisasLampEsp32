@@ -260,6 +260,25 @@
     }
   }
 
+  // Sucht den Quarz (POST /search_rtc_crystal, ≤ 2 s auf dem Gerät) und fragt den Status ab, bis die Suche fertig ist
+  let rtcSearchBusy = false;
+  async function searchRtcCrystal() {
+    rtcSearchBusy = true;
+    try {
+      await postJson("/search_rtc_crystal");
+      const end = Date.now() + 8000;
+      do {
+        await sleep(700);
+        rtcCrystalStatus = await getJson("/get_rtc_crystal");
+      } while (rtcCrystalStatus.searching && Date.now() < end);
+      messageStore.show(rtcCrystalStatus.available ? "success" : "info",
+        $t(rtcCrystalStatus.available ? "set.clock.rtcFound" : "set.clock.rtcNotFound"));
+    } catch (e) {
+      showError($t("set.err.rtcStatus"), e);
+    }
+    rtcSearchBusy = false;
+  }
+
   // Merkt, dass der Quarz-Schalter geändert wurde (Übernahme erst per Button, braucht Neustart)
   function handleRtcCrystalToggle() {
     rtcCrystalChanged = true;
@@ -1100,7 +1119,7 @@
         <!-- 32-kHz-Quarz: hält die Uhr zwischen den Abgleichen genau (v. a. im Deep Sleep) -->
         <section class="warnings-section group">
           <label class="warnings-label">
-            <!-- Nur aktivierbar, wenn beim Einschalten ein Quarz erkannt wurde (ausschalten geht immer) -->
+            <!-- Nur aktivierbar, wenn die Suche einen Quarz gefunden hat (ausschalten geht immer) -->
             <input
               type="checkbox"
               bind:checked={rtcCrystalEnabled}
@@ -1116,7 +1135,13 @@
                 <span style="color: #22c55e;">{$t("set.clock.rtcFound")}</span>
                 {#if rtcCrystalStatus.freqHz > 0}<span>· {rtcCrystalStatus.freqHz} Hz</span>{/if}
               {:else}
-                <span>{$t("set.clock.rtcNone")}</span>
+                <span>{$t(rtcCrystalEnabled ? "set.clock.rtcMissing" : "set.clock.rtcNone")}</span>
+              {/if}
+              <!-- Suche nur, solange er nicht Taktquelle ist (aktiv wird er bei jedem Start geprüft) -->
+              {#if !(rtcCrystalStatus.enabled && rtcCrystalStatus.available)}
+                <button class="btn-tiny" type="button" on:click={searchRtcCrystal} disabled={rtcSearchBusy}>
+                  {$t(rtcSearchBusy ? "set.clock.rtcSearching" : "set.clock.rtcSearch")}
+                </button>
               {/if}
             </div>
           {/if}

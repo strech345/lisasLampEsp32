@@ -1,4 +1,5 @@
-<!-- Systemmonitor: fragt /get_system_info alle 5 s ab, zeichnet CPU-Last, RAM und WLAN-Signal zum Router als SVG-Liniendiagramm
+<!-- Systemmonitor (System-Gruppe u. a. mit live gemessenem RTC-Takt): fragt /get_system_info alle 5 s ab (die Lampe
+     misst nur, solange abgefragt wird; eine veraltete erste Antwort mit fresh=false wird verworfen), zeichnet CPU-Last, RAM und WLAN-Signal zum Router als SVG-Liniendiagramm
      und zeigt darunter die Kennzahlen der letzten Abfrage in Gruppen: Uhr (Systemzeit zum Abfragezeitpunkt, Bezug der
      Uhrzeit mit geschätzter Abweichung, letzte und nächste NTP-/RDS-Abgleiche),
      WLAN, Speicher, System. Der Verlauf liegt im systemInfoStore. -->
@@ -28,6 +29,13 @@
     busy = true;
     try {
       const d = await getJson("/get_system_info", { background: true }); // Polling zählt nicht als Bedienung
+      // Die Lampe misst nur, solange abgefragt wird: die erste Antwort nach einer Pause hat veraltete
+      // Treiberwerte (fresh=false) → verwerfen und gleich noch einmal fragen (Messung läuft dann schon)
+      if (d.fresh === false) {
+        offline = false;
+        setTimeout(poll, 600);
+        return;
+      }
       info = d;
       offline = false;
       // Eigenes Gerät am Hotspot (you=true); fehlt es, ist man über den Router verbunden
@@ -162,6 +170,25 @@
     return knownReasons.includes(r) ? $t("set.sysmon.reason." + r) : r;
   }
 
+  // RTC-Takt als "32-kHz-Quarz · 32.768,1 Hz (+3 ppm)" bzw. "RC-Oszillator · 136,2 kHz (+0,4 %)".
+  // Abweichung gegen die Nennfrequenz; gemessen am 40-MHz-Hauptquarz (selbst ±10 ppm).
+  function rtcText(i, _t) {
+    if (!i.rtcSrc) return "?"; // ältere Firmware
+    const loc = localeFor($lang);
+    const xtal = i.rtcSrc === "xtal";
+    const name = $t(xtal ? "set.sysmon.rtcXtal" : "set.sysmon.rtcRc");
+    if (!i.rtcHz) return `${name} · ${$t("set.sysmon.rtcNoMeas")}`;
+    const dev = i.rtcNomHz ? (i.rtcHz - i.rtcNomHz) / i.rtcNomHz : 0;
+    const sign = dev >= 0 ? "+" : "−";
+    const freq = xtal
+      ? i.rtcHz.toLocaleString(loc, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " Hz"
+      : (i.rtcHz / 1000).toLocaleString(loc, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " kHz";
+    const devText = xtal
+      ? `${sign}${Math.round(Math.abs(dev) * 1e6)} ppm`
+      : `${sign}${(Math.abs(dev) * 100).toLocaleString(loc, { maximumFractionDigits: 1 })} %`;
+    return `${name} · ${freq} (${devText})`;
+  }
+
   // Wert für Legende (Prozent oder Strich)
   const pct = (v) => (v == null || v < 0 ? "–" : Math.round(v) + " %");
 </script>
@@ -249,6 +276,8 @@
     <dl class="sm-list">
       <dt>{$t("set.sysmon.cpu")}</dt><dd>{info.cpuLoad < 0 ? $t("set.sysmon.notYet") : Math.round(info.cpuLoad) + " %"}</dd>
       <dt>{$t("set.sysmon.cpuMhz")}</dt><dd>{info.cpuMhz ? info.cpuMhz + " MHz" : "?"}</dd>
+      <!-- RTC-Takt (zählt im Deep Sleep): Quelle, live gemessene Frequenz und Abweichung vom Nennwert -->
+      <dt>{$t("set.sysmon.rtcClk")}</dt><dd>{rtcText(info, $t)}</dd>
       <dt>{$t("set.sysmon.temp")}</dt><dd>{Number(info.tempC).toFixed(1)} °C</dd>
       <dt>{$t("set.sysmon.uptime")}</dt><dd>{fmtUptime(info.uptimeMs)}</dd>
       <dt>{$t("set.sysmon.version")}</dt><dd class="mono">{info.fwVersion || "?"} / {UI_VERSION}</dd>

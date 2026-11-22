@@ -256,7 +256,7 @@ schlimmste Fall — die Lampe bleibt stumm, bis jemand den Stecker zieht.
 
 **Lösung:**
 - In `setup()` `enableLoopWDT()` (bzw. `esp_task_wdt_add(nullptr)` mit z. B. 15–30 s Timeout); die längste
-  legitime Blockade ist der Kanal-Scan in `bestChannel()` (≈ 2–3 s) und `probeCrystal()` (≈ 0,3 s).
+  legitime Blockade ist der Kanal-Scan in `bestChannel()` (≈ 2–3 s) und `probeCrystal()` (nur mit aktiviertem Quarz: ≤ 2 s, nach Neustart/Deep Sleep ≈ 35 ms).
 - Mutex-Wartezeiten im async_tcp-Pfad begrenzen (z. B. 100 ms) und bei Zeitüberschreitung mit 503
   antworten, statt ewig zu warten.
 - Der Reset-Grund `task_wdt` wird schon in `/get_system_info` angezeigt — zusammen mit Punkt 16 sieht man
@@ -770,8 +770,9 @@ Das TODO fordert Versionsfeld + Migration, die Entscheidung lautet „Reset beim
   sagen „STA“). Wirkt nicht, weil RDS bei verbundenem Heimnetz ohnehin aus ist — aber irreführend.
 - `src/tsf_clock.cpp:228`: Compiler-Warnung `-Wformat-truncation` in `logDrift()` (Puffer 52 Zeichen); der
   Text wird im Grenzfall nur abgeschnitten.
-- `src/rtc_crystal.cpp`: Mit aktiviertem Quarz wird er bei **jedem** Aufwachen neu geprüft (≈ 0,3 s wach,
-  Licht kommt trotzdem sofort) — unkritisch, könnte nach Deep Sleep entfallen.
+- ~~`src/rtc_crystal.cpp`: Mit aktiviertem Quarz wird er bei **jedem** Aufwachen neu geprüft~~ — **erledigt:**
+  die Prüfung misst zuerst sofort (nach Deep Sleep schwingt er noch, ≈ 35 ms); war er beim Einschalten nicht
+  da, wird nach dem Aufwachen gar nicht gesucht. Deaktiviert wird beim Start nie gesucht (Knopf „Quarz suchen“).
 
 ### 38. 🟢 Versionswarnung „passen nicht zusammen“, obwohl nichts aktualisiert wurde
 
@@ -808,3 +809,13 @@ einmal passiert (WLAN 2 s nach Upload-Start aus, Upload hing bis zum Timeout).
 
 29 (Rückfall bei OTA) zuerst — das ist der einzige Punkt, der eine Lampe ohne USB unbrauchbar machen kann.
 Danach 30, 31, 33, 34 (je ein kleiner Commit, 33 mit Host-Test), dann 32, 36, 37. Über 35 entscheidet ihr.
+
+### 40. 🟢 Arbeit, die ohne Bedarf in `loop()` lief (22.11.2026)
+
+> **Erledigt:** Systemmonitor-Messungen (WLAN, Hotspot-Geräte, Temperatur, RTC-Takt) nur noch, solange
+> `/get_system_info` abgefragt wird (`fresh: false` bei veralteten Werten); Schnappschüsse für die Webhandler
+> (`sharedStateLoop`) nur bei laufendem WLAN; SSE-Vergleich nur mit verbundener Oberfläche;
+> `checkCelebrationLogic()` alle 10 s statt in jedem 2-ms-Durchlauf; WLAN-Status im seriellen Log nur bei
+> laufendem WLAN; Quarz-Suche beim Start nur noch mit aktiviertem Quarz (sonst per Knopf). Dabei gefunden:
+> Nach dem Umschalten auf den Quarz wurde der Kalibrierwert der Systemzeit nicht nachgezogen
+> (`esp_clk_slowclk_cal_set`) — behoben. Offen und bewusst nicht geändert: siehe README → Mögliche TODOs.

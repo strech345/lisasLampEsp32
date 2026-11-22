@@ -1,6 +1,7 @@
 // Schnappschüsse des globalen Zustands für den Webserver-Task — Implementierung
 // Vergleich per memcmp gegen die zuletzt veröffentlichte Rohkopie (memcpy, damit auch Füllbytes gleich sind):
-// unverändert → nichts zu tun. Kosten pro loop()-Durchlauf: Vergleich von ≈ 600 Byte.
+// unverändert → nichts zu tun. Kosten pro loop()-Durchlauf: Vergleich von ≈ 600 Byte — nur bei laufendem WLAN,
+// ohne WLAN ist der Webserver nicht erreichbar und es wird nichts veröffentlicht.
 #include "shared_state.h"
 #include <string.h>
 #include <freertos/FreeRTOS.h>
@@ -63,6 +64,18 @@ void initSharedState(const FullConfig* config, const SystemSettings* settings, c
 void sharedStateLoop() {
     if(s_srcConfig == nullptr)
         return;
+    // Ohne WLAN erreicht niemand den Webserver → nichts veröffentlichen. Beim Einschalten des WLANs sofort
+    // nachziehen (der Vergleich unten erkennt geänderte Config/Einstellungen, der Status wird neu gesammelt).
+    static bool wifiWasOn = false;
+    if(!isWiFiActive()) {
+        wifiWasOn = false;
+        return;
+    }
+    if(!wifiWasOn) {
+        wifiWasOn = true;
+        publish(false);
+        return;
+    }
     // memcmp ohne Sperre: s_config/s_settings schreibt nur dieser Task (loop()), Lesen ist hier sicher
     bool changed = memcmp(&s_config, s_srcConfig, sizeof(FullConfig)) != 0
                    || memcmp(&s_settings, s_srcSettings, sizeof(SystemSettings)) != 0;

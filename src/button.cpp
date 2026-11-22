@@ -77,7 +77,7 @@ void myRotaryEncoderCallback(RotaryEncoderEventType eventType, int16_t value) {
     case RotaryEncoderEventType::LongClick:
         // Langer Druck (2 s, ohne Drehen): Hotspot einschalten, gelber Blitz als Bestätigung
         serialPrint("LongClick Event!");
-        logEvent("WiFi started (long press)");
+        logEventf(Ev::BUTTON_WIFI_LONG_PRESS, "WiFi started (long press)");
         startAlert(ALERT_WARNING, 200);
         startWifi();
         break;
@@ -134,7 +134,7 @@ void myRotaryEncoderCallback(RotaryEncoderEventType eventType, int16_t value) {
         // Boot-Taste 10 s gehalten: Werksreset über denselben verzögerten Weg wie /factory_reset
         // (web_commands.cpp: Einstellungen zurücksetzen, Neustart nach ~500 ms) — kein delay() in loop()
         serialPrint("LongBootClick Event!");
-        logEvent("Factory reset (BOOT button)");
+        logEventf(Ev::BUTTON_FACTORY_RESET, "Factory reset (BOOT button)");
         startAlert(ALERT_ERROR, 2000); // rot bis zum Neustart
         queueWebCommand(STATE_CHANGE_FACTORY_RESET, nullptr);
         break;
@@ -237,7 +237,7 @@ void handle_boot_button(unsigned long currentMillis) {
                 lastBlinkMs = currentMillis;
                 flashLeds(0x00FF0000, 120); // rot
                 if(held < bootCountdownStartMs + 50)
-                    logEvent("BOOT held: factory reset countdown");
+                    logEventf(Ev::BUTTON_FACTORY_COUNTDOWN, "BOOT held: factory reset countdown");
             }
         }
     }

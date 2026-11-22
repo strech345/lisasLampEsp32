@@ -23,7 +23,8 @@ _Stand: November 2026_
 | `src/route_handlers.cpp` | HTTP-API (siehe unten) |
 | `src/json_utils.cpp` | JSON ↔ Strukturen inkl. Wertebereichsprüfung |
 | `src/store.cpp` | NVS-Persistenz, Standardwerte (aus `secrets.h`), verzögertes Speichern |
-| `src/event_log.cpp` | Ringpuffer (200 Einträge) für das Ereignisprotokoll, Mutex-geschützt |
+| `src/event_log.cpp` | Ereignisprotokoll: 200 Einträge à 3 Byte (Typ + Abstand in Minuten) im RTC-Speicher, Mutex-geschützt; Rechenlogik in `lib/lamp_logic/src/event_ring.cpp`, Typen in `include/event_types.h` |
+| `src/rtc_persist.cpp` | Gültigkeit aller `RTC_NOINIT`-Daten: Kennung der Firmware (Image-SHA) — nach Stromausfall oder Firmware-Wechsel ungültig |
 | `src/tsf_clock.cpp` | TSF-Uhrzeit-Fallback über WLAN-Beacons, Gangkorrektur ([tsf-uhrzeit.md](tsf-uhrzeit.md)) |
 | `src/rds_clock.cpp` | RDS-Uhrzeit über RDA5807M (optional) |
 | `src/rtc_crystal.cpp` | optionaler 32-kHz-Uhrenquarz |
@@ -71,28 +72,33 @@ aus `loop()` angefasst.
 **Schnappschüsse statt direktem Lesen (`shared_state.cpp`):** Die Handler lesen `FullConfig`,
 `SystemSettings` und den WLAN-/Uhr-Status nie direkt (loop() ändert sie gerade womöglich — halb kopierte
 SSIDs ohne Endnull). `sharedStateLoop()` am Ende von `loop()` veröffentlicht geänderte Strukturen sofort
-(`memcmp` gegen die letzte Kopie) und den Status alle 250 ms unter einem Mutex; die Handler holen sich
+(`memcmp` gegen die letzte Kopie) und den Status alle 250 ms unter einem Mutex — nur bei laufendem WLAN
+(ohne WLAN erreicht niemand den Webserver; beim Einschalten wird sofort nachgezogen); die Handler holen sich
 Kopien über `readConfigSnapshot()`, `readSystemSettingsSnapshot()` und `readStatusSnapshot()`. Die
 TSF-Bezugspunkte veröffentlicht `tsf_clock.cpp` ebenso (`publishEntries()`).
 
 **Treiberwerte nur aus dem Zwischenspeicher:** Werte, die Treiber- oder I²C-Zugriffe brauchen, liest
 `loop()` und legt sie ab; die Handler lesen nur diese Kopie. `systemInfoLoop()` (`system_info.cpp`, alle
-2 s): WLAN-Signal, Hotspot-Geräte, Temperatur. `rdsClockLoop()`: RSSI des RDS-Senders (`g_lastRssi`).
+2 s, aber nur solange `/get_system_info` in den letzten 15 s abgefragt wurde): WLAN-Signal, Hotspot-Geräte,
+Temperatur, RTC-Takt. Die erste Antwort nach einer Pause trägt `fresh: false` (veraltete Werte), der
+Systemmonitor verwirft sie und fragt 0,6 s später erneut. `rdsClockLoop()`: RSSI des RDS-Senders (`g_lastRssi`).
 So teilen sich nie zwei Tasks den I²C-Bus, und ein hängender Zugriff blockiert nicht den Webserver.
 
 ---
 
 ## Boot (`setup()`)
 
-1. `debugInit()` (Serial über UART0 und USB-CDC; nach dem Laden der Einstellungen gilt die gewählte Ausgabe),
-   `eventLogBoot()` (letzte 24 Protokolleinträge der vorigen Laufzeit aus dem RTC-Speicher übernehmen, dann
-   `Reset: <Grund>` — übersteht Deep Sleep, Neustart, Watchdog und Absturz), LittleFS, `initCrashInfo()`
+1. `rtcPersistInit()` (gelten die `RTC_NOINIT`-Daten? siehe unten), `debugInit()` (Serial über UART0 und
+   USB-CDC; nach dem Laden der Einstellungen gilt die gewählte Ausgabe), `eventLogBoot()` (Protokoll im
+   RTC-Speicher prüfen, bei Firmware-Wechsel „Firmware geändert, Protokoll neu“, dann der Neustart-Grund —
+   übersteht Deep Sleep, Neustart, Watchdog und Absturz), LittleFS, `initCrashInfo()`
    (Core-Dump zusammenfassen und löschen), `loadFullConfigOrDefault()`,
    `loadSystemSettingsOrDefault()` (enthält die LED-Anzahl)
 2. **Aufwachgrund** (`applyWakeupReason()`): Taster → Normalbetrieb mit Helligkeit 1; Timer → Sleep
 3. **LEDs sofort** setzen (Anzahl, Farbe, Helligkeit; bei Timer-Wakeup aus) — vor allem Langsamen
 4. `initClock()`: Zeitzone setzen, Uhrzeit aus NVS falls leer — vor den Weckern
-5. RTC-Quarz prüfen (Taktquelle nur beim Boot umschaltbar)
+5. RTC-Quarz: nur wenn aktiviert prüfen und umschalten (Taktquelle nur beim Boot umschaltbar; Suche bei
+   deaktiviertem Quarz nur per Knopf, `rtcCrystalLoop()`)
 6. Module initialisieren (Zeiger auf den globalen Zustand), Wecker übernehmen
 7. Auftragsablage, Routen, WLAN-Controller (Kanal aus RTC-Speicher oder Scan), `startWifi(false)` —
    nur Heim-WLAN, kein Hotspot (der kommt nur per langem Tastendruck)
@@ -108,16 +114,20 @@ processWebCommands()       Aufträge vom Webserver ausführen
 wifiLoop()                 Events, DNS, Auto-Start/-Stopp, NTP-Status, Wiederverbinden
 tsfClockLoop()             TSF-Snapshot/-Fallback
 rdsClockLoop()             RDS-Zustandsmaschine
+rtcCrystalLoop()           Quarz-Suche per Knopf (nur nach Anforderung, ≤ 2 s, nicht blockierend)
 statusLedTick()            Blinkmuster der Status-LED
 rotary_loop()              Drehknopf und Tasten
 ledUpdate()                WS2812FX rendern, Blitz beenden
 checkAlarmStates()         Wecker starten/stoppen (alle 10 s)
 checkAlertState()          Hinweis-Ablauf
 checkGoodNightMode()       Gute-Nacht-Ablauf
-checkCelebrationLogic()    Feiertag prüfen
+checkCelebrationLogic()    Feiertag prüfen (alle 10 s)
 checkLampState()           aktiven Zustand bestimmen (muss nach den Modi laufen)
 updateLed()                LEDs beim Zustandswechsel setzen, Helligkeitsverläufe alle 5 s
 checkToSave()              verzögertes Speichern (5 s)
+systemInfoLoop()           Treiberwerte für den Systemmonitor (nur bei offenem Monitor)
+sharedStateLoop()          Schnappschüsse für die Webhandler (nur bei laufendem WLAN)
+eventsLoop()               Änderungen per SSE pushen (alle 200 ms, nur mit verbundener Oberfläche)
 checkToGoSleep()           Deep Sleep prüfen (alle 10 s)
 vTaskDelayUntil()          Rest des 2-ms-Takts schlafen (LOOP_PERIOD_MS)
 ```
@@ -147,6 +157,31 @@ ein paar Sekunden blockiert.
 Strukturen werden binär gespeichert. Nach dem Laden wird `FullConfig` plausibilisiert (`sanitizeFullConfig()` in `lib/lamp_logic`: Szenen 1–6, aktive Szene vorhanden, Helligkeit 0–7, kaputte Wecker → leerer Platz, Dauern 1–1440 min; korrigiert → gleich gespeichert, Protokoll „Config repaired after load“), in `SystemSettings` werden alle Texte terminiert. **Ändert sich ihre Größe** (Firmware-Update), werden sie auf
 Standard zurückgesetzt — siehe TODO in der [README](../README.md).
 
+## RTC-Speicher (`RTC_NOINIT`)
+
+Übersteht Deep Sleep, Neustart, Watchdog und Absturz, nicht aber Stromausfall. Darin liegen das
+Ereignisprotokoll (`event_log.cpp`), „Wecker heute ausgelöst“ (`alarm.cpp`), „Feier heute gestartet“
+(`celebration.cpp`) und die Abgleich-Zeitpunkte (`clock_sync.cpp`).
+
+**Gültigkeit zentral (`rtc_persist`):** Beim Start vergleicht `rtcPersistInit()` die ersten 4 Byte der
+Image-SHA der laufenden Firmware mit der im RTC-Speicher gemerkten. Nach dem Einschalten oder wenn eine andere
+Firmware lief, sind **alle** RTC-Daten ungültig und werden zurückgesetzt — eine andere Firmware kann die
+Variablen an anderen Adressen oder in anderem Format haben. Folge: Nach jedem Update sind Protokoll,
+Wecker-/Feier-Merker und Abgleich-Zeitpunkte leer (ein Update in den 10 min nach einem Wecker kann ihn ein
+zweites Mal auslösen).
+
+**Ereignisprotokoll:** Ringpuffer mit 200 Einträgen à 3 Byte: Typ (`enum class Ev : uint8_t`, Nummern
+stabil, nur anhängen) und Abstand zum vorigen Eintrag in ganzen Minuten. Gemessen wird mit dem **RTC-Zähler**
+(`esp_rtc_get_time_us()`): Er läuft seit dem Einschalten über Neustart, Absturz und Deep Sleep weiter und
+wird vom Stellen der Uhr nicht berührt — die Systemzeit braucht das Protokoll nicht. Der Kopf hält als Anker
+den Zählerstand (Minuten) des neuesten Eintrags; die API liefert je Eintrag `ago` = Minuten vor jetzt
+(Zähler jetzt − Anker + Summe der jüngeren Abstände). Abstände über 45 Tage → interne Zeitsprung-Einträge.
+Die Oberfläche zeigt „vor X min“ und als Tooltip die absolute Zeit nach der Uhr des Browsers. Ohne Quarz
+läuft der Zähler im Deep Sleep auf dem RC-Oszillator (gleiche Ungenauigkeit wie die Systemzeit).
+Zahlenwerte, SSIDs, Versionen usw. stehen nur im seriellen Log (`logEventf()`).
+Neue Typen: in `event_types.h` ans Blockende, Text `ev.<nr>` in `de.js` und `en.js` —
+`test/native/check_event_texts.py` (in `run.sh`) prüft das.
+
 ---
 
 ## HTTP-API
@@ -166,13 +201,14 @@ POSTs ohne Nutzdaten senden `{}`.
 | `/set_led_count` | POST | `{"count": 1–16}` → Anzahl der LEDs, sofort wirksam (in `SystemSettings`) |
 | `/set_option` | POST | `{"option": "warnings\|deepSleep\|tsfFallback\|rdsClock\|rtcCrystal\|statusLed\|serialLog\|eventLog\|logUsb", "enabled": bool}`; `rtcCrystal` startet neu, Debug-Optionen wirken sofort |
 | `/get_status` | GET | Uhrzeit, NTP-Status, `staConfigValid` (Heimnetz verbunden), `staActive` (Heimnetz an/im Aufbau), `lastSyncOk` (letzter Versuch), `everSynced`, `nextSyncInMs` (0 = läuft gerade, -1 = kein Heimnetz) |
-| `/get_system_info` | GET | Live-Systemdaten: `uptimeMs`, `cpuLoad` (0–100, 1 Nachkommastelle, Mittel seit vorigem Aufruf, -1 = nicht messbar), `cpuMhz` (aktueller CPU-Takt), `heapTotal/heapFree/heapMinFree/heapMaxAlloc`, `fsTotal/fsUsed`, `sketchSize/sketchFree/flashSize`, `rssi` (Lampe→Router, 0 ohne STA-Verbindung), `apClients` (Geräte am Hotspot: `[{ip, rssi, you}]`, `ip` leer wenn unbekannt, `you` = IP des Anfragenden, leeres Array ohne AP/Geräte, keine MACs), `tempC`, `resetReason` (`poweron\|software\|panic\|int_wdt\|task_wdt\|wdt\|brownout\|deepsleep\|ext\|usb\|unknown`), `wifiMsgDropped` (verworfene Nachrichten der WLAN-Queue, 32 Plätze; sollte 0 sein), `fwVersion` (Build-Version aus git, `scripts/version.py`; steht auch in `/get_system_config`, die UI vergleicht sie mit ihrer eigenen und warnt bei Abweichung), `lastCrash` (nur nach einem Absturz: `task … pc 0x… ra 0x… [cause …]`, `cause` nur bei CPU-Ausnahmen, bleibt bis zum nächsten; auflösen mit `riscv32-esp-elf-addr2line -pfiaC -e .pio/build/esp32c3/firmware.elf <pc> <ra>`); `clock` (`now`, `ref` = Bezug der Uhr `ntp\|rds\|tsf\|client\|nvs\|none`, `refAt` (Unix-Sekunden, 0 bei nvs/none), `refGen` (TSF: Stufe der Bezüge), `errMs` (geschätzte größte Abweichung, -1 = unbekannt), `ntpAt`/`rdsAt`/`tsfAt`/`clientAt` in Unix-Sekunden, 0 = noch nie; `lastSyncOk`, `staActive`, `nextSyncInMs` mit 0 = läuft gerade, -1 = kein Heimnetz; `rdsNextInS` mit -2 = RDS aus/kein Modul, -1 = ruht wegen NTP, 0 = läuft; `clock_sync.cpp`); Sketch-/Flash-Größen und Reset-Grund werden einmalig gecacht (`system_info.cpp`) |
+| `/get_system_info` | GET | Live-Systemdaten: `uptimeMs`, `cpuLoad` (0–100, 1 Nachkommastelle, Mittel seit vorigem Aufruf, -1 = nicht messbar), `cpuMhz` (aktueller CPU-Takt), `heapTotal/heapFree/heapMinFree/heapMaxAlloc`, `fsTotal/fsUsed`, `sketchSize/sketchFree/flashSize`, `rssi` (Lampe→Router, 0 ohne STA-Verbindung), `apClients` (Geräte am Hotspot: `[{ip, rssi, you}]`, `ip` leer wenn unbekannt, `you` = IP des Anfragenden, leeres Array ohne AP/Geräte, keine MACs), `fresh` (false = Treiberwerte veraltet, weil vorher lange nicht abgefragt), `tempC`, `rtcSrc` (RTC-Takt: `xtal` = 32-kHz-Quarz, `rc` = RC-Oszillator), `rtcNomHz` (Nennfrequenz), `rtcHz` (gegen den Hauptquarz gemessen, 0 = Messung fehlgeschlagen), `resetReason` (`poweron\|software\|panic\|int_wdt\|task_wdt\|wdt\|brownout\|deepsleep\|ext\|usb\|unknown`), `wifiMsgDropped` (verworfene Nachrichten der WLAN-Queue, 32 Plätze; sollte 0 sein), `fwVersion` (Build-Version aus git, `scripts/version.py`; steht auch in `/get_system_config`, die UI vergleicht sie mit ihrer eigenen und warnt bei Abweichung), `lastCrash` (nur nach einem Absturz: `task … pc 0x… ra 0x… [cause …]`, `cause` nur bei CPU-Ausnahmen, bleibt bis zum nächsten; auflösen mit `riscv32-esp-elf-addr2line -pfiaC -e .pio/build/esp32c3/firmware.elf <pc> <ra>`); `clock` (`now`, `ref` = Bezug der Uhr `ntp\|rds\|tsf\|client\|nvs\|none`, `refAt` (Unix-Sekunden, 0 bei nvs/none), `refGen` (TSF: Stufe der Bezüge), `errMs` (geschätzte größte Abweichung, -1 = unbekannt), `ntpAt`/`rdsAt`/`tsfAt`/`clientAt` in Unix-Sekunden, 0 = noch nie; `lastSyncOk`, `staActive`, `nextSyncInMs` mit 0 = läuft gerade, -1 = kein Heimnetz; `rdsNextInS` mit -2 = RDS aus/kein Modul, -1 = ruht wegen NTP, 0 = läuft; `clock_sync.cpp`); Sketch-/Flash-Größen und Reset-Grund werden einmalig gecacht (`system_info.cpp`) |
 | `/events` | GET (SSE) | Push-Nachrichten, höchstens 4 Verbindungen: `lamp` `{state, activeSet, brightness}`, `config` `{rev}` (Konfiguration ohne Szene/Helligkeit geändert), `log` `{lastSeq}` (höchstens 1/s), `ping` alle 30 s. Mit Verbindung pollt die UI weder `/get_config` (Szene) noch `/get_event_log`; ohne (Mock, alte Browser, Abbruch) wie bisher alle 10 s |
-| `/get_event_log` | GET | Ereignisprotokoll, neueste zuerst, gestreamt: `{uptimeMs, unixTime, lastSeq, events:[{seq, uptimeMs, unixTime, msg}]}`; `?since=<seq>` liefert nur neuere Einträge (die UI lädt so nur Neues nach) |
+| `/get_event_log` | GET | Ereignisprotokoll, neueste zuerst, gestreamt: `{next, lastSeq, entries:[{seq, ago, ev, gap?}]}` — `ago` Minuten vor jetzt (`null` nur, falls der RTC-Zähler zurückgesprungen ist), `ev` Typnummer (`include/event_types.h`, Text in der UI unter `ev.<nr>`), `gap: true` = davor liegt eine Lücke mit unbekannter Dauer (Notfall); `?since=<seq>` liefert nur Einträge mit `seq > since` — die UI fragt mit `since=lastSeq` (nicht `next`) und lädt so nur Neues nach (`svelte-ui/src/lib/eventLogSync.js`, getestet in `run.sh`) |
 | `/get_tsf_fallback`, `/get_rds_clock`, `/get_rtc_crystal` | GET | Detailstatus der Zeitquellen; TSF: `storedAps`, `lastSnapshotMs` (ms her), `lastCalcResult`, `lastCalcAps`, `lastCalcDeviationMs` (Mittel), `lastCalcMaxDevMs` (Maximum), Genauigkeitstest beim Snapshot `checkAps` (0 = noch keiner), `checkMaxDevMs`, `checkSpanS`, `storedNtpAps` (Generation 0), `storedDriftAps` (mit Gangkorrektur), `lastCalcGen`, `aps` (`[{id, gen, drift, hist}]`, Gang in ppb, `hist` = letzte Messungen, neueste zuerst) (siehe [tsf-uhrzeit.md](tsf-uhrzeit.md)); Snapshots nur automatisch nach NTP, kein Auslöser von Hand |
 | `/set_time` | POST | `{"unixMs": Date.now()}`: Uhrzeit des verbundenen Geräts übernehmen (2020–2100, sonst 400). Auftrag für `loop()`, die Wartezeit seit dem Empfang wird aufgeschlagen (`setClockFromClient()` in `clock_sync.cpp`); Quelle `client`, zählt wie NTP/RDS als gültige Zeitquelle, erzeugt aber keinen TSF-Snapshot |
 | `/trigger_ntp_sync` | POST | NTP von Hand: `requestTimeSync()` verbindet bei Bedarf das Heimnetz und fragt NTP; 409 ohne gespeichertes Heimnetz; scheitert NTP, läuft wie immer der TSF-Fallback (Ergebnis über `/get_system_info` → `clock.ntpAt`/`tsfAt`) |
 | `/trigger_rds_sync` | POST | RDS von Hand: `requestRdsSync()` startet sofort einen Suchlauf, unabhängig von Zeitplan und NTP-Stand; 409, wenn RDS aus oder kein Modul da ist (Ergebnis über `clock.rdsAt`, `rdsNextInS` = 0 solange er läuft) |
+| `/search_rtc_crystal` | POST | 32-kHz-Quarz suchen (≤ 2 s in `rtcCrystalLoop()`; Ergebnis über `/get_rtc_crystal`: `searching` false = fertig, dann `available`, `freqHz`); 409, wenn der Quarz schon Taktquelle ist |
 | `/trigger_wifi_scan` | POST | WLAN-Suche starten (409 wenn Suche/Test läuft) |
 | `/get_wifi_scan` | GET | `{"status":"idle\|running\|done\|failed","networks":[{ssid,rssi,secure}]}`, stärkstes zuerst, max. 20 |
 | `/test_wifi` | POST | `{"slot":1\|2,"ssid":…,"password":…}` Verbindungstest; `******` = gespeichertes Passwort des Feldes |

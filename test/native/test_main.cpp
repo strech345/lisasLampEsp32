@@ -1,4 +1,4 @@
-// Host-Tests der reinen Rechenlogik (lib/lamp_logic): nächste Weckzeit, Deep-Sleep-Dauer, TSF-Gang.
+// Host-Tests der reinen Rechenlogik (lib/lamp_logic): nächste Weckzeit, Deep-Sleep-Dauer, TSF-Gang, Ereignis-Ringpuffer.
 // Ausführen: ./test/native/run.sh (baut mit g++ und startet die Tests; Exit-Code 1 bei Fehlern).
 #include <cstdlib>
 #include <cstring>
@@ -7,6 +7,7 @@
 #include "check.h"
 #include "config_sanitize.h"
 #include "date_utils.h"
+#include "event_ring.h"
 #include "sleep_calc.h"
 #include "tsf_math.h"
 
@@ -291,6 +292,106 @@ static void tsf_drift_implausible_or_restart_rejected() {
     CHECK(!tsfUpdateDrift(old, restarted, nullptr, nullptr));
 }
 
+// --- Ereignis-Ringpuffer ---
+
+static bool ringKnown(uint8_t t) { return t >= 1 && t <= 20; }
+
+static void ring_gap_is_counter_minutes() {
+    // Der Zähler wird von der Hülle schon auf ganze Minuten abgerundet; der Abstand ist die Differenz
+    EventLog l;
+    ringReset(l);
+    ringAppend(l, 1, 100);
+    ringAppend(l, 2, 130);
+    CHECK_EQ(l.e[1].gapMin, 30);
+    CHECK_EQ(l.anchorMin, 130u);
+    ringAppend(l, 3, 130); // gleiche Minute: Abstand 0
+    CHECK_EQ(l.e[2].gapMin, 0);
+    CHECK_EQ(l.e[0].gapMin, 0); // erster Eintrag
+}
+
+static void ring_overflow_keeps_newest() {
+    EventLog l;
+    ringReset(l);
+    for (int i = 0; i < 210; i++) ringAppend(l, (uint8_t)(1 + i % 20), 1000 + i);
+    CHECK_EQ(l.count, EVENT_LOG_SIZE);
+    CHECK_EQ(ringSeqAt(l, 0), 11u);
+    CHECK_EQ(ringSeqAt(l, EVENT_LOG_SIZE - 1), 210u);
+    CHECK_EQ(ringTypeAt(l, 0), 1 + 10 % 20);
+    CHECK_EQ(ringAgeAt(l, EVENT_LOG_SIZE - 1, 1209), 0u);
+    CHECK_EQ(ringAgeAt(l, 0, 1209), 199u);
+    CHECK(ringValid(l, ringKnown));
+}
+
+static void ring_time_jump_for_long_gap() {
+    EventLog l;
+    ringReset(l);
+    ringAppend(l, 1, 1000);
+    const uint32_t gap = 60u * 1440u; // 60 Tage > GAP_MAX (≈45,5 Tage)
+    ringAppend(l, 2, 1000 + gap);
+    CHECK_EQ(l.count, 3);
+    CHECK_EQ(ringTypeAt(l, 1), EV_TIME_JUMP);
+    CHECK_EQ(l.e[(l.head + 1) % EVENT_LOG_SIZE].gapMin, GAP_MAX);
+    CHECK_EQ(l.e[(l.head + 2) % EVENT_LOG_SIZE].gapMin, gap - GAP_MAX);
+    CHECK_EQ(l.nextSeq, 4u); // der Zeitsprung zählt als Eintrag
+    // Alter des ersten: Zeitsprung und Rest werden mitgezählt
+    CHECK_EQ(ringAgeAt(l, 0, 1000 + gap), gap);
+    CHECK_EQ(ringAgeAt(l, 2, 1000 + gap), 0u);
+}
+
+static void ring_age_over_several_entries() {
+    EventLog l;
+    ringReset(l);
+    ringAppend(l, 1, 500);
+    ringAppend(l, 2, 510);
+    ringAppend(l, 3, 540);
+    ringAppend(l, 4, 541);
+    const uint32_t now = 550; // neuester ist 9 min her
+    CHECK_EQ(ringAgeAt(l, 3, now), 9u);
+    CHECK_EQ(ringAgeAt(l, 2, now), 10u);
+    CHECK_EQ(ringAgeAt(l, 1, now), 40u);
+    CHECK_EQ(ringAgeAt(l, 0, now), 50u);
+    CHECK_EQ(ringAgeAt(l, 4, now), AGE_UNKNOWN); // außerhalb
+    CHECK(!ringGapBefore(l, 2));
+}
+
+static void ring_counter_reset_gives_unknown() {
+    EventLog l;
+    ringReset(l);
+    ringAppend(l, 1, 5000);
+    ringAppend(l, 2, 5010);
+    ringAppend(l, 3, 20);   // Zähler kleiner als Anker (Stromausfall ohne Erkennung)
+    CHECK_EQ(l.e[(l.head + 2) % EVENT_LOG_SIZE].gapMin, GAP_UNKNOWN);
+    ringAppend(l, 4, 30);
+    CHECK(ringGapBefore(l, 2));
+    CHECK(!ringGapBefore(l, 1));
+    CHECK_EQ(ringAgeAt(l, 3, 35), 5u);
+    CHECK_EQ(ringAgeAt(l, 2, 35), 15u);
+    CHECK_EQ(ringAgeAt(l, 1, 35), AGE_UNKNOWN);
+    CHECK_EQ(ringAgeAt(l, 0, 35), AGE_UNKNOWN);
+    // jetzt kleiner als Anker → alles unbekannt
+    CHECK_EQ(ringAgeAt(l, 3, 10), AGE_UNKNOWN);
+}
+
+static void ring_valid_rejects_broken() {
+    EventLog l;
+    ringReset(l);
+    ringAppend(l, 1, 10);
+    ringAppend(l, EV_TIME_JUMP, 11);
+    CHECK(ringValid(l, ringKnown));
+    EventLog a = l;
+    a.head = EVENT_LOG_SIZE;
+    CHECK(!ringValid(a, ringKnown));
+    EventLog b = l;
+    b.e[0].type = 99;
+    CHECK(!ringValid(b, ringKnown));
+    EventLog c = l;
+    c.count = EVENT_LOG_SIZE + 1;
+    CHECK(!ringValid(c, ringKnown));
+    EventLog d = l;
+    d.nextSeq = 1; // kleiner als count
+    CHECK(!ringValid(d, ringKnown));
+}
+
 int main() {
     setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1); // wie TIMEZONE in wifi_controller.cpp
     tzset();
@@ -317,6 +418,12 @@ int main() {
     RUN(tsf_drift_measured_after_two_hours);
     RUN(tsf_drift_too_short_keeps_old_point);
     RUN(tsf_drift_implausible_or_restart_rejected);
+    RUN(ring_gap_is_counter_minutes);
+    RUN(ring_overflow_keeps_newest);
+    RUN(ring_time_jump_for_long_gap);
+    RUN(ring_age_over_several_entries);
+    RUN(ring_counter_reset_gives_unknown);
+    RUN(ring_valid_rejects_broken);
 
     std::printf("\n%d Prüfungen, %d Fehler\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

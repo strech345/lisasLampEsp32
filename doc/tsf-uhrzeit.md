@@ -342,8 +342,8 @@ seit dem letzten NTP, nicht mit der Zahl der Berechnungen. Die Rechenfunktionen 
 
 ## 7.1 Gangmessungen beobachten
 
-Jede Gangmessung landet (a) im Bezugspunkt im Flash und (b) als Zeile im Ereignisprotokoll (nur RAM, geht
-bei Deep Sleep/Neustart verloren):
+Jede Gangmessung landet (a) im Bezugspunkt im Flash, (b) als Eintrag „TSF: Gang gemessen“ (ohne Werte) im
+Ereignisprotokoll und (c) mit allen Werten als Zeile im seriellen Log:
 
 ```
 TSF: drift 3a:4f:c1 +12.40ppm 5h avg +12.20

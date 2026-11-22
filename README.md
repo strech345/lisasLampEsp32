@@ -80,11 +80,24 @@ Weitere Details, Mock-Modus und UI-Entwicklung: [doc/build-und-deploy.md](doc/bu
   `src/store.cpp`). Lösung: Versionsfeld in den gespeicherten Strukturen + Migration alter Versionen.
   Bis dahin: nach Updates, die diese Strukturen ändern, die Lampe neu einrichten.
 
+### Mögliche TODOs
+
+Auffällig, aber kein klarer Fall — erst angehen, wenn es einen Anlass gibt:
+
+- **Uhrzeit alle 30 min in den NVS** (`updateTelemetryWiFiStatus()` in `src/wifi_controller.cpp`): Bei wacher,
+  per NTP gestellter Lampe wird die Zeit alle 30 min gesichert. Nach einem Neustart hilft der Wert nur begrenzt
+  (die Zeit, die die Lampe aus war, fehlt ohnehin), er schont aber die Uhr nach Abstürzen. Weniger
+  Flash-Schreibzugriffe wären möglich, wenn man nur vor Neustart/Deep Sleep sichert.
+- **Quarz fällt während des Betriebs aus** (kalte Lötstelle): Die Firmware prüft ihn nur beim Start. Bleibt er
+  im Deep Sleep stehen, läuft der Weck-Timer nicht weiter — die Lampe wacht dann nur noch per Taster auf (kein
+  Wecker). Der ESP32-C3 hat einen XTAL32K-Watchdog, der automatisch auf den RC-Oszillator umschalten kann
+  (`RTC_CNTL_XTAL32K_AUTO_BACKUP`); bisher nicht genutzt.
+
 ## Entwicklung
 
-- Serieller Monitor: `pio device monitor` (Log standardmäßig über UART0/TX = GPIO21, 115200 Baud;
-  umstellbar auf USB unter Einstellungen → System). Mit dem Test-Adapter statt FTDI:
-  `rig up && rig log -f --src uart0` (siehe [doc/testrig.md](doc/testrig.md)).
+- Serielles Log: standardmäßig über UART0/TX = GPIO21, 115200 Baud, mitgelesen vom Test-Adapter:
+  `rig up && rig log -f --src uart0` (siehe [doc/testrig.md](doc/testrig.md)). Umstellbar auf USB unter
+  Einstellungen → System, dann `pio device monitor` über den USB-Port der Lampe.
   Bei Problemen mit dem Wiederverbinden hilft die VS-Code-Erweiterung
   [Serial Monitor](https://marketplace.visualstudio.com/items?itemName=ms-vscode.vscode-serial-monitor).
 - Kommentare und Doku sind auf Deutsch. Pins nur in `include/pins.h`, Zugangsdaten nur in

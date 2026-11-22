@@ -6,6 +6,8 @@ wiederhergestellt (HotspotTest).
 """
 
 import json
+import re
+import time
 import unittest
 from datetime import date, timedelta
 
@@ -42,6 +44,36 @@ class ApiConfigTest(HotspotTest):
         self.wait_json("/get_config", lambda c: c["activeSet"] == target, what=f"activeSet={target}")
         self.rig.wait(rf'^sse lamp .*"activeSet":{target}\b', after=seq, timeout=3, src=["evt"])
         self.rig.sse_close()
+
+    def test_szene_drehknopf_im_protokoll(self):
+        """Szene am Drehknopf wechseln (gedrückt halten + drehen) → /events meldet sofort "log", und der Abruf
+        wie in der Oberfläche (?since=<lastSeq> vom Abruf davor) liefert den Eintrag "Szene gewechselt".
+        Regression: die Oberfläche fragte mit since=next und sah neue Einträge erst nach komplettem Neuladen."""
+        scene_changed = 42  # Ev::SCENE_CHANGED (include/event_types.h)
+        seq = self.rig.mark("Szene am Drehknopf")
+        self.rig.sse_open("/events")
+        self.rig.wait(r"^sse hello", after=seq, timeout=5, src=["evt"])
+        before = self.get_json("/get_event_log")["lastSeq"]
+        seq = self.rig.mark("Drehknopf: halten + drehen")
+        self.rig.hold("encoder_sw")
+        try:
+            time.sleep(0.3)
+            self.rig.turn(+1)
+            time.sleep(0.3)
+        finally:
+            self.rig.release("encoder_sw")
+        self.rig.wait(r"^Scene \d+", after=seq, timeout=3, src=["uart0"])
+        # Push kommt höchstens 1 s verzögert (SSE_LOG_MIN_INTERVAL_MS), nicht erst beim nächsten Polling
+        pushed = self.rig.wait(r'^sse log .*"lastSeq":\d+', after=seq, timeout=3, src=["evt"])
+        pushed_last = int(re.search(r'"lastSeq":(\d+)', pushed.text).group(1))
+        self.assertGreater(pushed_last, before)
+        self.rig.sse_close()
+
+        newer = self.get_json(f"/get_event_log?since={before}")
+        self.assertIn(scene_changed, [e["ev"] for e in newer["entries"]], f"since={before}: {newer}")
+        self.assertTrue(all(e["seq"] > before for e in newer["entries"]), newer)
+        self.assertEqual(self.get_json(f"/get_event_log?since={newer['lastSeq']}")["entries"], [],
+                         "?since=lastSeq liefert danach nichts mehr")
 
     def test_eigene_farbe(self):
         """Szene mit eigener Farbe anlegen, aktivieren: Lampe setzt genau diese Farbe."""

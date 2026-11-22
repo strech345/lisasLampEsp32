@@ -117,9 +117,9 @@ Verbindung zum externen WLAN verloren
   └─ nächster Versuch nach syncRetryMin (checkWifiStart), egal ob der Hotspot läuft
 ```
 
-Jede Trennung steht mit dem Grund des WLAN-Treibers im Protokoll (`STA disconnected: reason N`, z. B.
-2 = Anmeldung abgelaufen, 8 = selbst getrennt, 15/204 = Passwort falsch?, 201 = Netz nicht gefunden);
-die Weboberfläche zeigt ihn im Klartext (`logTranslations.js`).
+Jede Trennung steht im Ereignisprotokoll („Verbindung zum Heimnetz verloren“); den Grund des WLAN-Treibers
+zeigt nur das serielle Log (`STA disconnected: reason N`, z. B. 2 = Anmeldung abgelaufen, 8 = selbst
+getrennt, 15/204 = Passwort falsch?, 201 = Netz nicht gefunden).
 
 ### Captive Portal
 
@@ -159,7 +159,7 @@ wird deshalb im Sync-Callback gesetzt, nicht gepollt.
 Ist **LEDs → LED-Warnungen aktiv** eingeschaltet und die Lampe an (Helligkeit > 0), zeigt sie:
 - **rot**: keine gültige Uhrzeit (vor 2020),
 - **gelb**: letzte erfolgreiche Zeitquelle (NTP, TSF oder RDS) über 24 h her bzw. seit dem Einschalten
-  nach 30 min noch keine. Gerechnet wird mit den Abgleich-Zeitpunkten im RTC_NOINIT-Speicher (`clock_sync.cpp`, übersteht auch Neustart und Absturz),
+  nach 30 min noch keine. Gerechnet wird mit den Abgleich-Zeitpunkten im RTC_NOINIT-Speicher (`clock_sync.cpp`, übersteht auch Neustart und Absturz, nicht aber ein Firmware-Update),
   damit die Warnung auch im Deep-Sleep-Betrieb erscheint (`millis()` beginnt nach jedem Aufwachen bei 0).
 
 Eine ausgeschaltete Lampe wird durch Warnungen nie eingeschaltet.

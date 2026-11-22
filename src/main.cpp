@@ -17,6 +17,7 @@
 #include "lamp_state.h"
 #include "led.h"
 #include "rds_clock.h"
+#include "rtc_persist.h"
 #include "route_handlers.h"
 #include "rtc_crystal.h"
 #include "sleep_manager.h"
@@ -70,9 +71,10 @@ static bool applyWakeupReason() {
 
 // Einmalige Initialisierung beim Start
 void setup() {
+    rtcPersistInit(); // zuerst: entscheidet, ob die RTC-Daten (Protokoll, Uhr, Wecker, Feier) gelten
     debugInit();
     // Ereignisprotokoll: Einträge der vorigen Laufzeit übernehmen, Neustart-Grund — vor jedem logEvent()
-    eventLogBoot(resetReasonName());
+    eventLogBoot(resetReasonEvent());
     otaBootCheck(); // neue Firmware im Probelauf? Oder wurde gerade zurückgerollt?
     if(!LittleFS.begin()) {
         serialPrint("LittleFS mount failed");
@@ -96,7 +98,7 @@ void setup() {
     // --- Uhr und RTC-Quarz ---
     initClock(); // Zeitzone + Uhrzeit aus NVS, vor den Weckern
     initClockSync(); // Abgleich-Zeitpunkte der vorigen Laufzeit übernehmen (nach dem Einschalten: 0)
-    // Hardware-Prüfungen (Quarz, RDS-Modul) nur beim Einschalten, nicht nach Deep Sleep
+    // Hardware-Prüfungen (RDS-Modul) nur beim Einschalten, nicht nach Deep Sleep; Quarz siehe rtc_crystal.h
     bool fromDeepSleep = esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_UNDEFINED;
     initRtcCrystal(&systemSettings, fromDeepSleep); // Taktquelle nur beim Boot umschaltbar
 
@@ -136,7 +138,7 @@ void setup() {
     esp_task_wdt_reconfigure(&wdtConfig);
     enableLoopWDT();
 
-    logEvent("Boot");
+    logEvent(Ev::BOOT);
     serialPrintf("Initialized nach %lu ms", (unsigned long)millis());
 }
 
@@ -150,6 +152,7 @@ void loop() {
     wifiLoop();
     tsfClockLoop();
     rdsClockLoop();
+    rtcCrystalLoop(); // Quarz-Suche per Knopf (nur nach Anforderung)
     statusLedTick(wifiStatusBlinkCount()); // langsam = WLAN aus, 1× Heimnetz, 2× Hotspot, 3× beides
     rotary_loop();
     ledUpdate(); // nach rotary_loop: Helligkeitsänderung sofort rendern

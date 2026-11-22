@@ -27,9 +27,7 @@ void initCrashInfo() {
                 snprintf(text + n, sizeof(text) - n, " cause %lu", (unsigned long)summary->ex_info.mcause);
             saveCrashText(text); // NVS-Schreiben nur nach einem Absturz
             serialPrintf("Absturz (Core-Dump): %s", text);
-            char ev[52];
-            snprintf(ev, sizeof(ev), "Crash: %.15s pc %08lx", summary->exc_task, (unsigned long)summary->exc_pc);
-            logEvent(ev);
+            logEventf(Ev::CRASH, "Crash: %.15s pc %08lx", summary->exc_task, (unsigned long)summary->exc_pc);
         }
         free(summary);
         esp_core_dump_image_erase(); // nur einmal melden; die Zusammenfassung steht im NVS

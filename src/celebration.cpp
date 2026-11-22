@@ -1,9 +1,11 @@
 // Feier-Modus — Implementierung
 // Manuell gestoppter Modus wird für den Rest des Tages unterdrückt (Starttag im RTC-Speicher).
 #include "celebration.h"
+#include "system_utils.h" // isTimeForAction
 #include <time.h>
 #include <esp_attr.h>
 #include "debug_utils.h"
+#include "rtc_persist.h"
 
 // Party-Tage aus den Systemeinstellungen (in der Weboberfläche änderbar, Standard aus secrets.h)
 static const SystemSettings* s_settings = nullptr;
@@ -18,19 +20,19 @@ static bool celebrationActive = false;
 // Tag des letzten Starts als Jahr * 1000 + Jahrestag (tm_yday); -1 = heute noch nicht gestartet.
 // Verhindert einen Neustart nach manuellem Stopp — im RTC-Speicher, damit das auch nach Deep Sleep gilt
 // (sonst startete z. B. ein Timer-Wakeup um 23 Uhr den Regenbogen erneut), ebenso nach Neustart/Absturz.
-// Nach dem Einschalten ist der Speicher zufällig → die Kennung erkennt das und setzt -1.
-#define CELEBRATION_RTC_MAGIC 0xCE1EB001u
+// Nach dem Einschalten ist der Speicher zufällig → rtc_persist erkennt das (Einschalten, andere Firmware) → -1.
 struct CelebrationRtcState {
-    uint32_t magic;
     int32_t lastTriggeredDay;
 };
 RTC_NOINIT_ATTR static CelebrationRtcState s_rtc;
 
-// Liefert den gemerkten Starttag; nach dem Einschalten (Kennung fehlt) zuerst auf -1 setzen
+// Liefert den gemerkten Starttag; sind die RTC-Daten ungültig, beim ersten Zugriff auf -1 setzen
 static int32_t& lastTriggeredDay() {
-    if(s_rtc.magic != CELEBRATION_RTC_MAGIC) {
-        s_rtc.lastTriggeredDay = -1;
-        s_rtc.magic = CELEBRATION_RTC_MAGIC;
+    static bool checked = false;
+    if(!checked) {
+        checked = true;
+        if(!rtcDataValid())
+            s_rtc.lastTriggeredDay = -1;
     }
     return s_rtc.lastTriggeredDay;
 }
@@ -53,6 +55,11 @@ static bool isCelebrationDate(int m, int d) {
 
 // Prüft täglich ob ein Feiertag ist und startet den Modus um 7:00 Uhr
 void checkCelebrationLogic() {
+    // Feiertag beginnt um 7 Uhr und endet mit dem Tageswechsel: alle 10 s prüfen reicht (wie Wecker)
+    static unsigned long lastCheckMs = 0;
+    if(!isTimeForAction(&lastCheckMs, 10 * 1000))
+        return;
+
     time_t nowTime;
     time(&nowTime);
     struct tm* ptm = localtime(&nowTime);

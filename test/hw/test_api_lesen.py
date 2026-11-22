@@ -41,7 +41,14 @@ class ApiLesenTest(HotspotTest):
         self.assertLess(abs(s["systemTime"] - time.time()), 5)
 
     def test_systeminfo(self):
+        # Die Lampe misst Treiberwerte nur, solange abgefragt wird: erste Antwort nach einer Pause ist veraltet
         i = self.get_json("/get_system_info")
+        if not i.get("fresh", True):
+            time.sleep(0.5)
+            i = self.get_json("/get_system_info")
+        self.assertTrue(i["fresh"])
+        self.assertIn(i["rtcSrc"], ("xtal", "rc"))
+        self.assertGreater(i["rtcHz"], 0)
         self.assertEqual(i["cpuMhz"], 160)
         self.assertGreater(i["heapFree"], 30000)
         self.assertTrue(-1 <= i["cpuLoad"] <= 100)
@@ -51,12 +58,20 @@ class ApiLesenTest(HotspotTest):
         self.assertTrue(me[0]["ip"].startswith("4.3.2."))
 
     def test_ereignisprotokoll(self):
+        # Format: {"next", "lastSeq", "entries": [{"seq", "ago" (Minuten vor jetzt oder null), "ev" (Typ), "gap"?}]}
         log = self.get_json("/get_event_log")
         self.assertGreater(log["lastSeq"], 0)
-        seqs = [e["seq"] for e in log["events"]]
+        self.assertEqual(log["next"], log["lastSeq"] + 1)
+        seqs = [e["seq"] for e in log["entries"]]
         self.assertEqual(seqs, sorted(seqs, reverse=True), "neueste zuerst")
+        for e in log["entries"]:
+            self.assertIsInstance(e["ev"], int)
+            self.assertTrue(0 < e["ev"] < 250, f"ungültiger Typ: {e}")  # 250 = Zeitsprung, wird nicht geliefert
+            self.assertTrue(e["ago"] is None or (isinstance(e["ago"], int) and e["ago"] >= 0), f"Alter: {e}")
+        agos = [e["ago"] for e in log["entries"] if e["ago"] is not None]
+        self.assertEqual(agos, sorted(agos), "neueste zuerst: Alter aufsteigend")
         newer = self.get_json(f"/get_event_log?since={log['lastSeq']}")
-        self.assertEqual(newer["events"], [], "?since=lastSeq liefert nichts Neues")
+        self.assertEqual(newer["entries"], [], "?since=lastSeq liefert nichts Neues")
 
     def test_zeitquellen(self):
         for url in ("/get_tsf_fallback", "/get_rds_clock", "/get_rtc_crystal"):

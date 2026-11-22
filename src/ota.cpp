@@ -67,6 +67,7 @@ struct OtaState {
     uint32_t partDone;        // geschriebene Bytes des aktuellen Teils
     PackageHeader header;
     char error[80];
+    Ev errorEv;      // Ereignistyp des Fehlers (OTA_FAIL_*), wird in handleDone protokolliert
 };
 
 static volatile bool s_busy = false; // ein Update läuft
@@ -115,13 +116,13 @@ void otaBootCheck() {
         s_pendingVerify = true;
         if(!verifyFlag)
             setNvsFlag("verify", true);
-        logEvent("OTA: neue Firmware im Probelauf");
+        logEventf(Ev::OTA_TRIAL, "OTA: neue Firmware im Probelauf");
         serialPrint("OTA: neue Firmware im Probelauf, Bestätigung nach 60 s");
     } else if(verifyFlag) {
         // Die vorige (neue) Firmware war im Probelauf und ist abgestürzt → Bootloader hat diese alte gewählt
         setNvsFlag("verify", false);
         s_startHotspot = true; // wer gerade über den Hotspot aktualisiert hat, soll gleich wieder dran
-        logEvent("OTA: zurückgerollt");
+        logEventf(Ev::OTA_ROLLED_BACK, "OTA: zurückgerollt");
         serialPrint("OTA: neue Firmware abgestürzt, alte Version läuft wieder");
     }
 }
@@ -132,7 +133,7 @@ void otaConfirmIfPending() {
     s_pendingVerify = false;
     esp_ota_mark_app_valid_cancel_rollback();
     setNvsFlag("verify", false);
-    logEvent("OTA: Firmware bestätigt");
+    logEventf(Ev::OTA_CONFIRMED, "OTA: Firmware bestätigt");
     serialPrint("OTA: neue Firmware bestätigt");
 }
 
@@ -157,10 +158,12 @@ bool otaRestartStartsHotspot() {
     return start;
 }
 
-// Merkt einen Fehler im Zustand des Requests (erste Meldung gewinnt)
-static void fail(OtaState* st, const char* msg) {
+// Merkt einen Fehler im Zustand des Requests (erste Meldung gewinnt): ev = Ereignistyp fürs Protokoll,
+// msg = Text für die HTTP-Antwort und das serielle Log
+static void fail(OtaState* st, Ev ev, const char* msg) {
     if(!st->failed) {
         st->failed = true;
+        st->errorEv = ev;
         strlcpy(st->error, msg, sizeof(st->error));
     }
 }
@@ -185,14 +188,14 @@ static bool beginPackagePart(OtaState* st, bool fs) {
         s_fsUnmounted = true;
     }
     if(!Update.begin(fs ? st->header.fsSize : st->header.fwSize, fs ? U_SPIFFS : U_FLASH)) {
-        fail(st, Update.errorString());
+        fail(st, Ev::OTA_FAIL_WRITE, Update.errorString());
         return false;
     }
     char md5[33];
     memcpy(md5, fs ? st->header.fsMd5 : st->header.fwMd5, 32);
     md5[32] = '\0';
     if(!Update.setMD5(md5)) {
-        fail(st, "Paket: Prüfsumme ungültig.");
+        fail(st, Ev::OTA_FAIL_CHECKSUM, "Paket: Prüfsumme ungültig.");
         return false;
     }
     st->partDone = 0;
@@ -212,18 +215,15 @@ static void writePackage(OtaState* st, uint8_t* data, size_t len) {
             if(st->headerLen < sizeof(PackageHeader))
                 return;
             if(memcmp(st->header.magic, OTA_PACKAGE_MAGIC, 4) != 0) {
-                fail(st, "Kein Update-Paket (lisas-lamp-update.bin).");
+                fail(st, Ev::OTA_FAIL_NO_PACKAGE, "Kein Update-Paket (lisas-lamp-update.bin).");
                 return;
             }
             if(st->header.fwSize == 0 || st->header.fsSize == 0) {
-                fail(st, "Paket unvollständig (Teil fehlt).");
+                fail(st, Ev::OTA_FAIL_INCOMPLETE, "Paket unvollständig (Teil fehlt).");
                 return;
             }
             st->header.version[sizeof(st->header.version) - 1] = '\0';
-            char msg[52];
-            snprintf(msg, sizeof(msg), "OTA package %.19s", st->header.version);
-            logEvent(msg);
-            serialPrint(msg);
+            logEventf(Ev::OTA_PACKAGE, "OTA package %.19s", st->header.version); // Version nur seriell
             if(!beginPackagePart(st, false))
                 return;
             st->phase = PHASE_FW;
@@ -231,7 +231,7 @@ static void writePackage(OtaState* st, uint8_t* data, size_t len) {
             uint32_t size = st->phase == PHASE_FW ? st->header.fwSize : st->header.fsSize;
             size_t n = min(len, (size_t)(size - st->partDone));
             if(Update.write(data, n) != n) {
-                fail(st, Update.errorString());
+                fail(st, Ev::OTA_FAIL_WRITE, Update.errorString());
                 return;
             }
             st->partDone += n;
@@ -240,7 +240,7 @@ static void writePackage(OtaState* st, uint8_t* data, size_t len) {
             if(st->partDone < size)
                 continue;
             if(!Update.end()) { // prüft Größe und MD5; bei der Firmware auch das Image, dann Boot-Partition
-                fail(st, Update.errorString());
+                fail(st, Ev::OTA_FAIL_VERIFY, Update.errorString());
                 return;
             }
             if(st->phase == PHASE_FW) {
@@ -253,7 +253,7 @@ static void writePackage(OtaState* st, uint8_t* data, size_t len) {
                 s_bootSwitched = false; // beide Teile fertig → neue Firmware bleibt Boot-Partition
             }
         } else {
-            fail(st, "Paket länger als angegeben.");
+            fail(st, Ev::OTA_FAIL_TOO_LONG, "Paket länger als angegeben.");
             return;
         }
     }
@@ -269,15 +269,15 @@ static void handleUpload(AsyncWebServerRequest* request, const String& filename,
             return;
         // Nur über den eigenen Hotspot und nur von der eigenen Seite
         if(!requestFromHotspot(request)) {
-            fail(st, "Update nur über den Hotspot der Lampe.");
+            fail(st, Ev::OTA_FAIL_HOTSPOT_ONLY, "Update nur über den Hotspot der Lampe.");
             return;
         }
         if(!originMatchesHost(request)) {
-            fail(st, "Origin passt nicht zum Host.");
+            fail(st, Ev::OTA_FAIL_ORIGIN, "Origin passt nicht zum Host.");
             return;
         }
         if(s_busy && millis() - s_lastChunkMs < OTA_STALE_MS) {
-            fail(st, "Es läuft schon ein Update.");
+            fail(st, Ev::OTA_FAIL_BUSY, "Es läuft schon ein Update.");
             return;
         }
         cleanUp(); // ggf. Rest eines abgerissenen Uploads (Verbindung weg, handleDone nie aufgerufen)
@@ -288,12 +288,12 @@ static void handleUpload(AsyncWebServerRequest* request, const String& filename,
             st->package = true;
             st->phase = PHASE_HEADER;
         } else if(!fs && target != "firmware") {
-            fail(st, "Unbekanntes Update-Ziel.");
+            fail(st, Ev::OTA_FAIL_UNKNOWN_TARGET, "Unbekanntes Update-Ziel.");
             return;
         } else {
             // Dateisystem-Image darf keine Firmware sein (Firmware beginnt mit 0xE9; die App-Partition prüft das selbst)
             if(fs && len > 0 && data[0] == 0xE9) {
-                fail(st, "Das ist eine Firmware-Datei, kein Dateisystem-Image.");
+                fail(st, Ev::OTA_FAIL_WRONG_IMAGE, "Das ist eine Firmware-Datei, kein Dateisystem-Image.");
                 return;
             }
             if(fs) {
@@ -301,7 +301,7 @@ static void handleUpload(AsyncWebServerRequest* request, const String& filename,
                 s_fsUnmounted = true;
             }
             if(!Update.begin(UPDATE_SIZE_UNKNOWN, fs ? U_SPIFFS : U_FLASH)) {
-                fail(st, Update.errorString());
+                fail(st, Ev::OTA_FAIL_WRITE, Update.errorString());
                 remountFs();
                 return;
             }
@@ -310,11 +310,9 @@ static void handleUpload(AsyncWebServerRequest* request, const String& filename,
         s_lastChunkMs = millis();
         st->owner = true;
         noteWebActivity();
-        char msg[52];
-        snprintf(msg, sizeof(msg), "OTA start: %s %.30s", st->package ? "pkg" : (fs ? "fs" : "fw"),
-                 filename.c_str());
-        logEvent(msg);
-        serialPrint(msg);
+        const char* kind = st->package ? "pkg" : (fs ? "fs" : "fw");
+        logEventf(st->package ? Ev::OTA_START_PKG : (fs ? Ev::OTA_START_FS : Ev::OTA_START_FW), "OTA start: %s %.30s",
+                  kind, filename.c_str()); // Dateiname nur seriell
     }
     OtaState* st = (OtaState*)request->_tempObject;
     if(st == nullptr || !st->owner || st->failed)
@@ -323,11 +321,11 @@ static void handleUpload(AsyncWebServerRequest* request, const String& filename,
     if(st->package) {
         writePackage(st, data, len);
         if(!st->failed && final && st->phase != PHASE_DONE)
-            fail(st, "Paket unvollständig.");
+            fail(st, Ev::OTA_FAIL_INCOMPLETE, "Paket unvollständig.");
     } else if(len > 0 && Update.write(data, len) != len) {
-        fail(st, Update.errorString());
+        fail(st, Ev::OTA_FAIL_WRITE, Update.errorString());
     } else if(final && !Update.end(true)) {
-        fail(st, Update.errorString());
+        fail(st, Ev::OTA_FAIL_WRITE, Update.errorString());
     }
     if(st->failed) {
         cleanUp();
@@ -348,18 +346,16 @@ static void handleDone(AsyncWebServerRequest* request) {
     }
     if(st->owner && s_busy) { // Verbindung vor dem letzten Stück abgerissen
         cleanUp();
-        fail(st, "Upload unvollständig.");
+        fail(st, Ev::OTA_FAIL_UPLOAD_INCOMPLETE, "Upload unvollständig.");
     }
     if(st->failed) {
-        char msg[52];
-        snprintf(msg, sizeof(msg), "OTA failed: %.38s", st->error);
-        logEvent(msg);
+        logEvent(st->errorEv); // Text nur seriell und in der HTTP-Antwort
         serialPrintf("OTA fehlgeschlagen: %s", st->error);
         request->send(400, "application/json",
                       String("{\"status\":\"error\",\"message\":\"Update fehlgeschlagen: ") + st->error + "\"}");
         return;
     }
-    logEvent("OTA ok, restarting");
+    logEventf(Ev::OTA_OK_RESTART, "OTA ok, restarting");
     s_hotspotAfterRestart = true; // nach dem Neustart Hotspot wieder an (otaBeforeRestart schreibt ins NVS)
     request->send(200, "application/json", "{\"status\":\"ok\"}");
     queueWebCommand(STATE_CHANGE_RESTART, nullptr); // verzögerter Neustart in loop()

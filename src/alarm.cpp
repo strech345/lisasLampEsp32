@@ -8,6 +8,7 @@
 #include "debug_utils.h"
 #include <sys/time.h>
 #include "alarm_calc.h"
+#include "rtc_persist.h"
 
 // Hilfsstruct: aktuelle Uhrzeit und Wochentag
 struct TimeInfo {
@@ -37,21 +38,22 @@ static Alarm alarms[MAX_ALARMS];
 // Tag des letzten Auslösens pro Alarm als Jahr * 1000 + Jahrestag (tm_yday); -1 = noch nie.
 // RTC_NOINIT: übersteht Deep Sleep (jedes Aufwachen ist ein Neustart), ESP.restart(), Watchdog und Panic.
 // Sonst feuerte ein gestoppter Wecker nach einem Aufwachen im 10-min-Nachlauffenster erneut.
-// Nach dem Einschalten ist der Speicher zufällig → die Kennung erkennt das und setzt alles auf -1.
-#define ALARM_RTC_MAGIC 0xA1A2B001u
+// Nach dem Einschalten ist der Speicher zufällig → rtc_persist erkennt das (Einschalten, andere Firmware) → alles auf -1.
 struct AlarmRtcState {
-    uint32_t magic;
     int32_t lastTriggeredDay[MAX_ALARMS];
 };
 RTC_NOINIT_ATTR static AlarmRtcState s_rtc;
 
-// Stellt den RTC-Zustand bereit: nach dem Einschalten (Kennung fehlt) alle Auslösetage leeren
+// Stellt den RTC-Zustand bereit: sind die RTC-Daten ungültig, alle Auslösetage leeren — nur beim ersten Aufruf
 static void ensureRtcState() {
-    if(s_rtc.magic == ALARM_RTC_MAGIC)
+    static bool checked = false;
+    if(checked)
+        return;
+    checked = true;
+    if(rtcDataValid())
         return;
     for(int i = 0; i < MAX_ALARMS; i++)
         s_rtc.lastTriggeredDay[i] = -1;
-    s_rtc.magic = ALARM_RTC_MAGIC;
 }
 
 // Schlüssel für "heute": Jahr * 1000 + Jahrestag (eindeutig auch über den Jahreswechsel)

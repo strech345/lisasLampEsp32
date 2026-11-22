@@ -230,6 +230,24 @@ static const char* lampStateName(LampState s) {
     }
 }
 
+// Ereignistyp zum Zielzustand eines Zustandswechsels (für das Ereignisprotokoll)
+static Ev lampStateEvent(LampState s) {
+    switch(s) {
+    case LAMP_STATE_DEFAULT:     return Ev::STATE_DEFAULT;
+    case LAMP_STATE_ALARM:       return Ev::STATE_ALARM;
+    case LAMP_STATE_GOOD_NIGHT:  return Ev::STATE_GOOD_NIGHT;
+    case LAMP_STATE_ERROR:       return Ev::STATE_ERROR;
+    case LAMP_STATE_SUCCESS:     return Ev::STATE_SUCCESS;
+    case LAMP_STATE_WARNING:     return Ev::STATE_WARNING;
+    case LAMP_STATE_SLEEP:       return Ev::STATE_SLEEP;
+    case LAMP_STATE_CELEBRATION: return Ev::STATE_CELEBRATION;
+    case LAMP_STATE_SYS_ERROR:   return Ev::STATE_SYS_ERROR;
+    case LAMP_STATE_SYS_WARNING: return Ev::STATE_SYS_WARNING;
+    case LAMP_STATE_AP_WAITING:  return Ev::STATE_AP_WAITING;
+    default:                     return Ev::STATE_UNKNOWN;
+    }
+}
+
 // Helligkeit für kurze Hinweise: Nutzer-Helligkeit, bei ausgeschalteter Lampe volle Helligkeit,
 // damit der Hinweis sichtbar ist
 static uint8_t alertBrightness() {
@@ -298,9 +316,8 @@ void updateLed() {
 
     // --- Zustandswechsel erkennen und Übergangseffekte auslösen ---
     if(*s_lampState != lastLampState) {
-        char buf[52];
-        snprintf(buf, sizeof(buf), "State: %s -> %s", lampStateName(lastLampState), lampStateName(*s_lampState));
-        logEvent(buf);
+        logEventf(lampStateEvent(*s_lampState), "State: %s -> %s", lampStateName(lastLampState),
+                  lampStateName(*s_lampState));
     }
     if(*s_lampState != lastLampState) {
         applyStateEntry(*s_lampState);
@@ -374,9 +391,7 @@ void switchLightSet(int delta) {
         checkAndApplyColorMode(cfg);
     }
     saveFullConfig(cfg, true);
-    char buf[24];
-    snprintf(buf, sizeof(buf), "Scene %u", cfg.activeSet + 1);
-    logEvent(buf);
+    logEventf(Ev::SCENE_CHANGED, "Scene %u", cfg.activeSet + 1);
 }
 
 // Reagiert auf kurzen Drucktaster-Druck: je nach Zustand stoppen oder Gute-Nacht starten

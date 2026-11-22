@@ -202,7 +202,7 @@ static void checkAgainstSystemTime(uint8_t count) {
     g_checkSpanS = (uint32_t)(maxSpanUs / 1000000ULL);
     char msg[52];
     snprintf(msg, sizeof(msg), "TSF: check %u APs max +-%lums", (unsigned)aps, (unsigned long)g_checkMaxDevMs);
-    logEvent(msg);
+    logEvent(Ev::TSF_CHECK); // Werte nur seriell
     serialPrint(msg);
 }
 
@@ -222,7 +222,7 @@ static void logDrift(const uint8_t* bssid, int64_t measuredPpb, uint64_t spanUs,
     formatPpm(u, sizeof(u), usedPpb);
     snprintf(msg, sizeof(msg), "TSF: drift %02x:%02x:%02x %sppm %luh avg %s", bssid[3], bssid[4], bssid[5], m,
              (unsigned long)((spanUs + 1800000000ULL) / 3600000000ULL), u);
-    logEvent(msg);
+    logEvent(Ev::TSF_DRIFT); // Werte nur seriell
     serialPrint(msg);
 }
 
@@ -251,7 +251,7 @@ static void processSnapshot() {
     if(g_captureUnixUs < MIN_VALID_EPOCH_US) {
         // Ohne gültige Systemzeit wären die gespeicherten Referenzen wertlos
         serialPrint("TSF: snapshot discarded, time invalid");
-        logEvent("TSF: snapshot discarded, time invalid");
+        logEventf(Ev::TSF_SNAPSHOT_DISCARDED, "TSF: snapshot discarded, time invalid");
         return;
     }
 
@@ -318,7 +318,7 @@ static void processSnapshot() {
 
     char msg[52];
     snprintf(msg, sizeof(msg), "TSF: snapshot %d new, %d replaced, %d total", newAdded, updated, g_storedCount);
-    logEvent(msg);
+    logEvent(Ev::TSF_SNAPSHOT); // Werte nur seriell
     serialPrint(msg);
 }
 
@@ -328,7 +328,8 @@ static void reportInsufficient(uint8_t aps) {
     g_lastCalcAps = aps;
     char msg[52];
     snprintf(msg, sizeof(msg), "TSF: too few APs (%d)", aps);
-    logEvent(msg);
+    logEvent(Ev::TSF_TOO_FEW_APS); // Werte nur seriell
+    serialPrint(msg);
 }
 
 struct Estimate {
@@ -356,7 +357,7 @@ static void processFallback() {
     if(newCount == 0 || g_storedCount == 0) {
         g_lastCalcResult = "insufficient";
         g_lastCalcAps = 0;
-        logEvent("TSF: fallback has no data");
+        logEventf(Ev::TSF_NO_DATA, "TSF: fallback has no data");
         return;
     }
 
@@ -431,7 +432,7 @@ static void processFallback() {
     if(medianNowUs < MIN_VALID_EPOCH_US) {
         g_lastCalcResult = "invalid";
         g_lastCalcAps = keptCount;
-        logEvent("TSF: invalid reference time");
+        logEventf(Ev::TSF_INVALID_REF, "TSF: invalid reference time");
         return;
     }
 
@@ -477,7 +478,8 @@ static void processFallback() {
         publishEntries();
         char msg[52];
         snprintf(msg, sizeof(msg), "TSF: %d entries rebased", rebaseCount);
-        logEvent(msg);
+        logEvent(Ev::TSF_REBASED); // Werte nur seriell
+        serialPrint(msg);
     }
 
     g_lastCalcResult = "success";
@@ -489,7 +491,7 @@ static void processFallback() {
     char msg[52];
     snprintf(msg, sizeof(msg), "TSF: time set, %d APs gen %u +-%lums", keptCount, (unsigned)gStar,
              (unsigned long)g_lastCalcMaxDevMs);
-    logEvent(msg);
+    logEvent(Ev::TSF_TIME_SET); // Werte nur seriell
     serialPrint(msg);
 }
 
@@ -549,7 +551,7 @@ void tsfClockLoop() {
             g_snapshotScheduled = true;
             serialPrint("TSF: Starte Snapshot-Scan");
         } else {
-            logEvent("TSF: scan start failed");
+            logEventf(Ev::TSF_SCAN_START_FAILED, "TSF: scan start failed");
         }
         return;
     }
@@ -560,7 +562,7 @@ void tsfClockLoop() {
             g_fallbackScheduled = true;
             serialPrint("TSF: Starte Fallback-Scan");
         } else {
-            logEvent("TSF: scan start failed");
+            logEventf(Ev::TSF_SCAN_START_FAILED, "TSF: scan start failed");
         }
         return;
     }
