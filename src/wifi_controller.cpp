@@ -290,6 +290,7 @@ static void apOff(const char* logMsg) {
     if(mode != WIFI_MODE_AP && mode != WIFI_MODE_APSTA)
         return;
     logEvent(logMsg);
+    serialPrint(logMsg); // auch im seriellen Log sichtbar (das Ereignisprotokoll überlebt keinen Stromausfall)
     dnsServer.stop();
     WiFi.mode(mode == WIFI_MODE_APSTA ? WIFI_MODE_STA : WIFI_MODE_NULL);
 }
@@ -322,7 +323,11 @@ void checkWifiStop() {
     }
     // Ohne Bedienung → aus, auch wenn noch ein Gerät verbunden ist (Handys bleiben oft im Hintergrund
     // verbunden; sonst liefe der Hotspot ewig und verhinderte den Deep Sleep)
-    if(apOn && apTimeoutMs > 0 && millis() - s_lastWebActivityMs >= apTimeoutMs) {
+    // Erst den Zeitstempel lesen, dann millis(): noteWebActivity() schreibt ihn aus dem async_tcp-Task (beim
+    // Upload alle 64 KB). Andersherum könnte er zwischen beiden Lesezugriffen neuer als „jetzt“ werden — die
+    // Differenz liefe unter 0, als unsigned riesig, und der Hotspot ginge mitten im Upload aus.
+    unsigned long lastActivityMs = s_lastWebActivityMs;
+    if(apOn && apTimeoutMs > 0 && millis() - lastActivityMs >= apTimeoutMs) {
         apOff("Hotspot off: idle timeout");
     }
 

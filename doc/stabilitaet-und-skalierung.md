@@ -773,6 +773,18 @@ Das TODO fordert Versionsfeld + Migration, die Entscheidung lautet „Reset beim
 - `src/rtc_crystal.cpp`: Mit aktiviertem Quarz wird er bei **jedem** Aufwachen neu geprüft (≈ 0,3 s wach,
   Licht kommt trotzdem sofort) — unkritisch, könnte nach Deep Sleep entfallen.
 
+### 39. 🟠 Hotspot geht mitten im Upload aus
+
+**Stelle:** `src/wifi_controller.cpp` (`checkWifiStop`)
+
+**Problem:** `millis() - s_lastWebActivityMs` — der Zeitstempel wird aus dem async_tcp-Task geschrieben (beim
+Upload alle 64 KB). Liest `loop()` zuerst `millis()` und schreibt der Web-Task danach einen neueren Stempel,
+wird die Differenz negativ, als `unsigned` riesig: „Hotspot off: idle timeout“ mitten im Upload. Beim Test
+einmal passiert (WLAN 2 s nach Upload-Start aus, Upload hing bis zum Timeout).
+
+> **Erledigt:** Erst den Stempel in eine lokale Variable lesen, dann `millis()`. `apOff()` gibt den Grund jetzt
+> auch seriell aus (das Ereignisprotokoll überlebt keinen Stromausfall).
+
 ### Fahrplan Nachprüfung
 
 29 (Rückfall bei OTA) zuerst — das ist der einzige Punkt, der eine Lampe ohne USB unbrauchbar machen kann.
