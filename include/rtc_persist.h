@@ -17,4 +17,8 @@ bool rtcDataValid();
 // true, wenn die Firmware seit dem letzten Start (ohne Einschalten) eine andere ist
 bool rtcFirmwareChanged();
 
+// Erklärt alle RTC-Daten für ungültig: Nach dem nächsten Neustart beginnen Protokoll, Wecker-/Feierstand und
+// Uhr-Abgleich wie nach dem Einschalten (vollständiger Werksreset, serial_console.cpp)
+void rtcPersistInvalidate();
+
 #endif

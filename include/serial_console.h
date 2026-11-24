@@ -20,6 +20,7 @@
 //   test <ssid> [pw] | test?   Verbindungstest | Ergebnis
 //   tune | tune? | tune clear  WLAN-Optimierung starten | Ergebnis | Messwerte löschen
 //   restart              Neustart
+//   factory_reset        vollständiger Werksreset: ganze NVS-Partition löschen, RTC-Daten ungültig, Neustart
 // Wer am Kabel hängt, kann die Lampe ohnehin neu flashen — eine Anmeldung gibt es hier deshalb nicht.
 
 // Aus loop() aufrufen: liest anliegende Zeichen und führt vollständige Zeilen aus (blockiert nie)

@@ -47,6 +47,11 @@ bool saveWifiTuneStats(const WifiTuneStats& stats);
 void loadWifiTuneStats(WifiTuneStats& stats);
 uint8_t loadTsfEntries(TsfEntry* entries, uint8_t maxCount);
 
+// Löscht die komplette NVS-Partition (alle Namensräume: Einstellungen, Konfiguration, Token, TSF, Messwerte,
+// OTA-Merker, letzte Uhrzeit, Kalibrierdaten des WLAN-Treibers). Danach sofort neu starten — bis dahin darf
+// niemand mehr auf NVS zugreifen (WLAN vorher aus). Beim Start legt store.cpp die Standardwerte neu an.
+bool eraseAllStoredData();
+
 // Zuletzt bekannte Netzwerkdaten (NVS-Schlüssel "netLast1"); fehlen sie, ist alles 0
 bool saveNetLast(const NetLast& net);
 void loadNetLast(NetLast& net);

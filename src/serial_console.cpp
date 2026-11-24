@@ -9,6 +9,8 @@
 #include "shared_state.h"
 #include "web_commands.h"
 #include "wifi_controller.h"
+#include "rtc_persist.h"
+#include "store.h"
 
 #define CONSOLE_LINE_MAX 512 // längste Zeile (set {json} mit Passwörtern passt locker hinein)
 // Längere Antworten in Stücke teilen: der Test-Adapter puffert nur ≈ 512 Zeichen pro Zeile
@@ -86,7 +88,7 @@ static void runLine(char* line) {
 
     if(strcmp(cmd, "help") == 0) {
         reply("help", "get | set {json} | backup | restore | net | time | ap on|off | sync | scan | scan? | test <ssid> [pw] | test? | "
-                      "tune | tune? | tune clear | restart");
+                      "tune | tune? | tune clear | restart | factory_reset");
     } else if(strcmp(cmd, "get") == 0) {
         reply("get", createSystemConfigJson(readSystemSettingsSnapshot()));
     } else if(strcmp(cmd, "set") == 0) {
@@ -159,6 +161,17 @@ static void runLine(char* line) {
             reply("tune", requestWifiTune() ? "ok" : "busy");
     } else if(strcmp(cmd, "tune?") == 0) {
         reply("tune?", getWifiTuneJson());
+    } else if(strcmp(cmd, "factory_reset") == 0) {
+        // Vollständiger Werksreset (für Tests und zum sicheren Zurücksetzen): WLAN aus, ganze NVS-Partition
+        // löschen, RTC-Daten ungültig, Neustart — die Lampe startet wie neu mit den Standardwerten aus secrets.h.
+        // Anders als /factory_reset und die Boot-Taste (nur Konfiguration und Einstellungen) bleibt nichts übrig.
+        reply("factory_reset", "ok");
+        Serial.flush();
+        stopWifi();
+        delay(100); // WLAN-Treiber zur Ruhe kommen lassen, bevor NVS verschwindet
+        rtcPersistInvalidate();
+        eraseAllStoredData();
+        esp_restart();
     } else if(strcmp(cmd, "restart") == 0) {
         reply("restart", "ok");
         queueWebCommand(STATE_CHANGE_RESTART, nullptr); // verzögert, ausstehende Config wird vorher gesichert

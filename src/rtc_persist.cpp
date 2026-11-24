@@ -27,3 +27,8 @@ bool rtcDataValid() {
 bool rtcFirmwareChanged() {
     return s_fwChanged;
 }
+
+void rtcPersistInvalidate() {
+    s_fwId = 0; // passt zu keiner Firmware → beim nächsten Start ungültig
+    s_valid = false;
+}

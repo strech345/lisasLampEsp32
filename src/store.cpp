@@ -3,6 +3,7 @@
 #include "store.h"
 
 #include <Preferences.h>
+#include <nvs_flash.h>
 #include <esp_mac.h>
 
 #include "debug_utils.h"
@@ -260,6 +261,14 @@ bool resetSystemSettings() {
     }
     serialPrint("SystemSettings successfully reset to defaults.");
     return true;
+}
+
+bool eraseAllStoredData() {
+    nvs_flash_deinit(); // offene Handles schließen; erase verlangt eine nicht initialisierte Partition
+    esp_err_t err = nvs_flash_erase();
+    if(err != ESP_OK)
+        serialPrintf("NVS löschen fehlgeschlagen: %d", (int)err);
+    return err == ESP_OK;
 }
 
 // Zuletzt bekannte Netzwerkdaten (Kanal/IP von Hotspot und Heimnetz) für die Anzeige in der Oberfläche
