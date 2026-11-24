@@ -1,8 +1,39 @@
 // Kleiner Fetch-Helfer für die Lampen-API: prüft res.ok, liefert verständliche
 // Fehlertexte aus der Antwort und nutzt im Mock-Modus (?mock=true) mockFetch.
-import { get } from "svelte/store";
+// Anmeldung im Heimnetz (src/auth.cpp): Das Token steht im localStorage dieser Adresse und geht bei jeder
+// Anfrage im Header X-Lamp-Token mit. Antwortet die Lampe mit 401, ist needsLogin true (App.svelte zeigt dann
+// die Anmeldung). Über den Hotspot und ohne Hotspot-Passwort kommt nie ein 401.
+import { get, writable } from "svelte/store";
 import { isMockEnabled, mockFetch } from "./mockData.js";
 import { t } from "./i18n.js";
+
+const TOKEN_KEY = "lampToken";
+
+// true = die Lampe verlangt eine Anmeldung (401)
+export const needsLogin = writable(false);
+
+// Gespeichertes Token oder "" (localStorage kann gesperrt sein, z. B. im privaten Fenster)
+export function getToken() {
+  try {
+    return localStorage.getItem(TOKEN_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+// Token speichern ("" = löschen)
+function setToken(token) {
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch {}
+}
+
+// Header mit dem Token (leer, wenn keins gespeichert ist) — auch für den Update-Upload (XMLHttpRequest)
+export function authHeaders() {
+  const token = getToken();
+  return token ? { "X-Lamp-Token": token } : {};
+}
 
 // Fehlerklasse mit HTTP-Status (0 = Netzwerkfehler)
 export class ApiError extends Error {
@@ -14,13 +45,18 @@ export class ApiError extends Error {
 }
 
 // Führt den Request aus und wirft bei Netzwerk- oder HTTP-Fehlern einen ApiError
-async function request(url, options) {
+async function request(url, options = {}) {
   const fetchFn = isMockEnabled() ? mockFetch : fetch;
+  const opts = { ...options, headers: { ...(options.headers || {}), ...authHeaders() } };
   let res;
   try {
-    res = await fetchFn(url, options);
+    res = await fetchFn(url, opts);
   } catch (e) {
     throw new ApiError(get(t)("api.noConn", { msg: e.message }), 0);
+  }
+  if (res.status === 401) {
+    setToken(""); // abgelaufen (Hotspot-Passwort geändert) oder nie angemeldet
+    needsLogin.set(true);
   }
   if (!res.ok) {
     let text = "";
@@ -59,15 +95,28 @@ export async function postJson(url, body = {}) {
   }
 }
 
-// Prüft ob die Lampe erreichbar ist (GET /ping, max. 5 s); true/false, wirft nie
+// Anmeldung im Heimnetz mit dem Hotspot-Passwort; speichert das Token. Wirft ApiError (401 falsch, 429 gesperrt).
+export async function login(password) {
+  const res = await request("/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password }),
+  });
+  const data = await res.json();
+  setToken(data.token || "");
+  needsLogin.set(false);
+}
+
+// Prüft ob die Lampe erreichbar ist (GET /ping, max. 5 s); true/false, wirft nie (401 = erreichbar)
 export async function ping() {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 5000);
   try {
     await request("/ping", { signal: controller.signal, headers: BACKGROUND_HEADERS });
     return true;
-  } catch {
-    return false;
+  } catch (e) {
+    return e.status === 401; // erreichbar, nur nicht angemeldet
+
   } finally {
     clearTimeout(timeoutId);
   }

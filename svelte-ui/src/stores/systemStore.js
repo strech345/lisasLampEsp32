@@ -37,6 +37,8 @@ const defaultSystemSettings = {
   externalPW2: "",
   // Minuten: Hotspot-Laufzeit ohne Bedienung (0 = unbegrenzt), Zeitabgleich nach Erfolg / Fehlschlag
   apTimeoutMin: 10,
+  // Heimnetz mit dem Hotspot verbinden (Oberfläche auch über die Heimnetz-Adresse)
+  homeWithHotspot: true,
   syncIntervalMin: 300,
   syncRetryMin: 300,
   ntpServer: "",

@@ -4,6 +4,7 @@
 // Im Mock-Modus und ohne EventSource-Unterstützung (manche Captive-Portal-Browser) bleibt es beim Polling.
 import { writable } from "svelte/store";
 import { isMockEnabled } from "./mockData.js";
+import { getToken } from "./api.js";
 import { configStore } from "../stores/configStore.js";
 
 // true, solange die Push-Verbindung zur Lampe steht
@@ -26,7 +27,9 @@ function parse(e) {
 // Baut die Push-Verbindung auf (einmal beim Start der App)
 export function connectEvents() {
   if (source || isMockEnabled() || typeof EventSource === "undefined") return;
-  source = new EventSource("/events");
+  // Im Heimnetz das Token als Parameter (EventSource kann keine Header setzen, src/auth.cpp)
+  const token = getToken();
+  source = new EventSource(token ? "/events?token=" + encodeURIComponent(token) : "/events");
   source.onopen = () => sseConnected.set(true);
   source.onerror = () => sseConnected.set(false); // der Browser verbindet selbst neu
   // Szene/Helligkeit/Zustand geändert (z. B. am Drehknopf)

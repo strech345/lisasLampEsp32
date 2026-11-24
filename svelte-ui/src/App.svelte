@@ -1,9 +1,11 @@
-<!-- App-Rahmen: Seitenwechsel Hauptseite ↔ Einstellungen und Verbindungsprüfung zur Lampe. -->
+<!-- App-Rahmen: Seitenwechsel Hauptseite ↔ Einstellungen, Verbindungsprüfung zur Lampe und Anmeldung im
+     Heimnetz (Login.svelte, sobald die Lampe mit 401 antwortet). -->
 <script>
   import { onMount, onDestroy } from "svelte";
   import Main from "./Main.svelte";
   import Settings from "./Settings.svelte";
-  import { ping } from "./lib/api.js";
+  import Login from "./Login.svelte";
+  import { ping, needsLogin } from "./lib/api.js";
   import { online } from "./stores/connectionStore.js";
   import { configStore } from "./stores/configStore.js";
   import { lampName, loadLampName } from "./stores/systemStore.js";
@@ -57,7 +59,9 @@
   });
 </script>
 
-{#if page === "main"}
+{#if $needsLogin}
+  <Login />
+{:else if page === "main"}
   <Main onNavigateToSettings={navigateToSettings} />
 {:else if page === "settings"}
   <Settings onNavigateBack={navigateToMain} />

@@ -4,7 +4,7 @@
   import { messageStore } from "./stores/messageStore.js";
   import CheckButton from "./components/CheckButton.svelte";
   import { WIFI_KEYS, systemStore, lampName, celebrations } from "./stores/systemStore.js";
-  import { getJson, postJson } from "./lib/api.js";
+  import { getJson, postJson, authHeaders } from "./lib/api.js";
   import { isMockEnabled } from "./lib/mockData.js";
   import { limits, applyLimits } from "./stores/limitsStore.js";
   import SystemMonitor from "./components/SystemMonitor.svelte";
@@ -23,7 +23,68 @@
   function toggleSection(name) {
     openSection = openSection === name ? null : name;
     if (openSection === "sync") loadClockInfo(); // Stand der Uhr und ob ein Heimnetz gespeichert ist
+    if (openSection === "wifi") startNetPolling();
+    else stopNetPolling();
   }
+
+  // --- Kanal und Adresse von Hotspot und Heimnetz (GET /get_net_info), alle 3 s solange die WLAN-Sektion offen
+  // ist. Ist ein Netz aus, liefert die Lampe die zuletzt bekannten Werte. via = "hotspot" | "home" (über welches
+  // Netz diese Seite gerade läuft: Suche/Test/Optimierung trennen kurz das Heimnetz und gehen nur am Hotspot).
+  let net = null;
+  let netTimer = null;
+
+  async function loadNetInfo() {
+    try {
+      net = await getJson("/get_net_info", { background: true });
+    } catch {
+      // Anzeige behält den letzten Stand
+    }
+  }
+
+  function startNetPolling() {
+    loadNetInfo();
+    if (!netTimer) netTimer = setInterval(loadNetInfo, 3000);
+  }
+
+  function stopNetPolling() {
+    if (netTimer) clearInterval(netTimer);
+    netTimer = null;
+  }
+
+  // Kanal als Text ("?" = unbekannt)
+  function chText(ch) {
+    return ch ? String(ch) : "?";
+  }
+
+  // Zeile unter dem Hotspot-Namen: „Adresse 4.3.2.1 · Kanal 6“, ausgeschaltet mit „(zuletzt)“
+  function apNetText(n, _t) {
+    if (!n) return "";
+    const txt = _t("set.wifi.netLine", { ip: n.ap.ip, ch: chText(n.ap.ch) });
+    return n.ap.on ? txt : `${txt} ${_t("set.wifi.netLast")}`;
+  }
+
+  // Zustand des Heimnetzes unter dem SSID-Feld (die Adresse selbst steht als Link daneben)
+  function staNetState(n, _t) {
+    if (!n) return "";
+    if (n.sta.connected) return "";
+    if (n.sta.on) return _t("set.wifi.netConnecting");
+    return n.sta.ip ? _t("set.wifi.netLast") : _t("set.wifi.netNever");
+  }
+
+  // Schalter „Heimnetz mit Hotspot verbinden“ sofort speichern. Ausschalten über das Heimnetz trennt die eigene
+  // Verbindung — vorher nachfragen.
+  async function saveHomeWithHotspot(event) {
+    const on = event.target.checked;
+    if (!on && viaHome && !confirm($t("set.wifi.homeOffConfirm"))) {
+      event.target.checked = true;
+      return;
+    }
+    systemStore.updateField("homeWithHotspot", on);
+    await systemStore.post(["homeWithHotspot"]);
+  }
+
+  // Werkzeuge (Suche, Test, Optimierung) nur über den Hotspot
+  $: viaHome = !!net && net.via === "home";
 
   // WLAN-Sektion und Rubrik Synchronisation speichern getrennt (je eigene Felder, eigener Knopf)
   $: hasChanges = $systemStore && systemStore.hasChanges(WIFI_KEYS);
@@ -71,8 +132,11 @@
     loadRdsStatus();
     loadRtcCrystalStatus();
     resumeTune();
-    // Beim Verlassen Intervall aufräumen
-    return () => stopRdsPolling();
+    // Beim Verlassen Intervalle aufräumen
+    return () => {
+      stopRdsPolling();
+      stopNetPolling();
+    };
   });
 
   // Startet das RDS-Status-Polling (nie doppelt)
@@ -703,6 +767,7 @@
     form.append("file", otaFile, otaFile.name);
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/update");
+    for (const [k, v] of Object.entries(authHeaders())) xhr.setRequestHeader(k, v); // Token im Heimnetz
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) otaProgress = Math.round((100 * e.loaded) / e.total);
     };
@@ -951,6 +1016,7 @@
               <input type="text" id="internalSSID" value={$systemStore.internalSSID}
                 on:input={(e) => handleFieldChange("internalSSID", e)} />
               <span></span>
+              {#if net}<small class="net-info wrow-under">{apNetText(net, $t)}</small>{/if}
 
               <label for="internalPW">{$t("set.wifi.pw")}</label>
               <input autocomplete="off" type={pwFocus.internalPW ? "text" : "password"} id="internalPW" value={$systemStore.internalPW}
@@ -967,18 +1033,36 @@
               <span class="unit wunit">{$t("main.min")}</span>
             </div>
             <small class="nrow-hint">{$t("set.wifi.apTimeoutHint")}</small>
+            <!-- Heimnetz mit dem Hotspot verbinden (sofort gespeichert); Hinweis: dann derselbe Kanal wie der Router -->
+            <label class="warnings-label home-toggle">
+              <input type="checkbox" checked={$systemStore.homeWithHotspot} on:change={saveHomeWithHotspot} />
+              {$t("set.wifi.homeWithHotspot")}
+            </label>
+            <small class="nrow-hint">{$t("set.wifi.sameChannel", { ch: chText(net && net.sta.ch) })}</small>
+            {#if $systemStore.homeWithHotspot && !$systemStore.externalSSID}
+              <small class="nrow-hint">{$t("set.wifi.homeNoSsid")}</small>
+            {/if}
           </div>
 
           <div class="group">
             <div class="rubric">{$t("set.wifi.secExt")}</div>
+            {#if viaHome}<small class="nrow-hint">{$t("set.wifi.toolsHotspotOnly")}</small>{/if}
             <div class="wrow">
               <label for="externalSSID">{$t("set.wifi.ssid")}</label>
               <input type="text" id="externalSSID" value={$systemStore.externalSSID}
                 on:input={(e) => handleFieldChange("externalSSID", e)} />
               <button class="icon-btn" type="button" title={$t("set.wifi.find")} aria-label={$t("set.wifi.find")}
-                disabled={scanBusy || testBusy} on:click={() => startScan(1)}>
+                disabled={scanBusy || testBusy || viaHome} on:click={() => startScan(1)}>
                 {#if scanBusy && scanSlot === 1}<span class="spin"></span>{:else}<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6" stroke="currentColor" stroke-width="2.8" fill="none" /><path d="M15 15 L20 20" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" /></svg>{/if}
               </button>
+              {#if net && $systemStore.externalSSID}
+                <small class="net-info wrow-under">
+                  {#if net.sta.ip}
+                    {$t("set.wifi.netAddr")} <a href={"http://" + net.sta.ip + "/"}>{net.sta.ip}</a> · {$t("set.wifi.netCh", { ch: chText(net.sta.ch) })}
+                  {/if}
+                  {staNetState(net, $t)}
+                </small>
+              {/if}
               {#if scanSlot === 1 && !scanBusy && scanResults}
                 <select class="scan-list wrow-under" on:change={(e) => pickNetwork("externalSSID", e)}>
                   <option value="">{scanResults.length ? $t("set.wifi.pick", { n: scanResults.length }) : $t("set.wifi.noneFound")}</option>
@@ -993,7 +1077,7 @@
                 on:focus={() => pwFocus.externalPW = true} on:blur={() => pwFocus.externalPW = false}
                 on:input={(e) => handleFieldChange("externalPW", e)} />
               <CheckButton title={$t("set.wifi.test")} dirty={dirty1} busy={testBusy && testSlot === 1}
-                disabled={scanBusy || testBusy || (!$systemStore.externalSSID && !dirty1) || !!pwProblem($systemStore.externalPW)}
+                disabled={scanBusy || testBusy || viaHome || (!$systemStore.externalSSID && !dirty1) || !!pwProblem($systemStore.externalPW)}
                 on:click={() => checkExternal(1)} />
               {#if pwProblem($systemStore.externalPW)}<small class="test-result bad wrow-under">{pwProblem($systemStore.externalPW)}</small>{/if}
               {#if testSlot === 1 && testResult}
@@ -1009,7 +1093,7 @@
               <input type="text" id="externalSSID2" value={$systemStore.externalSSID2} placeholder={$t("set.wifi.optional")}
                 on:input={(e) => handleFieldChange("externalSSID2", e)} />
               <button class="icon-btn" type="button" title={$t("set.wifi.find")} aria-label={$t("set.wifi.find")}
-                disabled={scanBusy || testBusy} on:click={() => startScan(2)}>
+                disabled={scanBusy || testBusy || viaHome} on:click={() => startScan(2)}>
                 {#if scanBusy && scanSlot === 2}<span class="spin"></span>{:else}<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6" stroke="currentColor" stroke-width="2.8" fill="none" /><path d="M15 15 L20 20" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" /></svg>{/if}
               </button>
               {#if scanSlot === 2 && !scanBusy && scanResults}
@@ -1026,7 +1110,7 @@
                 on:focus={() => pwFocus.externalPW2 = true} on:blur={() => pwFocus.externalPW2 = false}
                 on:input={(e) => handleFieldChange("externalPW2", e)} />
               <CheckButton title={$t("set.wifi.test")} dirty={dirty2} busy={testBusy && testSlot === 2}
-                disabled={scanBusy || testBusy || (!$systemStore.externalSSID2 && !dirty2) || !!pwProblem($systemStore.externalPW2)}
+                disabled={scanBusy || testBusy || viaHome || (!$systemStore.externalSSID2 && !dirty2) || !!pwProblem($systemStore.externalPW2)}
                 on:click={() => checkExternal(2)} />
               {#if pwProblem($systemStore.externalPW2)}<small class="test-result bad wrow-under">{pwProblem($systemStore.externalPW2)}</small>{/if}
               {#if testSlot === 2 && testResult}
@@ -1060,7 +1144,7 @@
                 disabled={radioBusy || !dirtyRadio} on:click={saveRadio} />
             </div>
             <div class="acc-actions">
-              <button class="btn-small btn-blue" type="button" disabled={tuneBusy || scanBusy || testBusy || !$systemStore.externalSSID}
+              <button class="btn-small btn-blue" type="button" disabled={tuneBusy || scanBusy || testBusy || viaHome || !$systemStore.externalSSID}
                 on:click={startTune}>
                 {tuneBusy ? $t("set.wifi.tuneRunning", { step: tune ? tune.step : 0, total: tune ? tune.total : "…" }) : $t("set.wifi.tuneBtn")}
               </button>
@@ -1700,6 +1784,16 @@
   .wrow-under {
     grid-column: 2 / -1;
     margin-top: -0.25rem !important;
+  }
+
+  .home-toggle {
+    margin-top: 0.75rem;
+  }
+
+  /* Kanal und Adresse unter Hotspot-Name bzw. Heimnetz-SSID */
+  .net-info {
+    font-size: 0.75rem;
+    color: var(--pico-muted-color, #888);
   }
 
   /* Rubrik innerhalb einer Sektion (Hotspot, Externes WLAN, …) */

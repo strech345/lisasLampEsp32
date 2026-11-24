@@ -52,6 +52,7 @@ export const mockSystemSettings = {
   eventLogEnabled: true,
   logToUsb: false,
   apTimeoutMin: 10,
+  homeWithHotspot: true,
   syncIntervalMin: 300,
   syncRetryMin: 300,
   ntpServer: "pool.ntp.org",
@@ -71,12 +72,34 @@ export const isMockEnabled = () => {
 };
 
 // Mock fetch function
+// Anmeldung im Heimnetz nachstellen: ?mock=true&home=1 → Seite läuft „über das Heimnetz“; mit &login=1 verlangt
+// der Mock zusätzlich ein Token (Passwort "geheim123"), sonst antwortet er mit 401 wie die Lampe
+const mockParam = (name) =>
+  typeof window !== "undefined" && new URLSearchParams(window.location.search).get(name) === "1";
+const MOCK_TOKEN = "mocktoken0123456789abcdef01234567";
+
 export const mockFetch = (url, options) => {
   console.log("🎭 Mock API call:", url, options);
+  const headers = (options && options.headers) || {};
 
   return new Promise((resolve) => {
     setTimeout(() => {
-      if (url.includes("/get_config")) {
+      if (url.includes("/login")) {
+        const { password } = JSON.parse((options && options.body) || "{}");
+        if (password === "geheim123") {
+          resolve({ ok: true, status: 200, json: () => Promise.resolve({ status: "ok", token: MOCK_TOKEN }) });
+        } else {
+          resolve({ ok: false, status: 401, text: () => Promise.resolve('{"status":"error","message":"Passwort falsch."}') });
+        }
+      } else if (mockParam("login") && headers["X-Lamp-Token"] !== MOCK_TOKEN) {
+        resolve({ ok: false, status: 401, text: () => Promise.resolve('{"status":"auth","message":"Anmeldung nötig."}') });
+      } else if (url.includes("/get_net_info")) {
+        resolve({ ok: true, json: () => Promise.resolve({
+          via: mockParam("home") ? "home" : "hotspot", loginRequired: true,
+          ap: { on: true, ip: "4.3.2.1", ch: 6 },
+          sta: { on: true, connected: true, ip: "192.168.178.42", ch: 6 },
+        }) });
+      } else if (url.includes("/get_config")) {
         resolve({
           ok: true,
           json: () => Promise.resolve(mockConfig),
