@@ -47,6 +47,7 @@ RTC_DATA_ATTR static int s_cachedChannel = 0;
 
 static void processWifiEvents();
 static void homeRetryLoop();
+static void logApClient(bool joined, uint16_t reason);
 
 // Scannt Kanal 1/6/11 und wählt den am wenigsten belasteten.
 // Last = Summe der Signalstärken aller Netze auf dem Kanal und seinen Nachbarkanälen
@@ -253,12 +254,13 @@ static bool serverStarted = false; // server.begin() darf nur einmal aufgerufen 
 
 // --- Nachrichten aus fremden Tasks (WiFi-Event-Task, lwIP-Task) an den Hauptthread -------------
 
-enum WifiMsgType : uint8_t { MSG_STA_START, MSG_GOT_IP, MSG_DISCONNECTED, MSG_NTP_SYNCED };
+// MSG_AP_JOINED / MSG_AP_LEFT: ein Gerät hat sich am Hotspot an- bzw. abgemeldet (nur fürs serielle Log)
+enum WifiMsgType : uint8_t { MSG_STA_START, MSG_GOT_IP, MSG_DISCONNECTED, MSG_NTP_SYNCED, MSG_AP_JOINED, MSG_AP_LEFT };
 
 struct WifiMsg {
     WifiMsgType type;
     bool hasDrift;
-    int32_t driftMs; // MSG_NTP_SYNCED: Abweichung in ms; MSG_DISCONNECTED: Trennungsgrund (wifi_err_reason_t)
+    int32_t driftMs; // MSG_NTP_SYNCED: Abweichung in ms; MSG_DISCONNECTED / MSG_AP_LEFT: Trennungsgrund (wifi_err_reason_t)
 };
 
 static QueueHandle_t s_msgQueue = nullptr;
@@ -984,6 +986,10 @@ static void processWifiEvents() {
         case MSG_DISCONNECTED:
             handleStaDisconnected((uint8_t)m.driftMs);
             break;
+        case MSG_AP_JOINED:
+        case MSG_AP_LEFT:
+            logApClient(m.type == MSG_AP_JOINED, (uint16_t)m.driftMs);
+            break;
         case MSG_NTP_SYNCED:
             if(m.hasDrift) {
                 logEventf(Ev::NTP_SYNC_DRIFT, "NTP sync: drift %+ldms", (long)m.driftMs); // Wert nur seriell
@@ -1046,6 +1052,12 @@ void WiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
             s_lastDisconnectReason = info.wifi_sta_disconnected.reason;
         postMsg(MSG_DISCONNECTED, false, info.wifi_sta_disconnected.reason);
         break;
+    case ARDUINO_EVENT_WIFI_AP_STACONNECTED:
+        postMsg(MSG_AP_JOINED);
+        break;
+    case ARDUINO_EVENT_WIFI_AP_STADISCONNECTED:
+        postMsg(MSG_AP_LEFT, false, info.wifi_ap_stadisconnected.reason);
+        break;
     default:
         break;
     }
@@ -1104,6 +1116,24 @@ static unsigned long s_toolStartMs = 0;
 static wifi_mode_t s_modeBeforeTool = WIFI_MODE_NULL;
 static bool s_staWasConnected = false;
 static bool s_scanNeedsReconnect = false; // Heimnetz-Aufbau wurde für den Scan angehalten
+
+// Serielles Log, wenn sich ein Gerät am Hotspot an- oder abmeldet (Hauptthread, aus processWifiEvents):
+// Trennungsgrund (wifi_err_reason_t, z. B. 4 = Inaktivität, 8 = Gerät ging selbst, 200 = Beacons verpasst),
+// Geräte am Hotspot, aktuelle Sendeleistung (0,25 dBm), Kanal und – während der WLAN-Optimierung – der
+// Messschritt. Damit lässt sich messen, bei welcher Stufe das Handy den Hotspot verliert.
+static void logApClient(bool joined, uint16_t reason) {
+    int8_t q = 0;
+    esp_wifi_get_max_tx_power(&q);
+    char step[24] = ""; // Messschritt nur während der Optimierung anhängen
+    if(s_tuneState == TOOL_RUNNING)
+        snprintf(step, sizeof(step), ", tune Schritt %u", (unsigned)s_tuneIdx);
+    if(joined)
+        serialPrintf("AP: Geraet verbunden, %d am Hotspot, tx %.2f dBm, ch %u%s", (int)WiFi.softAPgetStationNum(),
+                     q / 4.0, (unsigned)currentChannel(), step);
+    else
+        serialPrintf("AP: Geraet getrennt, Grund %u, %d am Hotspot, tx %.2f dBm, ch %u%s", (unsigned)reason,
+                     (int)WiFi.softAPgetStationNum(), q / 4.0, (unsigned)currentChannel(), step);
+}
 
 // Läuft gerade Suche, Test oder Optimierung (oder ist beauftragt)? Nur unter s_toolMutex aufrufen.
 static bool toolsBusy() {
