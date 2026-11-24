@@ -79,6 +79,13 @@ Weitere Details, Mock-Modus und UI-Entwicklung: [doc/build-und-deploy.md](doc/bu
   inkl. WLAN-Zugangsdaten und Hotspot-Passwort auf Standard zurückgesetzt** (`ensureStructExists` in
   `src/store.cpp`). Lösung: Versionsfeld in den gespeicherten Strukturen + Migration alter Versionen.
   Bis dahin: nach Updates, die diese Strukturen ändern, die Lampe neu einrichten.
+- **Warn- und Fehleranzeige über die Lampe neu durchdenken:** Bisher färbt die Lampe bei Systemwarnungen
+  das ganze Licht dauerhaft ein (`LAMP_STATE_SYS_WARNING` gelb = Zeitquelle zu alt, `LAMP_STATE_SYS_ERROR`
+  rot = Uhr nie gestellt; `src/lamp_state.cpp`). Probleme: Das „Gelb“ `0x00FFFF00` wirkt auf dem
+  GRBW-Streifen grün, und die Lampe ist als Licht dann nicht mehr nutzbar — z. B. nach einem Werksreset
+  ohne erreichbares Heimnetz schon 30 min nach dem Start. Offen: welche Zustände überhaupt angezeigt werden
+  sollen, wie (Farbe, kurzes Aufblitzen, nur Status-LED, nur in der Weboberfläche), wie Warnung und Fehler
+  zu unterscheiden sind und wie man sie quittiert.
 
 ### Mögliche TODOs
 
