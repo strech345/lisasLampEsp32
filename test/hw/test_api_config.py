@@ -38,12 +38,14 @@ class ApiConfigTest(HotspotTest):
         target = (self.saved_config["activeSet"] + 1) % n
         seq = self.rig.mark("Szene wechseln")
         self.rig.sse_open("/events")
-        self.rig.wait(r"^sse hello", after=seq, timeout=5, src=["evt"])
-        with self.rig.expect(r"LED color set to", timeout=3, src=["uart0"]):
-            self.post_ok("/set_config", {"activeSet": target})
-        self.wait_json("/get_config", lambda c: c["activeSet"] == target, what=f"activeSet={target}")
-        self.rig.wait(rf'^sse lamp .*"activeSet":{target}\b', after=seq, timeout=3, src=["evt"])
-        self.rig.sse_close()
+        try:
+            self.rig.wait(r"^sse hello", after=seq, timeout=5, src=["evt"])
+            with self.rig.expect(r"LED color set to", timeout=3, src=["uart0"]):
+                self.post_ok("/set_config", {"activeSet": target})
+            self.wait_json("/get_config", lambda c: c["activeSet"] == target, what=f"activeSet={target}")
+            self.rig.wait(rf'^sse lamp .*"activeSet":{target}\b', after=seq, timeout=3, src=["evt"])
+        finally:
+            self.rig.sse_close()
 
     def test_szene_drehknopf_im_protokoll(self):
         """Szene am Drehknopf wechseln (gedrückt halten + drehen) → /events meldet sofort "log", und der Abruf
@@ -52,22 +54,32 @@ class ApiConfigTest(HotspotTest):
         scene_changed = 42  # Ev::SCENE_CHANGED (include/event_types.h)
         seq = self.rig.mark("Szene am Drehknopf")
         self.rig.sse_open("/events")
-        self.rig.wait(r"^sse hello", after=seq, timeout=5, src=["evt"])
-        before = self.get_json("/get_event_log")["lastSeq"]
-        seq = self.rig.mark("Drehknopf: halten + drehen")
-        self.rig.hold("encoder_sw")
         try:
-            time.sleep(0.3)
-            self.rig.turn(+1)
-            time.sleep(0.3)
+            self.rig.wait(r"^sse hello", after=seq, timeout=5, src=["evt"])
+            before = self.get_json("/get_event_log")["lastSeq"]
+            seq = self.rig.mark("Drehknopf: halten + drehen")
+            self.rig.hold("encoder_sw")
+            try:
+                time.sleep(0.3)
+                self.rig.turn(+1)
+                time.sleep(0.3)
+            finally:
+                self.rig.release("encoder_sw")
+            self.rig.wait(r"^Scene \d+", after=seq, timeout=3, src=["uart0"])
+            # Push kommt höchstens 1 s verzögert (SSE_LOG_MIN_INTERVAL_MS), nicht erst beim nächsten Polling.
+            # Ein Push für einen Eintrag kurz vor "before" (z. B. Heimnetz-Versuch nach dem Hotspot-Start) kann
+            # vorher eintreffen — gesucht ist der erste mit neuerem lastSeq.
+            pushed_last = before
+            t0 = time.monotonic()
+            while pushed_last <= before and time.monotonic() - t0 < 4:
+                for e in self.rig.log(after=seq, src=["evt"]):
+                    m = re.match(r'^sse log .*"lastSeq":(\d+)', e.text)
+                    if m:
+                        pushed_last = max(pushed_last, int(m.group(1)))
+                time.sleep(0.2)
+            self.assertGreater(pushed_last, before, "kein Push mit dem neuen Eintrag innerhalb 4 s")
         finally:
-            self.rig.release("encoder_sw")
-        self.rig.wait(r"^Scene \d+", after=seq, timeout=3, src=["uart0"])
-        # Push kommt höchstens 1 s verzögert (SSE_LOG_MIN_INTERVAL_MS), nicht erst beim nächsten Polling
-        pushed = self.rig.wait(r'^sse log .*"lastSeq":\d+', after=seq, timeout=3, src=["evt"])
-        pushed_last = int(re.search(r'"lastSeq":(\d+)', pushed.text).group(1))
-        self.assertGreater(pushed_last, before)
-        self.rig.sse_close()
+            self.rig.sse_close()
 
         newer = self.get_json(f"/get_event_log?since={before}")
         self.assertIn(scene_changed, [e["ev"] for e in newer["entries"]], f"since={before}: {newer}")

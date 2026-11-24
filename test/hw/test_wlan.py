@@ -73,8 +73,9 @@ class WlanTest(LampTest):
         """2 s halten startet den Hotspot; der Adapter sieht ihn und wählt sich ein."""
         self.ensure_awake()
         if not self._hotspot_visible():
-            with self.rig.expect(r"AP aktiv", timeout=8, src=["uart0"]):
+            with self.rig.expect(r"AP aktiv", timeout=8, src=["uart0"]) as started:
                 self.rig.press("encoder_sw", 2500)
+            self.wait_home_attempt(started.seq)  # Heimnetz-Versuch stört die Einwahl
         net = None
         for _ in range(3):  # Beacons brauchen nach dem Start einen Moment
             net = self._hotspot_visible()

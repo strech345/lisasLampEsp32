@@ -5,6 +5,12 @@
 - **Serielle Befehlszeile** über UART0 (RX/TX) zum Debuggen und für Hardware-Tests: Einstellungen lesen und
   setzen, Hotspot ein/aus, WLAN-Suche, -Test und -Optimierung starten und Ergebnisse holen — auch wenn die
   Weboberfläche nicht erreichbar ist. Vom Rechner aus über den Test-Adapter: `scripts/lampe-cmd`.
+  `backup`/`restore` sichern die Einstellungen für Tests. Neue Hardware-Tests `test_heimnetz`: Der Adapter
+  spannt ein eigenes Testnetz auf, die Lampe läuft mit dem normalen Image und einer Test-Config.
+- **Heimnetz-Zugang:** Neuversuche gestaffelt (1, 2, 5, dann alle 10 min) und nie, solange ein Gerät am
+  Hotspot hängt — jeder Versuch stört den Hotspot einige Sekunden.
+- **WLAN-Test:** Ein unbekanntes Netz meldet wieder „nicht gefunden“ statt „fehlgeschlagen“ (der Grund des
+  selbst ausgelösten Trennens überschrieb den eigentlichen).
 - **Weboberfläche auch über das Heimnetz:** Solange der Hotspot läuft (langer Druck), ist die Lampe auch
   mit dem Heim-WLAN verbunden und unter ihrer Heimnetz-Adresse erreichbar; geht der Hotspot aus, trennt sie
   auch das Heimnetz. Hat der Hotspot ein Passwort, fragt die Seite im Heimnetz einmal danach und merkt sich

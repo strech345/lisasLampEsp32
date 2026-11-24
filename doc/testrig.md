@@ -99,10 +99,11 @@ Stücken zu 400 Zeichen (`@<befehl>~ …`, das letzte ohne `~`), weil der Adapte
 puffert; `lampe-cmd` setzt sie zusammen. Eine Anmeldung gibt es hier nicht — wer am Kabel hängt, kann die
 Lampe ohnehin neu flashen.
 
-**Als „Heimnetz“ für Tests** spannt der Adapter selbst ein WLAN auf. Mit dem Namen und Passwort, die in
-`secrets.h` als externes WLAN eingetragen sind, verbindet sich die Lampe mit Standardwerten von selbst
-(`rig wifi ap <SECRET_EXT_SSID> --password … --channel 6`); sie bekommt dann z. B. `192.168.4.2`, und
-`rig http GET http://192.168.4.2/…` spricht sie über das Heimnetz an.
+`backup` sichert die Systemeinstellungen samt Passwörtern im RAM, `restore` schreibt sie zurück (ein Neustart
+dazwischen verwirft die Sicherung). **Als „Heimnetz“ für Tests** spannt der Adapter das Testnetz auf
+(`rig wifi ap testnetz --channel 11`); trägt man es per `set` als externes WLAN ein, bekommt die Lampe z. B.
+`192.168.4.2`, und `rig http GET http://192.168.4.2/…` spricht sie über das Heimnetz an — so machen es die
+Heimnetz-Tests (`HeimnetzTest`, siehe unten).
 
 ## Einrichtung
 
@@ -159,6 +160,7 @@ rig test -f                     # beim ersten Fehler abbrechen
 | `test_api_config` | Szene wechseln (Log + Push `lamp`), Szene am Drehknopf → Push `log` und Eintrag per `?since=lastSeq`, eigene Farbe (Log zeigt genau diese Farbe), 1…6 Szenen, Helligkeit nicht per API, Dauern/Geschwindigkeit (Push `config`), Wecker speichern, 13 ungültige Eingaben → 400 und unverändert | wird wiederhergestellt |
 | `test_api_system` | Name der Lampe, Party-Tage, Hotspot-Laufzeit und Abgleich-Intervalle mit Grenzen, maskiertes Passwort startet den Hotspot nicht neu, LED-Anzahl, Status-LED per Option aus (der Adapter misst: kein Blinken) und wieder an, unbekannte Option | wird wiederhergestellt |
 | `test_wecker` | Wecker für die nächste Minute per API → löst aus (Log, Push Zustand „Wecker“) → kurzer Druck stoppt ihn (~70 s) | wird wiederhergestellt |
+| `test_heimnetz` | Lampe im **Testnetz** des Adapters (Hotspot + Heimnetz auf einem Kanal); über die Heimnetz-Adresse: Seite offen, API 401, Login falsch/richtig, Token (auch falsch), `/get_net_info` mit `via: home`, `/events?token=`, Werkzeuge 409, 404; WLAN-Test der Lampe (richtig → ok, falsches Passwort, unbekanntes Netz); Testnetz kurz weg → Lampe verbindet neu; Schalter „Heimnetz mit dem Hotspot“ aus/ein; Hotspot aus → Heimnetz aus (~4 min) | Test-Config über die Befehlszeile, danach `restore` |
 | `test_neustart` | Werte ändern, `POST /restart`, Hotspot neu öffnen: Werte erhalten, Neustartgrund `software`, Protokoll übersteht den Neustart, danach „Neustart: Software“ und „Start“ | Neustart; Werte werden wiederhergestellt |
 
 - Schläft die Lampe, weckt die Basisklasse sie mit einem kurzen Druck (wird beim Aufwachen ignoriert).
@@ -166,6 +168,14 @@ rig test -f                     # beim ersten Fehler abbrechen
   langem Druck starten, einwählen, `get_json`/`post_ok`/`post_rejected`/`wait_json`. Vorher wird die
   Konfiguration gesichert und am Ende zurückgeschrieben; scheitert das, schlägt die Testklasse laut fehl.
   Push-Nachrichten: `self.rig.sse_open("/events")`, danach als `[evt] sse <event> <data>` im Log.
+- **Heimnetz-Tests** erben von `HeimnetzTest`: Die Lampe läuft mit dem normalen Image; die Basisklasse sichert
+  ihre Einstellungen über die Befehlszeile (`backup`), spannt das Testnetz auf (Profil `testnetz` in
+  `rig.toml`, eigener Name `Lampe-Testnetz`, damit es kein echtes Netz verdeckt; Kanal `TESTNET_CHANNEL`),
+  setzt die Test-Config (Testnetz als externes WLAN, **15 dBm** — mit der angelöteten Antenne scheitert die
+  Verbindung zum nahen Test-ESP ab 18,5 dBm —, kein Deep Sleep, Hotspot bleibt an) und schaltet den Hotspot
+  ein. Am Ende: Hotspot aus, `restore`, Testnetz aus. Hilfen: `console()`, `net()`, `home()`, `login()`.
+- Nach dem Hotspot-Start sucht die Lampe einige Sekunden das Heimnetz (alle Kanäle); eine Einwahl in den
+  Hotspot scheitert so lange. `wait_home_attempt()` wartet das ab (`HotspotTest.connect`, `test_wlan`).
 - Nach einem Neustart erst `wait_boot_done()`: Ein Druck während des Starts zählt als Aufweck-Druck und
   wird ignoriert, und der Uhrzeit-Abgleich übers Heimnetz verlegt den Hotspot auf dessen Kanal.
 - **Beobachtung:** Wird innerhalb von ~30 ms nach dem Trennen eines Geräts (Start der Hotspot-Animation)

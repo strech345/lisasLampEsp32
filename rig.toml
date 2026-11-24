@@ -66,6 +66,13 @@ baud = 115200
 ssid = "Lizas-Lamp"
 password_define = { file = "include/secrets.h", name = "SECRET_AP_PASSWORD" }
 
+# Test-Heimnetz: spannt der Adapter selbst auf (rig wifi ap testnetz), die Tests tragen es per serieller
+# Befehlszeile als externes WLAN der Lampe ein und setzen danach alles zurück (test/hw/lamp_rig.py,
+# HeimnetzTest). Eigener Name, damit es kein echtes Netz verdeckt. Nur lokal auf dem Adapter, daher Klartext.
+[wifi.testnetz]
+ssid = "Lampe-Testnetz"
+password = "lampe-testnetz-24"
+
 [http]
 base_url = "http://4.3.2.1"
 
