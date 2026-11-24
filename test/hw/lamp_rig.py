@@ -29,6 +29,64 @@ SYSTEM_FIELDS = ["lampName", "celebrations", "apTimeoutMin", "syncIntervalMin", 
                  "rdsIntervalMin", "staRetries"]
 
 
+def lamp_console(rig: Rig, line: str, timeout: float = 8.0) -> str:
+    """Befehl an die serielle Befehlszeile der Lampe (src/serial_console.cpp, über UART "lamp" des Adapters)
+    → Antworttext; lange Antworten kommen in Stücken ("@tag~ …") und werden zusammengesetzt.
+    "@err …" löst AssertionError aus."""
+    tag = line.split(" ", 1)[0]
+    seq = rig.mark(f"lampe {tag}")
+    rig.uart_send(line + "\n", "lamp")
+    rig.wait(rf"^@({re.escape(tag)}|err) ", after=seq, timeout=timeout, src=["uart0"])
+    buf = ""
+    for e in rig.log(after=seq, src=["uart0"]):
+        m = re.match(r"^@(\S+) ?(.*)$", e.text)
+        if not m:
+            continue
+        if m.group(1) == "err":
+            raise AssertionError(f"Lampe: {tag}: {m.group(2)}")
+        if m.group(1) == tag + "~":
+            buf += m.group(2)
+        elif m.group(1) == tag:
+            return buf + m.group(2)
+    raise AssertionError(f"Lampe: keine Antwort auf {tag}")
+
+
+def factory_reset_lamp(rig: Rig) -> None:
+    """Setzt die Lampe vollständig zurück (Befehlszeile factory_reset: ganze NVS-Partition, RTC-Daten, Neustart)
+    und wartet, bis sie fertig gestartet ist und der Abgleich mit dem Standard-Heimnetz vorbei ist."""
+    try:
+        rig.wifi_off()  # Adapter aus Hotspot/Testnetz, damit nichts an der alten Verbindung hängt
+    except RigError:
+        pass
+    try:
+        lamp_console(rig, "time", timeout=3)
+    except (TimeoutError, AssertionError):  # schläft (UART im Deep Sleep taub): kurz drücken weckt sie
+        seq = rig.mark("Lampe wecken für den Reset")
+        rig.press("encoder_sw", 150)
+        rig.wait(r"Initialized nach", after=seq, timeout=20, src=["uart0"])
+        time.sleep(1.0)
+    seq = rig.mark("Lampe vollständig zurücksetzen")
+    lamp_console(rig, "factory_reset")
+    rig.wait(r"Initialized nach", after=seq, timeout=30, src=["uart0"])
+    try:  # Start-Abgleich mit dem Standard-Heimnetz (meist nicht erreichbar) abwarten
+        rig.wait(r"STA off|Deep sleep", after=seq, timeout=70, src=["uart0"])
+    except TimeoutError:
+        pass
+
+
+def tearDownModule() -> None:
+    """Nach jedem Testmodul: Lampe vollständig zurücksetzen — jedes Modul hinterlässt sie wie neu.
+    Einbinden im Testmodul mit ``from lamp_rig import tearDownModule``."""
+    rig = Rig()
+    try:
+        if rig.connected():
+            rig.up()
+            factory_reset_lamp(rig)
+    finally:
+        rig.release()
+        rig.close()
+
+
 class LampTest(unittest.TestCase):
     """Basisklasse: verbindet sich mit dem Adapter und startet das Mitlesen.
 
@@ -85,24 +143,8 @@ class LampTest(unittest.TestCase):
 
     @classmethod
     def console(cls, line: str, timeout: float = 8.0) -> str:
-        """Befehl an die serielle Befehlszeile → Antworttext (Stücke "@tag~" zusammengesetzt).
-        "@err …" löst AssertionError aus."""
-        tag = line.split(" ", 1)[0]
-        seq = cls.rig.mark(f"lampe {tag}")
-        cls.rig.uart_send(line + "\n", "lamp")
-        cls.rig.wait(rf"^@({re.escape(tag)}|err) ", after=seq, timeout=timeout, src=["uart0"])
-        buf = ""
-        for e in cls.rig.log(after=seq, src=["uart0"]):
-            m = re.match(r"^@(\S+) ?(.*)$", e.text)
-            if not m:
-                continue
-            if m.group(1) == "err":
-                raise AssertionError(f"Lampe: {line.split(' ', 1)[0]}: {m.group(2)}")
-            if m.group(1) == tag + "~":
-                buf += m.group(2)
-            elif m.group(1) == tag:
-                return buf + m.group(2)
-        raise AssertionError(f"Lampe: keine Antwort auf {tag}")
+        """Befehl an die serielle Befehlszeile der Lampe → Antworttext (siehe lamp_console)."""
+        return lamp_console(cls.rig, line, timeout)
 
     @classmethod
     def net(cls) -> dict:

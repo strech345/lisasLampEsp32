@@ -7,7 +7,7 @@ nur, dass das maskierte Passwort "******" nichts verändert. Ausgangszustand wir
 import time
 import unittest
 
-from lamp_rig import LED, HotspotTest
+from lamp_rig import LED, HotspotTest, tearDownModule  # noqa: F401 — Lampe danach vollständig zurücksetzen
 
 
 class ApiSystemTest(HotspotTest):

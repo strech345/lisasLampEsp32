@@ -6,7 +6,7 @@ Ausgangszustand wird am Ende wiederhergestellt (HotspotTest).
 
 import unittest
 
-from lamp_rig import HotspotTest
+from lamp_rig import HotspotTest, tearDownModule  # noqa: F401 — Lampe danach vollständig zurücksetzen
 
 
 class NeustartTest(HotspotTest):

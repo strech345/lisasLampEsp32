@@ -8,7 +8,7 @@ import re
 import time
 import unittest
 
-from lamp_rig import LampTest
+from lamp_rig import LampTest, tearDownModule  # noqa: F401 — Lampe danach vollständig zurücksetzen
 
 ROTATED = r"Rotary encoder rotated by (-?\d+), changing brightness from (\d+) to (-?\d+)"
 

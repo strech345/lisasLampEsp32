@@ -17,7 +17,7 @@ import unittest
 
 from testrig.api import RigError
 
-from lamp_rig import HeimnetzTest, TESTNET_CHANNEL
+from lamp_rig import HeimnetzTest, TESTNET_CHANNEL, tearDownModule  # noqa: F401 — Lampe danach vollständig zurücksetzen
 
 RECONNECT_MAX_S = 90  # Verlust → neuer Versuch nach HOME_RETRY_MS (60 s) + Verbindungsaufbau
 

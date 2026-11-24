@@ -7,6 +7,9 @@
   Weboberfläche nicht erreichbar ist. Vom Rechner aus über den Test-Adapter: `scripts/lampe-cmd`.
   `backup`/`restore` sichern die Einstellungen für Tests. Neue Hardware-Tests `test_heimnetz`: Der Adapter
   spannt ein eigenes Testnetz auf, die Lampe läuft mit dem normalen Image und einer Test-Config.
+- **Vollständiger Werksreset über die Befehlszeile** (`factory_reset`): löscht die ganze NVS-Partition und die
+  RTC-Daten und startet neu — die Lampe ist danach wie neu. Die Hardware-Tests setzen sie damit nach jedem
+  Testmodul zurück.
 - **Tests ohne Internet:** Der Test-Adapter (esp-testrig) beantwortet NTP im Testnetz mit der Uhrzeit des PCs;
   die Heimnetz-Tests prüfen damit den NTP-Abgleich (auch eine falsch gehende Uhr), und die Uhr-/Wecker-Tests
   stellen die Uhr vorher selbst, statt übersprungen zu werden. Befehlszeile: `time`.
