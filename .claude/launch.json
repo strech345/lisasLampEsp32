@@ -30,6 +30,15 @@
         "--strictPort"
       ],
       "port": 5174
+    },
+    {
+      "name": "yuvomi",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /home/stephan/repos/yuvomi && npm run build && PORT=3100 npm start"
+      ],
+      "port": 3100
     }
   ]
 }
