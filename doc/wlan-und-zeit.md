@@ -14,14 +14,51 @@ externes WLAN; ohne WLAN helfen **gespeicherte Zeit**, **TSF-Fallback** (WLAN-Be
 | Modus | Wann | Hotspot sichtbar |
 |---|---|---|
 | **STA** | Heimnetz nur für den NTP-Abgleich: Einschalten/Aufwachen und automatisch (Standard alle 5 h, einstellbar; nur mit eingetragenem Heim-WLAN) | nein |
-| **AP** | Hotspot: langer Tastendruck (2 s) | ja |
-| **APSTA** | beides gleichzeitig: Hotspot läuft und ein Abgleich ist fällig, oder langer Tastendruck während eines Abgleichs | ja |
+| **AP** | Hotspot: langer Tastendruck (2 s), ohne Heim-WLAN oder mit ausgeschaltetem „Heimnetz mit dem Hotspot verbinden“ | ja |
+| **APSTA** | Hotspot mit eingetragenem Heim-WLAN und eingeschaltetem `homeWithHotspot` (**Heimnetz-Zugang**, siehe unten), oder Hotspot und Abgleich gleichzeitig | ja |
 
-Hotspot und Heimnetz sind **zwei getrennte Modi**, die gleichzeitig laufen dürfen. `startWifi(true)` schaltet
-nur den Hotspot ein, `startWifi(false)` nur das Heimnetz; der jeweils andere Modus bleibt, wie er ist.
-Ebenso schalten `apOff()` / `staOff()` nur ihren Modus ab (APSTA → STA bzw. APSTA → AP). Der Hotspot startet
-**nur** per langem Tastendruck, ein Hotspot-Start verbindet nicht mit dem Heimnetz. Ohne Heim-WLAN bleibt das
-WLAN nach dem Start aus.
+`startWifi(true)` schaltet den Hotspot ein und verbindet — mit eingetragenem Heim-WLAN und eingeschaltetem
+`homeWithHotspot` — gleich auch das Heimnetz (APSTA); `startWifi(false)` nur das Heimnetz für einen Abgleich. Der Hotspot startet **nur** per
+langem Tastendruck (oder nach einem Update über die Weboberfläche). Ohne Heim-WLAN bleibt das WLAN nach dem
+Start aus.
+
+### Heimnetz-Zugang
+
+Einstellbar unter **WLAN → Hotspot → Heimnetz mit dem Hotspot verbinden** (`homeWithHotspot`, Standard an;
+darunter der Hinweis auf den gemeinsamen Kanal). Ausschalten trennt ein bestehendes Heimnetz neben dem Hotspot
+sofort (`homeWithHotspotChanged()`, ein laufender Abgleich darf fertig werden); Einschalten verbindet bei
+laufendem Hotspot von selbst (`homeRetryLoop()`).
+Ist es an, bleibt die Lampe mit dem Heimnetz verbunden, solange der Hotspot läuft. Die Weboberfläche ist dann auch unter
+ihrer Heimnetz-Adresse erreichbar (Einstellungen → WLAN zeigt sie unter dem SSID-Feld als Link). Geht der
+Hotspot aus (Laufzeit, „kein Gerät“, Drehknopf), geht das Heimnetz mit aus (`apOff()` →
+`dropStaAfterSync()`); nur ein Abgleich, der gerade läuft, darf noch fertig werden.
+
+- **Abgleich nebenbei:** Jede Verbindung mit dem Heimnetz fragt NTP (`GOT_IP`). Beim Heimnetz-Zugang bleibt
+  die Verbindung danach bestehen; der TSF-Snapshot lauscht dann nur auf dem aktuellen Kanal. Antwortet NTP
+  nicht, zählt der Abgleich als gescheitert (TSF-Fallback), die Verbindung bleibt trotzdem.
+- **Verbindung weg oder Aufbau gescheitert:** `homeRetryLoop()` versucht es nach `HOME_RETRY_MS` (1 min)
+  erneut, solange der Hotspot läuft. Ein Verlust nach erfolgreichem Abgleich zählt nicht als gescheiterter
+  Abgleich (Ereignis „Heimnetz verloren, neuer Versuch folgt“).
+- **Bedienung über das Heimnetz** zählt wie am Hotspot: echte Anfragen verlängern die Hotspot-Laufzeit
+  (`noteWebActivity()`), jede Anfrage (auch Polling) gilt für die 1-min-Regel als Gerät (`noteHomeRequest()`)
+  und beendet die Warte-Animation der Lampe.
+- **WLAN-Suche, -Test und -Optimierung** trennen kurz das Heimnetz und gehen deshalb nur über den Hotspot
+  (im Heimnetz 409, die Oberfläche sperrt die Knöpfe und sagt warum).
+- **Nur mit Hotspot:** Ist die Lampe ohne Hotspot im Heimnetz (automatischer Zeitabgleich), beantwortet sie
+  dort keine Anfragen (403).
+- **Anmeldung:** siehe [architektur.md](architektur.md#zugriff-und-anmeldung).
+
+**Ein gemeinsamer Funkkanal:** Der ESP32-C3 hat nur ein Funkteil. Im APSTA-Modus laufen Hotspot und
+Heimnetz deshalb zwangsläufig auf **demselben Kanal** – den bestimmt der Router. Damit der Hotspot nicht
+beim Verbinden umziehen muss (Geräte am Hotspot verlören dabei kurz die Verbindung), startet er mit Heimnetz
+gleich auf dem zuletzt bekannten Kanal des Routers (`NetLast`, NVS `netLast1`). Liegt der Router auf einem
+stark belegten Kanal, ist auch der Hotspot schlechter zu finden — die Oberfläche weist unter
+**WLAN → Hotspot** darauf hin. Ist der Kanal noch unbekannt, zieht der Hotspot beim Verbinden um (z. B. von
+dem beim Start gewählten Kanal 11 auf 6). Für Hardware-Tests heißt das: nach einem Neustart erst den
+Abgleich abwarten ([testrig.md](testrig.md), `wait_boot_done()`).
+
+Kanal und Adresse beider Netze liefert `/get_net_info` (aktuell, oder die zuletzt bekannten, wenn ein Netz
+aus ist); die Oberfläche zeigt sie unter Hotspot-Name bzw. Heimnetz-SSID.
 
 **Ein gemeinsamer Funkkanal:** Der ESP32-C3 hat nur ein Funkteil. Im APSTA-Modus laufen Hotspot und
 Heimnetz deshalb zwangsläufig auf **demselben Kanal** – den bestimmt der Router. Verbindet sich die Lampe
@@ -40,7 +77,7 @@ geänderter Hotspot-Name/-Passwort → `restartAccessPoint()` (nur wenn er läuf
 | Hotspot-IP | `4.3.2.1` (öffentlicher Bereich, Samsung-Geräte akzeptieren sonst das Captive Portal nicht) |
 | Max. Geräte im Hotspot | 4 |
 | Sendeleistung / Bandbreite | Hotspot: 17 dBm (`WIFI_TX_POWER`, `startAccessPoint()`) / HT40. Heimnetz: aus den Einstellungen (`staTxPower`, `staBandwidth`, Standard 17 dBm / Treiber-Standard, gesetzt in `applyStaRadio()` vor jedem Verbinden); vom Benutzer gewählt, Messhilfe **WLAN-Optimierung** (siehe unten). Die Sendeleistung gilt fürs ganze Funkteil, beim Verbinden also auch für einen laufenden Hotspot. WLAN-Schlafmodus aus (aus Messungen ermittelt). Mit der Standardleistung scheitert die Anmeldung am Router mit Grund 2 (Anmeldung abgelaufen). CPU-Takt fest 160 MHz: mit 80 MHz war die Weboberfläche nach jeder Einwahl in den Hotspot erst nach 10–20 s erreichbar (Paketverlust; Begründung und Entscheidung in [hardware.md](hardware.md#cpu-takt-fest-160-mhz)) |
-| Kanal | beim Einschalten der beste aus 1/6/11 per Scan; im RTC-Speicher gemerkt → nach Deep Sleep kein Scan |
+| Kanal | Hotspot allein: beim Einschalten der beste aus 1/6/11 per Scan, im RTC-Speicher gemerkt → nach Deep Sleep kein Scan. Mit Heimnetz: der Kanal des Routers (zuletzt bekannter aus NVS `netLast1`) |
 | Standard-Zugangsdaten | aus `include/secrets.h` (siehe [README](../README.md)) |
 
 ### Automatischer Start und Stopp
@@ -65,16 +102,18 @@ oder es nie einen gab) und **vom Gerät**: stellt die Uhr auf die Uhrzeit des Ha
 
 `checkWifiStop()` prüft beide Modi getrennt:
 
-- **Hotspot ohne Gerät:** 1 min kein Gerät im Hotspot → Hotspot aus (`STOP_WIFI_AFTER_MS`); ein laufender
-  Abgleich übers Heimnetz bleibt.
+- **Hotspot ohne Gerät:** 1 min kein Gerät im Hotspot und keine Anfrage über das Heimnetz → Hotspot aus
+  (`STOP_WIFI_AFTER_MS`), das Heimnetz mit; ein laufender Abgleich übers Heimnetz darf fertig werden.
 - **Heimnetz-Zeitlimit:** Ein Abgleich, der nach 1 min (`STA_SYNC_TIMEOUT_MS`, gezählt ab `beginSta()`) weder
-  geklappt noch aufgegeben hat, gilt als gescheitert (`syncFailed()`, siehe unten). Gilt nicht während
-  WLAN-Suche/-Test und nicht, solange nach Erfolg noch der TSF-Snapshot läuft.
+  geklappt noch aufgegeben hat, gilt als gescheitert (`syncFailed()`, siehe unten). Gilt nur, solange ein
+  Abgleich läuft (`s_syncInProgress`), nicht während WLAN-Suche/-Test und nicht, solange nach Erfolg noch der
+  TSF-Snapshot läuft.
 - **TSF bei jedem Sync-Versuch:** Erfolg → TSF-Snapshot (neue Bezugspunkte), danach `dropStaAfterSync()`.
   Fehlschlag (Fehlversuche oder Zeitlimit) → `syncFailed()`: Verbindungsversuch beenden, Funkteil im
   STA-Modus lassen, `requestTsfFallback()` (Uhrzeit aus den Bezugspunkten, neu gestartete APs neu
-  basieren), erst danach schaltet `dropStaAfterFail()` das Heimnetz ab (Hotspot bleibt). Ist TSF aus oder
-  die Liste leer, geht das Heimnetz sofort aus.
+  basieren), erst danach schaltet `dropStaAfterFail()` das Heimnetz ab. Ist TSF aus oder die Liste leer,
+  geht das Heimnetz sofort aus. Läuft der Hotspot (Heimnetz-Zugang), bleibt es an und wird später neu
+  verbunden.
 - **Hotspot-Laufzeit:** `apTimeoutMin` ohne Bedienung → Hotspot aus, auch wenn ein Gerät verbunden bleibt.
   Handys bleiben oft im Hintergrund verbunden; ohne dieses Limit liefe der Hotspot ewig und verhinderte
   den Deep Sleep. Jede echte Anfrage an die Weboberfläche startet die Laufzeit neu (`noteWebActivity()`
@@ -100,11 +139,9 @@ oder es nie einen gab) und **vom Gerät**: stellt die Uhr auf die Uhrzeit des Ha
   für Wecker und Party-Tage. Ein langes Intervall bedeutet mehr Drift zwischen zwei Abgleichen (interner
   RC-Takt ca. 1,5 %: 12 h ≈ 11 min); das Maximum von 720 min hält außerdem die NTP-Zeit unter der
   24-h-Grenze, ab der sie als veraltet gilt.
-- **Heimnetz nur für NTP:** Nach erfolgreichem NTP-Abgleich (und dem anschließenden TSF-Snapshot) trennt
-  `dropStaAfterSync()` die Heimnetz-Verbindung: APSTA → nur Hotspot, STA-only → WLAN aus. Grund: Der
-  ESP32-C3 hat ein Funkteil; mit STA muss der Hotspot dem Router-Kanal folgen und hakt bei jedem
-  Verbindungsversuch. Die Weboberfläche ist daher nur über den Hotspot (`4.3.2.1`) erreichbar — auch
-  absichtlich: Anfragen aus dem Heimnetz lehnt die Lampe mit 403 ab (`requestFromHotspot()`).
+- **Ohne Hotspot nur für NTP:** Nach erfolgreichem NTP-Abgleich (und dem anschließenden TSF-Snapshot) trennt
+  `dropStaAfterSync()` die Heimnetz-Verbindung, wenn kein Hotspot läuft (WLAN aus). Läuft er, bleibt sie
+  (Heimnetz-Zugang). Ohne Hotspot ist die Weboberfläche nicht erreichbar.
 - Der Webserver wird nur einmal gestartet und läuft weiter; nur das WLAN wird an- und abgeschaltet.
 
 ### Wiederverbinden
@@ -113,8 +150,12 @@ oder es nie einen gab) und **vom Gerät**: stellt die Uhr auf die Uhrzeit des Ha
 Verbindung zum externen WLAN verloren
   ├─ bis zu 3 Wiederholungen (der WLAN-Stack verbindet selbst neu)
   ├─ danach: Fallback-WLAN, falls eingetragen
-  ├─ sonst: syncFailed() → TSF-Fallback rechnet → Heimnetz aus (Hotspot bleibt)
-  └─ nächster Versuch nach syncRetryMin (checkWifiStart), egal ob der Hotspot läuft
+  ├─ sonst: syncFailed() → TSF-Fallback rechnet → Heimnetz aus
+  │         (Hotspot läuft: bleibt an, homeRetryLoop() versucht es nach 1 min erneut)
+  └─ nächster Versuch nach syncRetryMin (checkWifiStart)
+
+Heimnetz-Zugang, Abgleich schon fertig (z. B. Router neu gestartet)
+  └─ sofort trennen, nach 1 min neu verbinden (homeRetryLoop), kein gescheiterter Abgleich
 ```
 
 Jede Trennung steht im Ereignisprotokoll („Verbindung zum Heimnetz verloren“); den Grund des WLAN-Treibers
@@ -126,7 +167,7 @@ getrennt, 15/204 = Passwort falsch?, 201 = Netz nicht gefunden).
 Der DNS-Server beantwortet jede Anfrage mit `4.3.2.1`. Die Erkennungs-URLs der Betriebssysteme werden in
 `captive_portal.cpp` abgefangen (Android `/generate_204`, Apple `/hotspot-detect.html`, Windows
 `/connecttest.txt` und `/ncsi.txt`, Firefox `/canonical.html`, Windows 10 `/wpad.dat` → 404).
-Unbekannte URLs leiten auf die Startseite um.
+Unbekannte URLs leiten auf die Startseite um — nur am Hotspot; über das Heimnetz gibt es dafür 404.
 
 ---
 

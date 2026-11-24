@@ -559,7 +559,12 @@ versehentlicher Zugriff aus einem anderen Modul).
 
 > **Erledigt (Schnittstellenfilter):** `requestFromHotspot()` in `captive_portal.cpp` für alle App-Routen,
 > `/events` und `/update` → sonst 403. Die Middleware der Bibliothek passt nicht (läuft bei POST erst nach
-> dem Body-Handler), binden an eine Adresse kann `AsyncWebServer` nicht. Eine PIN ist nicht umgesetzt.
+> dem Body-Handler), binden an eine Adresse kann `AsyncWebServer` nicht.
+>
+> **Abgelöst (November 2026):** Die Oberfläche ist jetzt absichtlich auch über das Heimnetz erreichbar,
+> solange der Hotspot läuft — mit Anmeldung: Hotspot-Passwort → Token (`src/auth.cpp`, `checkAccess()` in
+> `captive_portal.cpp`, 401 statt 403). Ohne Hotspot-Passwort bleibt sie offen. Siehe
+> [architektur.md](architektur.md#zugriff-und-anmeldung).
 
 **Stellen:** `src/wifi_controller.cpp:438–442` (Server lauscht auf allen Schnittstellen),
 `doc/architektur.md` („Schutz bietet das Hotspot-Passwort“)

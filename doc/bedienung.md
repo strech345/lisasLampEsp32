@@ -52,14 +52,20 @@ Die Wirkung hängt vom aktuellen Zustand ab (Details: [zustaende.md](zustaende.m
 - Hotspot einschalten (Weboberfläche erreichbar); er startet noch während des Haltens nach 2 s.
   Das ist der **einzige** Weg zum Hotspot — beim
   Start verbindet sich die Lampe nur mit dem Heim-WLAN.
-- Hotspot und Heim-WLAN sind getrennt: Der lange Druck schaltet nur den Hotspot ein und verbindet
-  nicht mit dem Heim-WLAN. Läuft gerade ein Zeitabgleich übers Heim-WLAN, kommt der Hotspot dazu
-  (beides gleichzeitig); ebenso kann ein fälliger Abgleich bei laufendem Hotspot dazukommen.
+- Mit eingetragenem Heim-WLAN (und eingeschaltetem **Heimnetz mit dem Hotspot verbinden**, Standard)
+  verbindet sich die Lampe gleichzeitig mit dem Heimnetz und bleibt es, solange
+  der Hotspot läuft: Die Weboberfläche ist dann auch unter ihrer Heimnetz-Adresse erreichbar (steht unter
+  **Einstellungen → WLAN → Externes WLAN**). Hat der Hotspot ein Passwort, fragt die Seite im Heimnetz einmal
+  danach; das Gerät bleibt danach angemeldet, bis das Hotspot-Passwort geändert wird. Hotspot und Heimnetz
+  senden dabei auf demselben Kanal (dem des Routers). Geht der Hotspot aus, trennt die Lampe auch das
+  Heimnetz.
 - Kurzer gelber Blitz als Bestätigung, danach läuft ein **blauer Komet** über die Pixel, bis sich ein
-  Gerät verbindet. Dann kehrt die Lampe in ihren vorherigen Zustand zurück (aus bleibt aus).
+  Gerät verbindet (am Hotspot oder über das Heimnetz). Dann kehrt die Lampe in ihren vorherigen Zustand
+  zurück (aus bleibt aus).
 - Die Animation hat Vorrang vor einem Wecker; der läuft im Hintergrund weiter.
-- **Abbrechen:** Kurzer Druck während der Animation schaltet Hotspot und Animation aus, sonst nichts.
-  Drehen bricht ebenfalls ab und ändert zusätzlich die Helligkeit. Ein verbundenes Heimnetz bleibt.
+- **Abbrechen:** Kurzer Druck während der Animation schaltet Hotspot (samt Heimnetz) und Animation aus,
+  sonst nichts. Drehen bricht ebenfalls ab und ändert zusätzlich die Helligkeit. Ein gerade laufender
+  Zeitabgleich darf noch fertig werden.
 
 ## Szenen (Hauptseite der Weboberfläche)
 
@@ -132,7 +138,7 @@ Der **Systemmonitor** zeigt (alle 5 s aktualisiert, solange er offen ist) CPU-La
 | Gruppe | Inhalt |
 |---|---|
 | Uhr | Systemzeit zum Zeitpunkt der letzten Abfrage (alle 5 s); **Uhrzeit von** (NTP, RDS, TSF mit NTP-Bezug oder abgeleiteter Stufe, Gerät, „Stand vor dem Stromausfall“ oder unbekannt) und **seit** wann; **geschätzte Abweichung** (siehe unten); letzter NTP-Abgleich, letzter NTP-Versuch (erfolgreich/fehlgeschlagen), nächster NTP-Abgleich; mit RDS-Modul zusätzlich letzter RDS-Abgleich und nächster RDS-Versuch („ruht, solange NTP funktioniert“) |
-| WLAN | Heimnetz (verbunden/getrennt — getrennt ist der Normalfall, es wird nur zum Abgleich verbunden), Signal zum Router, Geräte am Hotspot (IP und Signalstärke, das eigene fett mit „(du)“) |
+| WLAN | Heimnetz (verbunden/getrennt — ohne Hotspot ist getrennt der Normalfall, verbunden wird nur zum Abgleich; solange der Hotspot läuft, ist es verbunden), Signal zum Router, Geräte am Hotspot (IP und Signalstärke, das eigene fett mit „(du)“) |
 | Speicher | RAM frei/gesamt, RAM-Minimum, größter freier Block, Dateisystem, Firmware, Flash-Chip |
 | System | CPU-Last, CPU-Takt, Temperatur, Laufzeit, letzter Neustartgrund |
 
@@ -141,14 +147,22 @@ Die **geschätzte Abweichung** ist eine obere Grenze, keine Messung: Grundfehler
 Die Abgleich-Zeitpunkte überstehen Deep Sleep, Neustart und Absturz; nach einem Stromausfall steht dort „noch nie“. Der Verlauf liegt nur im Browser und ist nach einem Seiten-Reload leer.
 
 **WLAN:** `******` im Passwortfeld steht für das gespeicherte Passwort. Wer das Feld leert, löscht das
-Passwort beim Speichern (Hotspot dann offen). Die Sektion ist in die Rubriken **Hotspot**, **Externes WLAN** und **Externes WLAN Fallback** gegliedert, je eine Zeile SSID und Passwort. Einen allgemeinen Speichern-Knopf gibt es nicht: Jede Zeilengruppe speichert über ihren eigenen **Haken** (`CheckButton.svelte`).
+Passwort beim Speichern (Hotspot dann offen — dann ist die Oberfläche auch im Heimnetz ohne Anmeldung
+erreichbar). Die Sektion ist in die Rubriken **Hotspot**, **Externes WLAN** und **Externes WLAN Fallback** gegliedert, je eine Zeile SSID und Passwort.
+Unter dem Hotspot-Namen stehen Adresse und Kanal des Hotspots, unter der SSID des externen WLANs die
+Heimnetz-Adresse der Lampe (als Link) und der Kanal des Routers — ist ein Netz gerade aus, die zuletzt
+bekannten Werte mit „(zuletzt)“. Unter der Hotspot-Laufzeit schaltet **Heimnetz mit dem Hotspot verbinden**
+den Zugang über das Heimnetz ein oder aus (sofort gespeichert; über das Heimnetz bedient fragt die Seite vor
+dem Ausschalten nach, weil es die eigene Verbindung trennt), darunter der Hinweis, dass Hotspot und Heimnetz
+dann denselben Kanal nutzen. Ist die Seite über das Heimnetz geöffnet, sind Lupe, Test-Haken und Messlauf
+gesperrt (sie trennen kurz das Heimnetz) — das geht nur über den Hotspot. Einen allgemeinen Speichern-Knopf gibt es nicht: Jede Zeilengruppe speichert über ihren eigenen **Haken** (`CheckButton.svelte`).
 Ein **voller** Haken heißt „so gespeichert“, ein **gestrichelter** „ungespeicherte Änderung“.
 
 | Knopf | Wirkung |
 |---|---|
 | Lupe (hinter SSID, externe WLANs) | Lampe sucht WLANs in der Nähe; Auswahlliste mit Signalstärke und 🔒, Auswahl übernimmt die SSID |
 | Haken (hinter Passwort, externe WLANs) | Lampe verbindet sich testweise mit SSID + Passwort aus den Feldern (leeres Passwort = offenes Netz); Meldung: erfolgreich, Passwort falsch, Netz nicht gefunden oder Zeitüberschreitung. **Bei Erfolg** und ungespeicherten Änderungen wird dieses WLAN gleich gespeichert („erfolgreich – gespeichert“) und ein neuer Zeitabgleich startet. Leere SSID + Haken = WLAN entfernen (ohne Test) |
-| Haken (hinter Passwort, Hotspot) | speichert Name und Passwort des Hotspots (testen lässt er sich nicht); bei Änderung startet der Hotspot neu, das Handy muss sich neu verbinden |
+| Haken (hinter Passwort, Hotspot) | speichert Name und Passwort des Hotspots (testen lässt er sich nicht); bei Änderung startet der Hotspot neu, das Handy muss sich neu verbinden. Ein neues Passwort meldet alle Geräte im Heimnetz ab (sie fragen beim nächsten Aufruf nach dem neuen) |
 
 Suche und Test dauern einige Sekunden (Test höchstens 15 s). Danach stellt die Lampe ihre gespeicherte
 Verbindung wieder her. Während des Tests kann der Hotspot kurz den Kanal wechseln; das Handy verbindet
@@ -216,9 +230,9 @@ Kurzes Blinken: 0,1 s an, 0,2 s Abstand, danach 2 s Pause (`statusLedTick()` in 
 
 | Bedingung | Aktion |
 |---|---|
-| Hotspot an, 1 min kein Gerät verbunden (nicht bei Hotspot-Laufzeit 0) | Hotspot aus (ein laufender Zeitabgleich bleibt) |
-| Zeitabgleich übers Heim-WLAN nach 1 min ohne Erfolg | Heim-WLAN getrennt (Hotspot bleibt) |
-| Hotspot an, Laufzeit ohne Bedienung abgelaufen (Standard 10 min, 0 = nie) | Hotspot aus (auch mit verbundenem Gerät) |
+| Hotspot an, 1 min kein Gerät verbunden und keine Anfrage über das Heimnetz (nicht bei Hotspot-Laufzeit 0) | Hotspot und Heimnetz aus (ein laufender Zeitabgleich darf fertig werden) |
+| Zeitabgleich übers Heim-WLAN nach 1 min ohne Erfolg | Heim-WLAN getrennt — läuft der Hotspot, neuer Versuch nach 1 min |
+| Hotspot an, Laufzeit ohne Bedienung abgelaufen (Standard 10 min, 0 = nie; Bedienung über das Heimnetz zählt mit) | Hotspot und Heimnetz aus (auch mit verbundenem Gerät) |
 | Sync-Intervall vergangen (Standard 5 h; nach Erfolg bzw. Fehlschlag getrennt einstellbar), egal ob der Hotspot läuft | kurz mit dem Heim-WLAN verbinden (Uhrzeit per NTP); ein laufender Hotspot bleibt an |
 | Lampe aus (Sleep oder Helligkeit 0), WLAN aus, Deep Sleep aktiviert | Deep Sleep bis zum nächsten Wecker/WLAN-Sync (wacht ca. 5 min plus erwartete Uhrabweichung vorher auf) |
 | Wecker in weniger als 5 min | kein Deep Sleep |

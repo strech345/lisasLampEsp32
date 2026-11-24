@@ -19,7 +19,8 @@ _Stand: November 2026_
 | `src/alerts.cpp` | Kurze Hinweise (OK/Warnung/Fehler) mit Ablaufzeit |
 | `src/sleep_manager.cpp` | Deep Sleep: Bedingungen, Aufwachzeit inkl. Uhrabweichung, Wakeup-Pins |
 | `src/wifi_controller.cpp` | WLAN AP/STA/APSTA, Auto-Start/-Stopp, Kanalwahl, NTP, Wiederverbinden |
-| `src/captive_portal.cpp` | Webserver-/DNS-Setup, Captive-Portal-URLs, POST-Prüfung (JSON, Origin, Größe) |
+| `src/captive_portal.cpp` | Webserver-/DNS-Setup, Captive-Portal-URLs, Zugriffsprüfung (Hotspot/Token), POST-Prüfung (JSON, Origin, Größe) |
+| `src/auth.cpp` | Anmeldung im Heimnetz: Token (NVS `authTok1`, neu bei geändertem Hotspot-Passwort), `requestAuthorized()`, `/login` mit Sperre nach Fehlversuchen; Logik in `lib/lamp_logic/src/auth_logic.cpp` |
 | `src/route_handlers.cpp` | HTTP-API (siehe unten) |
 | `src/json_utils.cpp` | JSON ↔ Strukturen inkl. Wertebereichsprüfung |
 | `src/store.cpp` | NVS-Persistenz, Standardwerte (aus `secrets.h`), verzögertes Speichern |
@@ -34,7 +35,7 @@ _Stand: November 2026_
 | `src/events.cpp` | Push-Nachrichten an die Weboberfläche (Server-Sent Events `/events`): Zustand/Szene, Konfiguration, neue Protokolleinträge |
 | `src/shared_state.cpp` | Schnappschüsse von `FullConfig`, `SystemSettings` und WLAN-/Uhr-Status für die Webhandler (siehe unten) |
 | `src/system_utils.cpp`, `src/debug_utils.cpp` | `isTimeForAction()`, `serialPrint()` (feste Texte), `serialPrintf()` (Werte, printf-Format: formatiert erst bei aktivem Log, ohne Heap) |
-| `lib/lamp_logic/` | Reine Rechenlogik ohne Arduino (auf dem Rechner getestet, `test/native/run.sh`): `alarm_calc` (nächste Weckzeit), `sleep_calc` (Deep-Sleep-Dauer), `date_utils` (Datumsprüfung), `config_sanitize` (Plausibilisierung der Config), `tsf_math` (TSF-Uhrzeit, Gangmessung), `lamp_model.h` (`FullConfig`, `LightSet`, `Alarm`, `TsfEntry`) |
+| `lib/lamp_logic/` | Reine Rechenlogik ohne Arduino (auf dem Rechner getestet, `test/native/run.sh`): `alarm_calc` (nächste Weckzeit), `sleep_calc` (Deep-Sleep-Dauer), `date_utils` (Datumsprüfung), `config_sanitize` (Plausibilisierung der Config), `tsf_math` (TSF-Uhrzeit, Gangmessung), `auth_logic` (Vergleich in gleicher Zeit, Login-Sperre), `lamp_model.h` (`FullConfig`, `LightSet`, `Alarm`, `TsfEntry`) |
 | `include/types.h` | gemeinsame Strukturen (`FullConfig`, `SystemSettings`, `LampState`, …) |
 | `include/pins.h` | alle GPIOs (siehe [hardware.md](hardware.md)) |
 | `include/secrets.example.h` | Vorlage für Standard-Zugangsdaten (`secrets.h` ist gitignored) |
@@ -100,8 +101,9 @@ So teilen sich nie zwei Tasks den I²C-Bus, und ein hängender Zugriff blockiert
 5. RTC-Quarz: nur wenn aktiviert prüfen und umschalten (Taktquelle nur beim Boot umschaltbar; Suche bei
    deaktiviertem Quarz nur per Knopf, `rtcCrystalLoop()`)
 6. Module initialisieren (Zeiger auf den globalen Zustand), Wecker übernehmen
-7. Auftragsablage, Routen, WLAN-Controller (Kanal aus RTC-Speicher oder Scan), `startWifi(false)` —
-   nur Heim-WLAN, kein Hotspot (der kommt nur per langem Tastendruck)
+7. Auftragsablage, Routen, WLAN-Controller (Kanal aus RTC-Speicher oder Scan), `initAuth()` (Token, nach dem
+   Scan: Zufall mit Funkrauschen), `startWifi(false)` — nur Heim-WLAN, kein Hotspot (der kommt nur per langem
+   Tastendruck)
 8. Drehknopf (Ruhepegel lernen)
 
 Gemessen: Licht nach ca. 60 ms, einsatzbereit nach ca. 0,35 s (Deep-Sleep-Wakeup) bzw. 3,5 s
@@ -193,12 +195,14 @@ POSTs ohne Nutzdaten senden `{}`.
 
 | Endpunkt | Methode | Inhalt |
 |---|---|---|
-| `/`, `/app.js`, `/pico.min.css`, `/meerkat.avif` | GET | Weboberfläche (gzip aus LittleFS) |
+| `/`, `/app.js`, `/pico.min.css`, `/meerkat.avif` | GET | Weboberfläche (gzip aus LittleFS); ohne Anmeldung |
+| `/login` | POST | `{"password": …}` (Hotspot-Passwort) → `{"status":"ok","token":…}`; falsch 401, nach 5 Fehlversuchen 1 min gesperrt (429); ohne Anmeldung erreichbar |
+| `/get_net_info` | GET | `{"via":"hotspot\|home","loginRequired":bool,"ap":{on,ip,ch},"sta":{on,connected,ip,ch}}` — Kanal und Adresse beider Netze, bei ausgeschaltetem Netz die zuletzt bekannten (NVS `netLast1`); `ip` leer / `ch` 0 = unbekannt |
 | `/ping` | GET | `pong` (Verbindungsprüfung der UI) |
 | `/get_config` | GET | `FullConfig` als JSON, dazu `limits` (Grenzwerte der Firmware: `maxAlarms`, `maxSets`, `maxLeds`, `maxCelebrations`, `lampNameMax`, `durationMax`, `apTimeoutMax`, `syncMin`, `syncMax`, `rdsMin`, `rdsMax`, `ntpServerMax`, `ntpServerCount`, `staRetriesMax`, `maxBody` und `defaults` mit den Standardwerten `ntpServer`, `syncIntervalMin`, `syncRetryMin`, `staRetries`, `rdsIntervalMin`, `apTimeoutMin`, `ledCount`, `durationMin` — die UI zeigt sie als „Standard: …“; auch in `/get_system_config`) — die UI liest sie statt eigener Konstanten (`limitsStore.js`) |
 | `/set_config` | POST | Teil-Update der `FullConfig`; fehlende Felder bleiben, `brightnessMode` wird ignoriert (Drehknopf ist Master), Wertebereiche geprüft |
 | `/get_system_config` | GET | Hotspot/WLAN (Passwörter maskiert `******`), alle Schalter, `ledCount`, `lampName`, `celebrations` (`[{month, day}]`), Debug-Schalter (`statusLedEnabled`, `serialLogEnabled`, `eventLogEnabled`, `logToUsb`) |
-| `/set_system_config` | POST | Hotspot/WLAN; SSID 1–32; Passwort `******` (= unverändert), leer (= entfernen) oder 8–63; `lampName` (1–20 Zeichen), `celebrations` (0–8, ersetzt die Liste), `apTimeoutMin` (0–1440, 0 = unbegrenzt), `syncIntervalMin` und `syncRetryMin` (je 5–720), `ntpServer` (1–3 durch Komma getrennt, zusammen ≤ 63 Zeichen, je Eintrag Buchstaben, Ziffern, `.`, `-`; gespeichert als `a, b, c`), `rdsIntervalMin` (60–1440), `staRetries` (0–10) optional; neu gestartet wird nur der betroffene Modus (Hotspot-Daten → `restartAccessPoint()`, externe WLANs → `restartStaSync()`) |
+| `/set_system_config` | POST | Hotspot/WLAN; SSID 1–32; Passwort `******` (= unverändert), leer (= entfernen) oder 8–63; `lampName` (1–20 Zeichen), `celebrations` (0–8, ersetzt die Liste), `apTimeoutMin` (0–1440, 0 = unbegrenzt), `syncIntervalMin` und `syncRetryMin` (je 5–720), `ntpServer` (1–3 durch Komma getrennt, zusammen ≤ 63 Zeichen, je Eintrag Buchstaben, Ziffern, `.`, `-`; gespeichert als `a, b, c`), `rdsIntervalMin` (60–1440), `staRetries` (0–10), `homeWithHotspot` (bool: Heimnetz mit dem Hotspot verbinden) optional; neu gestartet wird nur der betroffene Modus (Hotspot-Daten → `restartAccessPoint()`, externe WLANs → `restartStaSync()`) |
 | `/set_led_count` | POST | `{"count": 1–16}` → Anzahl der LEDs, sofort wirksam (in `SystemSettings`) |
 | `/set_option` | POST | `{"option": "warnings\|deepSleep\|tsfFallback\|rdsClock\|rtcCrystal\|statusLed\|serialLog\|eventLog\|logUsb", "enabled": bool}`; `rtcCrystal` startet neu, Debug-Optionen wirken sofort |
 | `/get_status` | GET | Uhrzeit, NTP-Status, `staConfigValid` (Heimnetz verbunden), `staActive` (Heimnetz an/im Aufbau), `lastSyncOk` (letzter Versuch), `everSynced`, `nextSyncInMs` (0 = läuft gerade, -1 = kein Heimnetz) |
@@ -210,18 +214,36 @@ POSTs ohne Nutzdaten senden `{}`.
 | `/trigger_ntp_sync` | POST | NTP von Hand: `requestTimeSync()` verbindet bei Bedarf das Heimnetz und fragt NTP; 409 ohne gespeichertes Heimnetz; scheitert NTP, läuft wie immer der TSF-Fallback (Ergebnis über `/get_system_info` → `clock.ntpAt`/`tsfAt`) |
 | `/trigger_rds_sync` | POST | RDS von Hand: `requestRdsSync()` startet sofort einen Suchlauf, unabhängig von Zeitplan und NTP-Stand; 409, wenn RDS aus oder kein Modul da ist (Ergebnis über `clock.rdsAt`, `rdsNextInS` = 0 solange er läuft) |
 | `/search_rtc_crystal` | POST | 32-kHz-Quarz suchen (≤ 2 s in `rtcCrystalLoop()`; Ergebnis über `/get_rtc_crystal`: `searching` false = fertig, dann `available`, `freqHz`); 409, wenn der Quarz schon Taktquelle ist |
-| `/trigger_wifi_scan` | POST | WLAN-Suche starten (409 wenn Suche/Test läuft) |
+| `/trigger_wifi_scan` | POST | WLAN-Suche starten (409 wenn Suche/Test läuft oder die Anfrage übers Heimnetz kam — Suche, Test und Optimierung trennen kurz das Heimnetz) |
 | `/get_wifi_scan` | GET | `{"status":"idle\|running\|done\|failed","networks":[{ssid,rssi,secure}]}`, stärkstes zuerst, max. 20 |
 | `/test_wifi` | POST | `{"slot":1\|2,"ssid":…,"password":…}` Verbindungstest; `******` = gespeichertes Passwort des Feldes |
 | `/get_wifi_test` | GET | `{"status":"idle\|running\|done","result":"ok\|wrong_password\|not_found\|timeout\|failed"}` |
 | `/trigger_wifi_tune` | POST | Messlauf der WLAN-Optimierung mit dem gespeicherten externen WLAN starten (14 Sendeleistungen × HT20/HT40, je 1 Versuch); 409 = Suche/Test/Optimierung läuft |
 | `/get_wifi_tune` | GET | `{"status":"idle\|running\|done","result":"none\|done\|no_network","step","total","runs","combos":[{tx (dBm), bw (20\|40), ok, tries, ms (Mittel bis zur IP), rssi (Mittel), reason (letzter Fehlergrund), best (Empfehlung)}]}`, summiert über alle Läufe (NVS `wifiTune1`), nur Kombinationen mit Versuchen |
 | `/clear_wifi_tune` | POST | gesammelte Messwerte löschen (neuer Standort); 409 = Lauf aktiv |
-| `/update` | POST (multipart) | OTA: ohne Parameter das Update-Paket (`lisas-lamp-update.bin`, Firmware + Oberfläche, MD5-geprüft); zum Debuggen einzeln `?target=firmware` (firmware.bin) oder `?target=fs` (littlefs.bin). Nur über den Hotspot, Origin muss passen; danach Neustart, Hotspot bleibt an (siehe [build-und-deploy.md](build-und-deploy.md)) |
+| `/update` | POST (multipart) | OTA: ohne Parameter das Update-Paket (`lisas-lamp-update.bin`, Firmware + Oberfläche, MD5-geprüft); zum Debuggen einzeln `?target=firmware` (firmware.bin) oder `?target=fs` (littlefs.bin). Über den Hotspot oder angemeldet (Header `X-Lamp-Token`), Origin muss passen; danach Neustart, Hotspot bleibt an (siehe [build-und-deploy.md](build-und-deploy.md)) |
 | `/restart`, `/factory_reset` | POST | Neustart bzw. Werksreset (verzögert) |
 
-Der Webserver ist ohne Login erreichbar; Schutz bietet das Hotspot-Passwort. Damit das auch während des
-Zeitabgleichs gilt (dann ist die Lampe kurz auch im Heimnetz), beantwortet sie App-Routen, `/events` und
-`/update` nur, wenn die Anfrage über den Hotspot kam (lokale Adresse `4.3.2.1`, `requestFromHotspot()` in
-`src/captive_portal.cpp`); sonst 403. Frei bleiben nur die Captive-Portal-Weiterleitungen. Ein offener
-Hotspot (leeres Passwort) ist erlaubt, dann kann jeder in Funkreichweite alles ändern.
+### Zugriff und Anmeldung
+
+Solange der Hotspot läuft, ist die Lampe auch im Heimnetz verbunden ([wlan-und-zeit.md](wlan-und-zeit.md#heimnetz-zugang)).
+Schutz bietet das Hotspot-Passwort (`src/auth.cpp`, Prüfung in `checkAccess()` in `src/captive_portal.cpp`):
+
+- **Über den Hotspot** (lokale Adresse `4.3.2.1`, `requestFromHotspot()`): alles ohne Anmeldung — wer
+  verbunden ist, kennt das Passwort.
+- **Über das Heimnetz ohne laufenden Hotspot** (die Lampe ist dann nur kurz zum Zeitabgleich verbunden):
+  nichts, auch nicht die Seite (403, `homeAccessOpen()`; `/events` 401).
+- **Über das Heimnetz, Hotspot mit Passwort:** App-Routen, `/events` und `/update` nur mit gültigem Token im
+  Header `X-Lamp-Token` (`/events`: Parameter `?token=`, EventSource kann keine Header setzen), sonst
+  401 `{"status":"auth"}`. Das Token holt die Oberfläche einmal mit dem Hotspot-Passwort über `/login` und
+  speichert es im `localStorage` (`svelte-ui/src/lib/api.js`, Seite `Login.svelte`). Es ist unbegrenzt gültig
+  (128 Bit Zufall, NVS `authTok1` mit SHA-256 des Passworts): Ändert sich das Hotspot-Passwort (auch durch
+  Werksreset oder zurückgesetzte Einstellungen), entsteht ein neues und alle Geräte sind abgemeldet.
+  Vergleiche laufen in gleichbleibender Zeit, nach 5 falschen Passwörtern ist `/login` 1 min gesperrt.
+- **Über das Heimnetz, Hotspot ohne Passwort:** wie am Hotspot, ohne Anmeldung (dann kann jeder im Heimnetz
+  und in Funkreichweite alles ändern).
+- Offen sind immer: Seite, Bilder, `/login` (`Route::open`) und die Captive-Portal-Weiterleitungen.
+
+Der Browser speichert das Token je Adresse: Ändert der Router die IP der Lampe, muss man sich einmal neu
+anmelden (feste IP im Router vermeidet das). Die Verbindung ist unverschlüsseltes HTTP — Passwort und
+Token sind im Heimnetz mitlesbar.
