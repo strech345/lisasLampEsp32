@@ -101,6 +101,8 @@ struct SystemSettings {
     bool logToUsb;         // serielle Logs über USB statt UART (RX/TX)
     // --- Hotspot und Zeitabgleich (Minuten) ---
     uint16_t apTimeoutMin;    // Hotspot aus nach so vielen Minuten ohne Bedienung; 0 = unbegrenzt
+    bool homeWithHotspot;     // Heimnetz mit dem Hotspot verbinden (Oberfläche auch über die Heimnetz-Adresse;
+                              // Hotspot nutzt dann den Kanal des Routers)
     uint16_t syncIntervalMin; // nächster Zeitabgleich nach erfolgreichem Sync
     uint16_t syncRetryMin;    // nächster Versuch, wenn der letzte Sync fehlgeschlagen ist
     // --- NTP und RDS ---
@@ -204,11 +206,21 @@ class AsyncWebServerRequest;
 // Callback-Typ für Zustandsänderungen aus dem Webserver
 typedef void (*GenericStateUpdateCallback)(StateChangeType type, void* data);
 
-// Eine Route: URL-Pfad, HTTP-Methode und Handler-Funktion
+// Eine Route: URL-Pfad, HTTP-Methode und Handler-Funktion. open = auch ohne Anmeldung erreichbar (Seite,
+// Bilder, /login); alle anderen brauchen im Heimnetz ein Token (auth.h), über den Hotspot nie
 struct Route {
     const char* uri;
     int method;
     void (*handler)(AsyncWebServerRequest*, const String&);
+    bool open = false;
+};
+
+// Zuletzt bekannte Netzwerkdaten (NVS "netLast1"), damit die Oberfläche Kanal und Adresse auch zeigen kann,
+// wenn Hotspot bzw. Heimnetz gerade aus sind. Geschrieben nur bei Änderung.
+struct NetLast {
+    uint32_t staIp;  // IPv4 im Heimnetz (wie IPAddress, 0 = noch nie verbunden)
+    uint8_t staCh;   // Kanal des Routers (0 = unbekannt)
+    uint8_t apCh;    // Kanal, auf dem der Hotspot zuletzt lief (0 = unbekannt)
 };
 
 #endif // TYPES_H

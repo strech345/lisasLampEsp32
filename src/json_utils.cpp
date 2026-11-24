@@ -253,6 +253,7 @@ String createSystemConfigJson(const SystemSettings& systemSettings) {
     doc["logToUsb"]         = systemSettings.logToUsb;
     // Hotspot-Laufzeit und Zeitabgleich (Minuten)
     doc["apTimeoutMin"]    = systemSettings.apTimeoutMin;
+    doc["homeWithHotspot"] = systemSettings.homeWithHotspot;
     doc["syncIntervalMin"] = systemSettings.syncIntervalMin;
     doc["syncRetryMin"]    = systemSettings.syncRetryMin;
     doc["ntpServer"]       = systemSettings.ntpServer;
@@ -361,6 +362,7 @@ bool parseSystemConfigJson(const String& jsonString, SystemSettings& systemSetti
 
     tmp.warningsEnabled  = doc["warningsEnabled"]  | tmp.warningsEnabled;
     tmp.deepSleepEnabled = doc["deepSleepEnabled"] | tmp.deepSleepEnabled;
+    tmp.homeWithHotspot  = doc["homeWithHotspot"]  | tmp.homeWithHotspot;
 
     // Hotspot-Laufzeit (0 = unbegrenzt) und Sync-Intervalle in Minuten; fehlende Felder bleiben
     long v;

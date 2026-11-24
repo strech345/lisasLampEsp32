@@ -3,6 +3,7 @@
 // processWebCommands() läuft in loop() und führt alles aus (LEDs, NVS, WLAN, Neustart), damit
 // diese Dinge nie aus einem fremden Task angefasst werden.
 #include "web_commands.h"
+#include "auth.h"
 #include <Arduino.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
@@ -137,6 +138,11 @@ static void applySystemJson(const char* body) {
     cur.deepSleepEnabled = neu.deepSleepEnabled;
     // Hotspot-Laufzeit und Sync-Intervalle: wirken ab der nächsten Prüfung, kein Neustart nötig
     cur.apTimeoutMin = neu.apTimeoutMin;
+    // Heimnetz mit dem Hotspot: an → homeRetryLoop() verbindet bei laufendem Hotspot; aus → gleich trennen
+    if(cur.homeWithHotspot != neu.homeWithHotspot) {
+        cur.homeWithHotspot = neu.homeWithHotspot;
+        homeWithHotspotChanged();
+    }
     cur.syncIntervalMin = neu.syncIntervalMin;
     cur.syncRetryMin = neu.syncRetryMin;
     cur.rdsIntervalMin = neu.rdsIntervalMin; // gilt ab dem nächsten RDS-Erfolg
@@ -336,6 +342,7 @@ void processWebCommands() {
     if(s_settingsDirty) {
         s_settingsDirty = false;
         saveSystemSettings(*s_systemSettings);
+        authPasswordChanged(s_systemSettings->internalPW); // neues Hotspot-Passwort → neues Token (alle abgemeldet)
     }
 
     // --- Verzögerte Aktionen ---

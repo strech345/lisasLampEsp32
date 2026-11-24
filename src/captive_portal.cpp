@@ -1,7 +1,8 @@
 // Captive-Portal-Setup — Implementierung
 // POST-Bodies werden über _tempObject gepuffert weil ESPAsyncWebServer sie stückweise liefert.
-// Alle App-Routen (GET und POST), /events und /update: nur über den eigenen Hotspot (sonst 403) — die Lampe
-// ist beim Zeitabgleich auch im Heimnetz, dort bleibt die API zu. Captive-Portal-Weiterleitungen sind frei.
+// App-Routen, /events und /update: über den eigenen Hotspot immer, über das Heimnetz (die Lampe ist dort
+// verbunden, solange der Hotspot läuft) nur mit gültigem Token bzw. ohne Hotspot-Passwort (auth.h, sonst 401).
+// Seite, Bilder und /login sind offen (Route::open). Captive-Portal-Weiterleitungen sind frei.
 // Alle POST-Routen: nur Content-Type application/json (sonst 415), Origin muss zum Host passen
 // (sonst 403, CSRF-Schutz), Body maximal 4096 Bytes (sonst 413).
 #include "captive_portal.h"
@@ -11,6 +12,7 @@
 #include "wifi_controller.h"
 #include "events.h"
 #include "ota.h"
+#include "auth.h"
 
 // Zählt eine Anfrage als Bedienung (verlängert die Hotspot-Laufzeit). Ausgenommen sind automatische
 // Abfragen der geöffneten Weboberfläche (Polling): Die UI kennzeichnet sie mit dem Header
@@ -32,14 +34,27 @@ bool requestFromHotspot(AsyncWebServerRequest* request) {
     return c != nullptr && c->localIP() == s_apIP;
 }
 
-// Lehnt Anfragen ab, die nicht über den Hotspot kamen (403). Gibt false zurück, wenn abgelehnt.
-static bool checkHotspot(AsyncWebServerRequest* request) {
-    if(requestFromHotspot(request))
-        return true;
-    serialPrintf("Anfrage nicht über den Hotspot abgelehnt: %s", request->url().c_str());
-    request->send(403, "application/json",
-                  "{\"status\":\"error\",\"message\":\"Nur über den Hotspot der Lampe erreichbar.\"}");
-    return false;
+// Prüft den Zugriff: über das Heimnetz nur, solange der Hotspot läuft (sonst 403); offene Routen und Anfragen
+// über den Hotspot immer, über das Heimnetz nur angemeldet
+// (sonst 401 mit "status":"auth" — die Oberfläche zeigt dann die Anmeldung). Anfragen über das Heimnetz
+// zählen als Gerät (noteHomeRequest: der Hotspot bleibt an, solange jemand die Seite im Heimnetz offen hat).
+// Gibt false zurück, wenn abgelehnt.
+static bool checkAccess(AsyncWebServerRequest* request, bool open) {
+    bool viaHotspot = requestFromHotspot(request);
+    if(!homeAccessOpen(request)) {
+        // Heimnetz ohne laufenden Hotspot (nur Zeitabgleich): gar nichts beantworten, auch keine Seite
+        request->send(403, "application/json",
+                      "{\"status\":\"error\",\"message\":\"Nur erreichbar, solange der Hotspot läuft.\"}");
+        return false;
+    }
+    if(!viaHotspot && !open && !requestAuthorized(request)) {
+        serialPrintf("Anfrage ohne Anmeldung abgelehnt: %s", request->url().c_str());
+        request->send(401, "application/json", "{\"status\":\"auth\",\"message\":\"Anmeldung nötig.\"}");
+        return false;
+    }
+    if(!viaHotspot)
+        noteHomeRequest();
+    return true;
 }
 
 bool originMatchesHost(AsyncWebServerRequest* request) {
@@ -54,10 +69,10 @@ bool originMatchesHost(AsyncWebServerRequest* request) {
     return originHost == host;
 }
 
-// Prüft Schnittstelle, Content-Type und Origin eines POST-Requests. Sendet bei Fehler die Antwort (403/415/403)
+// Prüft Zugriff, Content-Type und Origin eines POST-Requests. Sendet bei Fehler die Antwort (401/415/403)
 // und gibt false zurück.
-static bool checkPostHeaders(AsyncWebServerRequest* request) {
-    if(!checkHotspot(request))
+static bool checkPostHeaders(AsyncWebServerRequest* request, bool open) {
+    if(!checkAccess(request, open))
         return false;
     // Content-Type: nur JSON (ein Zusatz wie "; charset=utf-8" ist erlaubt)
     String ct = request->contentType();
@@ -129,7 +144,7 @@ void setUpWebserver(AsyncWebServer& server, const IPAddress& localIP, const std:
                 r.uri, r.method,
                 // Request‑Callback – wird sofort ausgeführt, wenn kein Body kommt
                 [r](AsyncWebServerRequest* request) {
-                    if(request->contentLength() == 0 && checkPostHeaders(request)) {
+                    if(request->contentLength() == 0 && checkPostHeaders(request, r.open)) {
                         markActivity(request);
                         r.handler(request, String(""));
                     }
@@ -147,7 +162,7 @@ void setUpWebserver(AsyncWebServer& server, const IPAddress& localIP, const std:
                             request->send(413, "application/json", msg);
                             return;
                         }
-                        if(!checkPostHeaders(request)) {
+                        if(!checkPostHeaders(request, r.open)) {
                             return;
                         }
                         // malloc statt new: die Bibliothek gibt _tempObject mit free() frei
@@ -181,7 +196,7 @@ void setUpWebserver(AsyncWebServer& server, const IPAddress& localIP, const std:
                 });
         } else {
             server.on(r.uri, r.method, [r](AsyncWebServerRequest* request) {
-                if(!checkHotspot(request))
+                if(!checkAccess(request, r.open))
                     return;
                 markActivity(request);
                 r.handler(request, String(""));
@@ -194,8 +209,12 @@ void setUpWebserver(AsyncWebServer& server, const IPAddress& localIP, const std:
     // Update über die Weboberfläche (/update, multipart-Upload)
     setUpOta(server);
 
-    // Alle unbekannten URLs zum Portal weiterleiten
+    // Alle unbekannten URLs zum Portal weiterleiten — nur am Hotspot (Captive Portal); im Heimnetz 404
     server.onNotFound([localIPURL](AsyncWebServerRequest* request) {
+        if(!requestFromHotspot(request)) {
+            request->send(404);
+            return;
+        }
         request->redirect(localIPURL);
         serialPrintf("onnotfound [Host: %s][URL: %s] -> redirect to %s", request->host().c_str(), request->url().c_str(),
                      localIPURL.c_str());

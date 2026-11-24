@@ -106,6 +106,13 @@ enum class Ev : uint8_t {
     WIFI_TUNE_FAILED = 111, // "WiFi tune failed: <grund>" — WLAN-Optimierung nicht möglich (kein externes WLAN; Grund nur seriell)
     WIFI_TUNE_DONE = 112, // "WiFi tune done, run <n>" — WLAN-Optimierung: Messlauf fertig (Nummer nur seriell)
     WIFI_TUNE_CLEARED = 113, // "WiFi tune cleared" — WLAN-Optimierung: Messwerte gelöscht
+    HOTSPOT_STARTED_WITH_STA = 114, // "Hotspot + STA started" — Hotspot gestartet, Heimnetz wird dazu verbunden
+    STA_OFF_WITH_HOTSPOT = 115, // "STA off with hotspot" — Heimnetz aus, weil der Hotspot aus ist
+    STA_HOME_LOST = 116, // "STA lost, retry later" — Heimnetz verloren, solange der Hotspot läuft: neuer Versuch folgt
+    LOGIN_OK = 117, // "Login ok" — Anmeldung über das Heimnetz erfolgreich
+    LOGIN_FAILED = 118, // "Login failed" — Anmeldung über das Heimnetz: Passwort falsch
+    LOGIN_LOCKED = 119, // "Login locked" — Anmeldung über das Heimnetz kurz gesperrt (zu viele Fehlversuche)
+    AUTH_TOKEN_NEW = 120, // "Auth token new" — Neues Anmelde-Token (Hotspot-Passwort neu/geändert), alle Geräte abgemeldet
 
     // --- 130-179 Uhr (NTP / TSF / RDS / RTC-Quarz / Browser) ---
     NTP_STALE = 130, // "NTP stale" — NTP-Abgleich seit 24 h nicht mehr erfolgt, Status zurückgenommen
@@ -152,7 +159,7 @@ enum class Ev : uint8_t {
     OTA_FAIL_INCOMPLETE = 189, // "OTA failed: Paket unvollständig (Teil fehlt). / Paket unvollständig." — Update fehlgeschlagen: Paket unvollständig
     OTA_FAIL_CHECKSUM = 190, // "OTA failed: Paket: Prüfsumme ungültig." — Update fehlgeschlagen: Prüfsumme im Paketkopf ungültig
     OTA_FAIL_TOO_LONG = 191, // "OTA failed: Paket länger als angegeben." — Update fehlgeschlagen: Paket länger als im Kopf angegeben
-    OTA_FAIL_HOTSPOT_ONLY = 192, // "OTA failed: Update nur über den Hotspot der Lampe." — Update fehlgeschlagen: nur über den Hotspot erlaubt
+    OTA_FAIL_HOTSPOT_ONLY = 192, // "OTA failed: Update nur angemeldet möglich." — Update fehlgeschlagen: im Heimnetz nicht angemeldet
     OTA_FAIL_ORIGIN = 193, // "OTA failed: Origin passt nicht zum Host." — Update fehlgeschlagen: Origin-Prüfung
     OTA_FAIL_BUSY = 194, // "OTA failed: Es läuft schon ein Update." — Update fehlgeschlagen: es läuft schon ein Update
     OTA_FAIL_UNKNOWN_TARGET = 195, // "OTA failed: Unbekanntes Update-Ziel." — Update fehlgeschlagen: unbekanntes Ziel

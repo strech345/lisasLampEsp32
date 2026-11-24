@@ -9,6 +9,7 @@
 #include <Arduino.h>
 #include "types.h"
 #include "clock_sync.h"
+#include "wifi_controller.h" // NetInfo
 
 // Status für /get_status und /get_system_info (alle 250 ms aus loop() aktualisiert)
 struct StatusSnapshot {
@@ -19,6 +20,7 @@ struct StatusSnapshot {
     time_t ntpAt, rdsAt, tsfAt, clientAt; // letzte Abgleiche je Quelle (Unix-Sekunden, 0 = noch nie)
     ClockState clock;        // Bezug der Uhr, seit wann, geschätzte Abweichung
     long rdsNextInS;         // nächster RDS-Versuch (siehe rdsNextAttemptInS)
+    NetInfo net;             // Kanal/Adresse von Hotspot und Heimnetz (aktuell oder zuletzt bekannt)
 };
 
 // Merkt sich die Quellen (globaler Zustand aus main.cpp) und veröffentlicht sofort den ersten Stand.

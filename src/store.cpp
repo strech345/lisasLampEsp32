@@ -214,6 +214,7 @@ SystemSettings getDefaultSystemSettings() {
     defaultSettings.eventLogEnabled = true;
     defaultSettings.logToUsb = false;
     defaultSettings.apTimeoutMin = DEFAULT_AP_TIMEOUT_MIN;
+    defaultSettings.homeWithHotspot = true;
     defaultSettings.syncIntervalMin = DEFAULT_SYNC_INTERVAL_MIN;
     defaultSettings.syncRetryMin = DEFAULT_SYNC_RETRY_MIN;
     strlcpy(defaultSettings.ntpServer, DEFAULT_NTP_SERVER, sizeof(defaultSettings.ntpServer));
@@ -259,6 +260,51 @@ bool resetSystemSettings() {
     }
     serialPrint("SystemSettings successfully reset to defaults.");
     return true;
+}
+
+// Zuletzt bekannte Netzwerkdaten (Kanal/IP von Hotspot und Heimnetz) für die Anzeige in der Oberfläche
+static const char* NET_LAST_KEY = "netLast1";
+
+bool saveNetLast(const NetLast& net) {
+    return saveStruct(NET_LAST_KEY, net);
+}
+
+void loadNetLast(NetLast& net) {
+    memset(&net, 0, sizeof(net));
+    if(!preferences.begin(PREF_NAMESPACE, true))
+        return;
+    if(preferences.getBytesLength(NET_LAST_KEY) == sizeof(net))
+        preferences.getBytes(NET_LAST_KEY, &net, sizeof(net));
+    preferences.end();
+}
+
+// Anmelde-Token fürs Heimnetz: Token-Text (bis 32 Zeichen + Endnull) und SHA-256 des Hotspot-Passworts
+struct AuthTokenRecord {
+    char token[33];
+    uint8_t pwHash[32];
+};
+static const char* AUTH_TOKEN_KEY = "authTok1";
+
+bool saveAuthToken(const char* token, const uint8_t pwHash[32]) {
+    AuthTokenRecord r = {};
+    strlcpy(r.token, token, sizeof(r.token));
+    memcpy(r.pwHash, pwHash, sizeof(r.pwHash));
+    return saveStruct(AUTH_TOKEN_KEY, r);
+}
+
+bool loadAuthToken(char* token, size_t tokenLen, uint8_t pwHash[32]) {
+    AuthTokenRecord r = {};
+    bool ok = false;
+    if(preferences.begin(PREF_NAMESPACE, true)) {
+        if(preferences.getBytesLength(AUTH_TOKEN_KEY) == sizeof(r))
+            ok = preferences.getBytes(AUTH_TOKEN_KEY, &r, sizeof(r)) == sizeof(r);
+        preferences.end();
+    }
+    r.token[sizeof(r.token) - 1] = '\0';
+    ok = ok && r.token[0] != '\0';
+    strlcpy(token, ok ? r.token : "", tokenLen);
+    memcpy(pwHash, r.pwHash, 32);
+    return ok;
 }
 
 // "tsfData5": kompakter Eintrag je Router mit Kanal (40 Byte). Ältere Stände haben ein anderes Format und

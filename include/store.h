@@ -47,4 +47,13 @@ bool saveWifiTuneStats(const WifiTuneStats& stats);
 void loadWifiTuneStats(WifiTuneStats& stats);
 uint8_t loadTsfEntries(TsfEntry* entries, uint8_t maxCount);
 
+// Zuletzt bekannte Netzwerkdaten (NVS-Schlüssel "netLast1"); fehlen sie, ist alles 0
+bool saveNetLast(const NetLast& net);
+void loadNetLast(NetLast& net);
+
+// Anmelde-Token fürs Heimnetz (NVS-Schlüssel "authTok1"): Token (Text) und Prüfsumme des Hotspot-Passworts,
+// zu dem es gehört. false/leer = keins gespeichert.
+bool saveAuthToken(const char* token, const uint8_t pwHash[32]);
+bool loadAuthToken(char* token, size_t tokenLen, uint8_t pwHash[32]);
+
 #endif // STORE_H

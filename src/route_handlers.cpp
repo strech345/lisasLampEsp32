@@ -19,6 +19,8 @@
 #include "web_commands.h" // queueJsonCommand
 #include "shared_state.h" // Schnappschüsse von Config/Einstellungen/Status (nie direkt den globalen Zustand lesen)
 #include "wifi_controller.h"
+#include "captive_portal.h" // requestFromHotspot
+#include "auth.h"
 #include <vector>
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -368,7 +370,18 @@ static void handleSearchRtcCrystal(AsyncWebServerRequest* request, const String&
 }
 
 // POST /trigger_wifi_scan: WLAN-Suche starten (Ergebnis über GET /get_wifi_scan abholen)
+// WLAN-Suche, -Test und -Optimierung trennen kurz das Heimnetz — über das Heimnetz bedient, schnitte man
+// sich selbst die Verbindung ab. Deshalb nur über den Hotspot (sonst 409). true = darf laufen.
+static bool wifiToolAllowed(AsyncWebServerRequest* request) {
+    if(requestFromHotspot(request))
+        return true;
+    sendError(request, 409, "Nur über den Hotspot der Lampe möglich (trennt kurz das Heimnetz).");
+    return false;
+}
+
 static void handleTriggerWifiScan(AsyncWebServerRequest* request, const String&) {
+    if(!wifiToolAllowed(request))
+        return;
     if(!requestWifiScan()) {
         sendError(request, 409, "WLAN ist gerade beschäftigt.");
         return;
@@ -383,6 +396,8 @@ static void handleGetWifiScan(AsyncWebServerRequest* request, const String&) {
 // POST /test_wifi {"slot": 1|2, "ssid": "...", "password": "..."}: Verbindungstest starten.
 // password "******" = gespeichertes Passwort des Feldes. Ergebnis über GET /get_wifi_test.
 static void handleTestWifi(AsyncWebServerRequest* request, const String& body) {
+    if(!wifiToolAllowed(request))
+        return;
     JsonDocument doc;
     if(body.isEmpty() || deserializeJson(doc, body) || !doc["ssid"].is<const char*>()) {
         sendError(request, 400, "Ungültiges JSON: ssid erforderlich.");
@@ -414,6 +429,8 @@ static void handleGetWifiTest(AsyncWebServerRequest* request, const String&) {
 // POST /trigger_wifi_tune: Messlauf der WLAN-Optimierung mit dem gespeicherten Heimnetz starten (≈ 2–5 min);
 // Ergebnis über GET /get_wifi_tune. 409 = Suche/Test/Optimierung läuft schon
 static void handleTriggerWifiTune(AsyncWebServerRequest* request, const String&) {
+    if(!wifiToolAllowed(request))
+        return;
     if(!requestWifiTune()) {
         sendError(request, 409, "WLAN ist gerade beschäftigt.");
         return;
@@ -439,21 +456,72 @@ static void handleGetSystemInfo(AsyncWebServerRequest* request, const String&) {
     request->send(200, "application/json", getSystemInfoJson(request->client()->remoteIP()));
 }
 
+// Kanal und Adresse von Hotspot und Heimnetz (aktuell oder zuletzt bekannt), über welches Netz diese Anfrage
+// kam und ob im Heimnetz eine Anmeldung nötig ist:
+// {"via":"hotspot|home","loginRequired":bool,"ap":{"on","ip","ch"},"sta":{"on","connected","ip","ch"}}
+// ip "" bzw. ch 0 = unbekannt
+static void handleGetNetInfo(AsyncWebServerRequest* request, const String&) {
+    const NetInfo n = readStatusSnapshot().net;
+    JsonDocument doc;
+    doc["via"] = requestFromHotspot(request) ? "hotspot" : "home";
+    doc["loginRequired"] = authLoginRequired();
+    JsonObject ap = doc["ap"].to<JsonObject>();
+    ap["on"] = n.apOn;
+    ap["ip"] = IPAddress(n.apIp).toString();
+    ap["ch"] = n.apCh;
+    JsonObject sta = doc["sta"].to<JsonObject>();
+    sta["on"] = n.staOn;
+    sta["connected"] = n.staConnected;
+    sta["ip"] = n.staIp ? IPAddress(n.staIp).toString() : String("");
+    sta["ch"] = n.staCh;
+    String out;
+    serializeJson(doc, out);
+    request->send(200, "application/json", out);
+}
+
+// Anmeldung im Heimnetz: {"password":"…"} → {"status":"ok","token":"…"}; falsch → 401, gesperrt → 429
+static void handleLogin(AsyncWebServerRequest* request, const String& body) {
+    JsonDocument doc;
+    if(body.isEmpty() || deserializeJson(doc, body) || !doc["password"].is<const char*>()) {
+        sendError(request, 400, "Ungültiges JSON: password erforderlich.");
+        return;
+    }
+    char token[40] = "";
+    LoginResult r = authLogin(doc["password"], token, sizeof(token));
+    if(r == LoginResult::LOCKED) {
+        sendError(request, 429, "Zu viele Fehlversuche – bitte eine Minute warten.");
+        return;
+    }
+    if(r != LoginResult::OK) {
+        sendError(request, 401, "Passwort falsch.");
+        return;
+    }
+    JsonDocument res;
+    res["status"] = "ok";
+    res["token"] = (const char*)token;
+    String out;
+    serializeJson(res, out);
+    request->send(200, "application/json", out);
+}
+
 // Initialisiert Handler-Zustand und gibt alle Routen zurück
 std::vector<Route> initRouteHandlers(GenericStateUpdateCallback stateCallback) {
     g_stateCallback = stateCallback;
 
     // --- Routentabelle: URL → Handler ---
-    return {{"/", HTTP_GET, handleRoot},
-            {"/pico.min.css", HTTP_GET, handlePicoCSS},
-            {"/app.js", HTTP_GET, handleAppJS},
+    // open = true: ohne Anmeldung erreichbar (Seite und Bilder, /login), alle übrigen im Heimnetz nur mit Token
+    return {{"/", HTTP_GET, handleRoot, true},
+            {"/pico.min.css", HTTP_GET, handlePicoCSS, true},
+            {"/app.js", HTTP_GET, handleAppJS, true},
+            {"/login", HTTP_POST, handleLogin, true},
+            {"/get_net_info", HTTP_GET, handleGetNetInfo},
             {"/get_config", HTTP_GET, handleGetConfig},
             {"/set_config", HTTP_POST, handleSetConfig},
             {"/get_system_config", HTTP_GET, handleGetSystemConfig},
             {"/set_system_config", HTTP_POST, handleSetSystemConfig},
             {"/get_status", HTTP_GET, handleGetStatus},
             {"/get_system_info", HTTP_GET, handleGetSystemInfo},
-            {"/meerkat.avif", HTTP_GET, handleMeerkatImage},
+            {"/meerkat.avif", HTTP_GET, handleMeerkatImage, true},
             {"/set_option", HTTP_POST, handleSetOption},
             {"/set_led_count", HTTP_POST, handleSetLedCount},
             {"/get_event_log", HTTP_GET, handleGetEventLog},

@@ -2,6 +2,7 @@
 // Läuft in loop(): vergleicht den Schnappschuss (shared_state) und das Ereignisprotokoll mit dem zuletzt
 // gemeldeten Stand und sendet nur bei Änderung. Ohne verbundene Clients passiert nichts.
 #include "events.h"
+#include "auth.h"
 #include <string.h>
 #include "event_log.h"
 #include "shared_state.h"
@@ -18,10 +19,11 @@
 static AsyncEventSource s_events("/events");
 
 void setUpEvents(AsyncWebServer& server) {
-    // Nur über den Hotspot (wie die übrige API, captive_portal.cpp). Zu viele offene Verbindungen ablehnen
-    // (jede belegt einen Socket); die UI fragt dann per Polling
+    // Über den Hotspot oder angemeldet im Heimnetz (Token als ?token=, EventSource kann keine Header setzen;
+    // wie die übrige API, captive_portal.cpp). Zu viele offene Verbindungen ablehnen (jede belegt einen
+    // Socket); die UI fragt dann per Polling
     s_events.authorizeConnect([](AsyncWebServerRequest* request) {
-        if(!requestFromHotspot(request))
+        if(!requestAuthorized(request))
             return false;
         bool ok = s_events.count() < MAX_SSE_CLIENTS;
         if(!ok)

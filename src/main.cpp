@@ -31,6 +31,7 @@
 #include "types.h"
 #include "web_commands.h"
 #include "wifi_controller.h"
+#include "auth.h"
 
 // Taktzeit der Hauptschleife in ms (Tick-Rate 1000 Hz): genug für LED-Animationen (≈ 10–20 ms je Bild),
 // Drehknopf läuft über Interrupts
@@ -115,6 +116,7 @@ void setup() {
     initWebCommands(&appConfig, &systemSettings);
     std::vector<Route> routes = initRouteHandlers(queueWebCommand);
     initWiFiController(systemSettings, routes, wifiTracker);
+    initAuth(systemSettings.internalPW); // nach dem Kanal-Scan: Zufallsgenerator mit Funkrauschen fürs Token
     // Schnappschüsse für die Webhandler: nach dem WLAN-Controller (der Status fragt ihn ab), aber vor
     // startWifi() — dort startet der Webserver
     initSharedState(&appConfig, &systemSettings, &wifiTracker);

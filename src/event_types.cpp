@@ -87,6 +87,13 @@ bool evKnown(uint8_t type) {
     case Ev::WIFI_TUNE_FAILED:
     case Ev::WIFI_TUNE_DONE:
     case Ev::WIFI_TUNE_CLEARED:
+    case Ev::HOTSPOT_STARTED_WITH_STA:
+    case Ev::STA_OFF_WITH_HOTSPOT:
+    case Ev::STA_HOME_LOST:
+    case Ev::LOGIN_OK:
+    case Ev::LOGIN_FAILED:
+    case Ev::LOGIN_LOCKED:
+    case Ev::AUTH_TOKEN_NEW:
     case Ev::NTP_STALE:
     case Ev::NTP_SYNC_TRIGGERED_WEB:
     case Ev::NTP_SYNC_OK:

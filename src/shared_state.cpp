@@ -37,6 +37,7 @@ static StatusSnapshot collectStatus() {
     st.clientAt = lastClockSyncAt(CLOCK_SYNC_CLIENT);
     st.clock = getClockState();
     st.rdsNextInS = rdsNextAttemptInS();
+    st.net = getNetInfo();
     return st;
 }
 

@@ -1,9 +1,11 @@
-// Host-Tests der reinen Rechenlogik (lib/lamp_logic): nächste Weckzeit, Deep-Sleep-Dauer, TSF-Gang, Ereignis-Ringpuffer.
+// Host-Tests der reinen Rechenlogik (lib/lamp_logic): nächste Weckzeit, Deep-Sleep-Dauer, TSF-Gang, Ereignis-Ringpuffer,
+// Anmeldung im Heimnetz.
 // Ausführen: ./test/native/run.sh (baut mit g++ und startet die Tests; Exit-Code 1 bei Fehlern).
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include "alarm_calc.h"
+#include "auth_logic.h"
 #include "check.h"
 #include "config_sanitize.h"
 #include "date_utils.h"
@@ -470,6 +472,52 @@ static void ring_valid_rejects_broken() {
     CHECK(!ringValid(d, ringKnown));
 }
 
+// --- Anmeldung im Heimnetz ---
+
+static void auth_const_time_equals() {
+    CHECK(constTimeEquals("geheim", "geheim"));
+    CHECK(!constTimeEquals("geheim", "geheiM"));
+    CHECK(!constTimeEquals("geheim", "geheim1"));
+    CHECK(!constTimeEquals("geheim", "gehei"));
+    CHECK(!constTimeEquals("ab", "abab")); // Wiederholung des kürzeren Texts ist nicht gleich
+    CHECK(!constTimeEquals("", "x"));
+    CHECK(!constTimeEquals("x", ""));
+    CHECK(constTimeEquals("", ""));
+    CHECK(constTimeEquals(nullptr, ""));
+}
+
+static void auth_lock_after_fails_and_release() {
+    LoginGuard g = {};
+    for(int i = 0; i < LOGIN_MAX_FAILS - 1; i++)
+        CHECK(!loginFailed(g, 1000));
+    CHECK(!loginLocked(g, 1000));
+    CHECK(loginFailed(g, 2000)); // fünfter Fehlversuch sperrt
+    CHECK(loginLocked(g, 2000 + LOGIN_LOCK_MS - 1));
+    CHECK(!loginLocked(g, 2000 + LOGIN_LOCK_MS)); // Sperre abgelaufen, Zähler neu
+    CHECK_EQ(g.fails, 0);
+    CHECK(!loginFailed(g, 70000));
+    loginSucceeded(g);
+    CHECK_EQ(g.fails, 0);
+}
+
+static void auth_lock_survives_millis_overflow() {
+    LoginGuard g = {};
+    for(int i = 0; i < LOGIN_MAX_FAILS; i++)
+        loginFailed(g, 0xFFFFFF00u);
+    CHECK(loginLocked(g, 0x100u)); // 512 ms später, über den Überlauf hinweg
+    CHECK(!loginLocked(g, 0xFFFFFF00u + LOGIN_LOCK_MS));
+}
+
+static void auth_hex() {
+    const uint8_t b[] = {0x00, 0x9f, 0xa5, 0xff};
+    char out[9];
+    bytesToHex(b, sizeof(b), out, sizeof(out));
+    CHECK(std::strcmp(out, "009fa5ff") == 0);
+    char small[4];
+    bytesToHex(b, sizeof(b), small, sizeof(small)); // zu klein: abgeschnitten, aber mit Endnull
+    CHECK(std::strcmp(small, "00") == 0);
+}
+
 int main() {
     setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1); // wie TIMEZONE in wifi_controller.cpp
     tzset();
@@ -507,6 +555,10 @@ int main() {
     RUN(ring_age_over_several_entries);
     RUN(ring_counter_reset_gives_unknown);
     RUN(ring_valid_rejects_broken);
+    RUN(auth_const_time_equals);
+    RUN(auth_lock_after_fails_and_release);
+    RUN(auth_lock_survives_millis_overflow);
+    RUN(auth_hex);
 
     std::printf("\n%d Prüfungen, %d Fehler\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

@@ -10,8 +10,8 @@
 
 // Konfiguriert den DNS-Server (TTL, NoError-Antwort für Portal-Erkennung)
 void setUpDNSServer(DNSServer& dnsServer, const IPAddress& localIP);
-// true, wenn die Anfrage über den eigenen Hotspot kam (lokale Adresse = Hotspot-IP 4.3.2.1). Während des
-// Zeitabgleichs ist die Lampe auch im Heimnetz — dort soll niemand Einstellungen ändern oder sie zurücksetzen.
+// true, wenn die Anfrage über den eigenen Hotspot kam (lokale Adresse = Hotspot-IP 4.3.2.1). Über das
+// Heimnetz (verbunden, solange der Hotspot läuft) braucht es ein Token, siehe auth.h.
 bool requestFromHotspot(AsyncWebServerRequest* request);
 // true, wenn der Request keinen Origin-Header hat oder dieser zum Host passt (Schutz vor Cross-Site-Requests)
 bool originMatchesHost(AsyncWebServerRequest* request);

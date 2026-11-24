@@ -1,5 +1,6 @@
-// WiFi-Controller: verwaltet AP-, STA- und APSTA-Modus, NTP-Synchronisation,
-// automatischen Start/Stop und die Reconnect-Logik mit Fallback-WLAN.
+// WiFi-Controller: verwaltet AP-, STA- und APSTA-Modus, NTP-Synchronisation, den Heimnetz-Zugang
+// (Heimnetz verbunden, solange der Hotspot läuft), automatischen Start/Stop und die Reconnect-Logik mit
+// Fallback-WLAN.
 // WiFi-Events und der NTP-Callback laufen in fremden Tasks und legen nur Nachrichten
 // in eine Queue; die eigentliche Arbeit passiert in wifiLoop() im Hauptthread.
 #include <Arduino.h>
@@ -45,6 +46,7 @@ static int s_wifiChannel = 1; // wird in initWiFiController() per Scan gesetzt
 RTC_DATA_ATTR static int s_cachedChannel = 0;
 
 static void processWifiEvents();
+static void homeRetryLoop();
 
 // Scannt Kanal 1/6/11 und wählt den am wenigsten belasteten.
 // Last = Summe der Signalstärken aller Netze auf dem Kanal und seinen Nachbarkanälen
@@ -112,6 +114,57 @@ static const uint16_t POWER_ON_BACKOFF_MIN[] = {1, 2, 5, 10, 30};
 static void dropStaAfterFail();
 static void syncFailed(Ev ev, const char* text);
 
+// Heimnetz-Zugang: Solange der Hotspot läuft (Drehknopf), ist auch das Heimnetz verbunden — die Weboberfläche
+// ist dann zusätzlich unter der Heimnetz-Adresse erreichbar. Geht der Hotspot aus, geht das Heimnetz mit aus
+// (außer ein Zeitabgleich läuft gerade, der darf fertig werden). Der ESP32 hat nur ein Funkteil: Hotspot und
+// Heimnetz senden dann auf demselben Kanal, dem des Routers.
+static bool s_syncInProgress = false;   // Verbindungsversuch mit NTP-Abgleich läuft (beginSta bis Erfolg/Fehlschlag)
+static unsigned long s_homeRetryMs = 0; // Heimnetz-Zugang: Zeitpunkt des letzten Fehlschlags/Verlusts
+#define HOME_RETRY_MS 60000              // danach neuer Verbindungsversuch, solange der Hotspot läuft
+static Ev s_dropEv = Ev::STA_OFF_AFTER_NTP; // Ereignistyp für dropStaAfterSync (nach NTP oder mit dem Hotspot)
+// Letzte Anfrage über das Heimnetz (auch automatische Abfragen): Wer die Lampe über das Heimnetz bedient,
+// hängt nicht am Hotspot — die Regel „1 min ohne Gerät → Hotspot aus“ zählt ihn trotzdem als Gerät.
+// Wird aus dem async_tcp-Task geschrieben (32 Bit, atomar).
+static volatile unsigned long s_lastHomeRequestMs = 0;
+static bool s_homeRequestSeen = false; // überhaupt schon eine Heimnetz-Anfrage (sonst ist 0 ein gültiger Zeitpunkt)
+
+// Zuletzt bekannte Kanäle/Adresse (NVS, für die Anzeige auch bei ausgeschaltetem WLAN)
+static NetLast s_netLast = {};
+
+// Hotspot an, Heimnetz eingetragen und „Heimnetz mit Hotspot“ eingeschaltet → Heimnetz soll verbunden bleiben
+static bool holdSta() {
+    wifi_mode_t m = WiFi.getMode();
+    return (m == WIFI_MODE_AP || m == WIFI_MODE_APSTA) && g_systemSettings->externalSSID[0] != '\0'
+           && g_systemSettings->homeWithHotspot;
+}
+
+// Aktuellen Funkkanal lesen (0 = WLAN aus)
+static uint8_t currentChannel() {
+    uint8_t primary = 0;
+    wifi_second_chan_t second;
+    if(esp_wifi_get_channel(&primary, &second) != ESP_OK)
+        return 0;
+    return primary;
+}
+
+// Merkt sich Kanäle und Heimnetz-Adresse und schreibt sie ins NVS, wenn sie sich geändert haben (nur loop())
+static void rememberNet() {
+    NetLast n = s_netLast;
+    wifi_mode_t m = WiFi.getMode();
+    uint8_t ch = currentChannel();
+    if((m == WIFI_MODE_STA || m == WIFI_MODE_APSTA) && WiFi.status() == WL_CONNECTED) {
+        n.staIp = (uint32_t)WiFi.localIP();
+        if(ch)
+            n.staCh = ch;
+    }
+    if((m == WIFI_MODE_AP || m == WIFI_MODE_APSTA) && ch)
+        n.apCh = ch;
+    if(memcmp(&n, &s_netLast, sizeof(n)) != 0) {
+        s_netLast = n;
+        saveNetLast(n);
+    }
+}
+
 // Verbindet mit dem externen WLAN an Index idx; fällt auf primäres zurück wenn kein Fallback konfiguriert
 // Bandbreite der STA-Schnittstelle, wie der Treiber sie von sich aus nutzt (beim ersten applyStaRadio gelesen)
 static wifi_bandwidth_t s_staDriverBw = (wifi_bandwidth_t)0;
@@ -141,6 +194,7 @@ static void beginSta(uint8_t idx) {
     const char* pw = useFallback ? g_systemSettings->externalPW2 : g_systemSettings->externalPW;
     s_staIdx = useFallback ? 1 : 0;
     s_lastSyncOk = false; // neuer Versuch: gilt als fehlgeschlagen, bis NTP antwortet
+    s_syncInProgress = true;
     s_staStartMs = millis();
     logEventf(useFallback ? Ev::STA_CONNECT_FALLBACK : Ev::STA_CONNECT, "STA connect%s: %s",
               useFallback ? " (fallback)" : "", ssid); // SSID nur seriell
@@ -148,8 +202,10 @@ static void beginSta(uint8_t idx) {
     WiFi.begin(ssid, pw);
 }
 
-// Startet den eigenen Hotspot (WiFi-Modus AP oder APSTA muss schon gesetzt sein)
-static bool startAccessPoint(const char* tag) {
+// Startet den eigenen Hotspot (WiFi-Modus AP oder APSTA muss schon gesetzt sein). withSta = das Heimnetz läuft
+// mit: dann gleich auf dem zuletzt bekannten Kanal des Routers starten — das Funkteil wechselt beim Verbinden
+// ohnehin dorthin, und ein Gerät, das sich gerade mit dem Hotspot verbindet, flöge sonst kurz raus.
+static bool startAccessPoint(const char* tag, bool withSta) {
     const SystemSettings* s = g_systemSettings;
     esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW_HT40);
     WiFi.setTxPower(WIFI_TX_POWER);
@@ -157,8 +213,12 @@ static bool startAccessPoint(const char* tag) {
     serialPrintf("setTxPower=%d target=%d", (int)WiFi.getTxPower(), (int)WIFI_TX_POWER);
     WiFi.softAPConfig(localIP, localIP, subnetMask);
     const char* pw = strlen(s->internalPW) > 0 ? s->internalPW : nullptr;
-    bool ok = WiFi.softAP(s->internalSSID, pw, s_wifiChannel, 0, MAX_CLIENTS);
-    serialPrintf("softAP(%s)=%s ch=%d IP=%s", tag, ok ? "OK" : "FAIL", s_wifiChannel, WiFi.softAPIP().toString().c_str());
+    int ch = s_wifiChannel;
+    if(withSta && s_netLast.staCh >= 1 && s_netLast.staCh <= 13)
+        ch = s_netLast.staCh;
+    bool ok = WiFi.softAP(s->internalSSID, pw, ch, 0, MAX_CLIENTS);
+    serialPrintf("softAP(%s)=%s ch=%d IP=%s", tag, ok ? "OK" : "FAIL", ch, WiFi.softAPIP().toString().c_str());
+    rememberNet();
     return ok;
 }
 
@@ -228,6 +288,7 @@ void initWiFiController(const SystemSettings& settings, const std::vector<Route>
     g_wifiTracker = &tracker;
 
     s_msgQueue = xQueueCreate(WIFI_MSG_QUEUE_LEN, sizeof(WifiMsg));
+    loadNetLast(s_netLast);
 
     // Zeitzone: Mitteleuropäische Zeit mit Sommerzeit; NTP-Server aus den Einstellungen (Komma-Liste)
     applyNtpServer();
@@ -257,6 +318,7 @@ void wifiLoop() {
     processWifiEvents();
     dropStaAfterSync();
     dropStaAfterFail();
+    homeRetryLoop();
     wifiToolsLoop();
     handleClientRequests();
     checkWifiStart();
@@ -301,15 +363,21 @@ void noteWebActivity() {
     s_lastWebActivityMs = millis();
 }
 
-// Schaltet nur den Hotspot ab: APSTA → STA (Heimnetz bleibt), AP → WLAN aus. Ohne Hotspot nichts.
+// Schaltet den Hotspot ab: AP → WLAN aus, APSTA → STA. Das Heimnetz geht mit aus (Heimnetz-Zugang endet mit
+// dem Hotspot), außer keepSta (Hotspot-Neustart) oder ein Zeitabgleich läuft noch — der darf fertig werden und
+// trennt danach selbst. Läuft die TSF-Erfassung oder ein WLAN-Werkzeug, trennt dropStaAfterSync() danach.
 // ev = Ereignistyp, text = Meldung fürs serielle Log
-static void apOff(Ev ev, const char* text) {
+static void apOff(Ev ev, const char* text, bool keepSta = false) {
     wifi_mode_t mode = WiFi.getMode();
     if(mode != WIFI_MODE_AP && mode != WIFI_MODE_APSTA)
         return;
     logEventf(ev, "%s", text); // Typ ins Ereignisprotokoll, Text seriell
     dnsServer.stop();
     WiFi.mode(mode == WIFI_MODE_APSTA ? WIFI_MODE_STA : WIFI_MODE_NULL);
+    if(mode != WIFI_MODE_APSTA || keepSta || s_syncInProgress || s_syncFailPending)
+        return;
+    s_dropEv = Ev::STA_OFF_WITH_HOTSPOT;
+    s_dropStaPending = true; // dropStaAfterSync() trennt, sobald TSF-Erfassung/Werkzeug fertig sind
 }
 
 // Schaltet nur das Heimnetz ab: APSTA → AP (Hotspot bleibt), STA → WLAN aus. Ohne STA nichts.
@@ -320,14 +388,30 @@ static void staOff(Ev ev, const char* text) {
         return;
     logEventf(ev, "%s", text);
     g_wifiTracker->staConfigValid = false;
+    s_syncInProgress = false;
     WiFi.mode(mode == WIFI_MODE_APSTA ? WIFI_MODE_AP : WIFI_MODE_NULL);
     restoreApTxPower();
 }
 
+// Merkt sich eine Anfrage über das Heimnetz (auch automatische Abfragen der offenen Seite)
+void noteHomeRequest() {
+    s_lastHomeRequestMs = millis();
+    s_homeRequestSeen = true;
+}
+
+// Gab es in der letzten Minute eine Anfrage über das Heimnetz? Erst den Zeitstempel lesen, dann millis()
+// (wird aus dem async_tcp-Task geschrieben — andersherum könnte die Differenz unter 0 laufen)
+static bool homeClientActive() {
+    unsigned long lastHomeMs = s_lastHomeRequestMs;
+    return s_homeRequestSeen && millis() - lastHomeMs < STOP_WIFI_AFTER_MS;
+}
+
 // Automatisches Abschalten — Hotspot und Heimnetz getrennt, jeder Modus nach eigenen Regeln:
-// Hotspot: nach apTimeoutMin ohne Bedienung oder STOP_WIFI_AFTER_MS (1 min) ohne verbundenes Gerät;
-//          apTimeoutMin = 0 → bleibt an, bis er von Hand ausgeschaltet wird.
-// Heimnetz: nach STA_SYNC_TIMEOUT_MS ohne abgeschlossenen Abgleich (Erfolg trennt dropStaAfterSync()).
+// Hotspot: nach apTimeoutMin ohne Bedienung oder STOP_WIFI_AFTER_MS (1 min) ohne Gerät (am Hotspot oder mit
+//          Anfragen über das Heimnetz); apTimeoutMin = 0 → bleibt an, bis er von Hand ausgeschaltet wird.
+//          Mit ihm geht das Heimnetz aus (apOff).
+// Heimnetz: nach STA_SYNC_TIMEOUT_MS ohne abgeschlossenen Abgleich (Erfolg trennt dropStaAfterSync(), beim
+//          Heimnetz-Zugang bleibt es verbunden).
 void checkWifiStop() {
     wifi_mode_t mode = WiFi.getMode();
     bool apOn = (mode == WIFI_MODE_AP || mode == WIFI_MODE_APSTA);
@@ -335,9 +419,10 @@ void checkWifiStop() {
 
     // --- Hotspot ---
     unsigned long apTimeoutMs = (unsigned long)g_systemSettings->apTimeoutMin * 60UL * 1000UL;
+    bool homeClient = homeClientActive();
     // Während Suche/Test/Optimierung nie: das Gerät, das sie gestartet hat, kann dabei kurz getrennt sein
     // (Hotspot folgt dem Kanal des Heimnetzes) und holt das Ergebnis danach ab
-    if(!apOn || apTimeoutMs == 0 || hasWifiClients() || s_toolActive) {
+    if(!apOn || apTimeoutMs == 0 || hasWifiClients() || homeClient || s_toolActive) {
         s_wifiStopTimerMs = millis();
     } else if(isTimeForAction(&s_wifiStopTimerMs, STOP_WIFI_AFTER_MS)) {
         apOff(Ev::HOTSPOT_OFF_NO_CLIENT, "Hotspot off: no client");
@@ -352,15 +437,35 @@ void checkWifiStop() {
         apOff(Ev::HOTSPOT_OFF_IDLE, "Hotspot off: idle timeout");
     }
 
-    // --- Heimnetz (nur für den Zeitabgleich) ---
+    // --- Heimnetz: Zeitlimit eines laufenden Abgleichs ---
     // Nicht während WLAN-Suche/-Test und nicht, solange nach Erfolg noch der TSF-Snapshot läuft
-    if(staOn && !s_toolActive && !s_dropStaPending && !s_syncFailPending && !isTsfCaptureBusy()
+    if(staOn && s_syncInProgress && !s_toolActive && !s_dropStaPending && !s_syncFailPending && !isTsfCaptureBusy()
        && millis() - s_staStartMs >= STA_SYNC_TIMEOUT_MS) {
         syncFailed(Ev::STA_FAILED_SYNC_TIMEOUT, "STA failed: sync timeout");
     }
 }
 
-// Heimnetz-Verbindung gerade aktiv (STA oder APSTA) — nur während eines Zeitabgleichs bzw. Tests
+// Heimnetz-Zugang: Solange der Hotspot läuft, das Heimnetz (wieder) verbinden — nach einem Fehlschlag oder
+// Verbindungsverlust frühestens nach HOME_RETRY_MS. Läuft der Hotspot allein (z. B. nach einem WLAN-Werkzeug),
+// wird das Heimnetz dazugeschaltet.
+static void homeRetryLoop() {
+    if(!holdSta() || s_toolActive || s_syncInProgress || s_syncFailPending || s_dropStaPending || isTsfCaptureBusy())
+        return;
+    wifi_mode_t m = WiFi.getMode();
+    if(m == WIFI_MODE_APSTA && WiFi.status() == WL_CONNECTED)
+        return;
+    if(s_homeRetryMs != 0 && millis() - s_homeRetryMs < HOME_RETRY_MS)
+        return;
+    s_homeRetryMs = millis();
+    if(m == WIFI_MODE_AP) {
+        startWifi(false); // Heimnetz dazuschalten (APSTA)
+    } else {
+        s_retryCount = 0;
+        beginSta(0);
+    }
+}
+
+// Heimnetz-Verbindung gerade aktiv (STA oder APSTA) — während eines Zeitabgleichs, Tests oder solange der Hotspot läuft
 bool isStaActive() {
     wifi_mode_t mode = WiFi.getMode();
     return mode == WIFI_MODE_STA || mode == WIFI_MODE_APSTA;
@@ -454,8 +559,8 @@ static void startCaptivePortal() {
     s_lastWebActivityMs = millis(); // Hotspot-Laufzeit (apTimeoutMin) beginnt mit dem Hotspot-Start
 }
 
-// Startet genau einen Modus; der andere bleibt, wie er ist (beide dürfen gleichzeitig laufen):
-// withAP=true  → Hotspot (Weboberfläche erreichbar); läuft gerade das Heimnetz, wird es APSTA.
+// withAP=true  → Hotspot (Weboberfläche erreichbar). Mit eingetragenem Heimnetz wird es gleich mit verbunden
+//                (APSTA, Heimnetz-Zugang); läuft es schon, bleibt es.
 // withAP=false → Heimnetz für den NTP-Abgleich (nur mit eingetragenem WLAN); läuft der Hotspot, wird es APSTA.
 // Läuft der gewünschte Modus schon, passiert nichts.
 void startWifi(bool withAP) {
@@ -467,15 +572,25 @@ void startWifi(bool withAP) {
     if(withAP) {
         if(apOn)
             return;
+        bool addSta = !staOn && s->externalSSID[0] != '\0' && s->homeWithHotspot && !s_toolActive;
         if(staOn)
             logEventf(Ev::HOTSPOT_STARTED_STA_STAYS, "Hotspot started (STA stays)");
+        else if(addSta)
+            logEventf(Ev::HOTSPOT_STARTED_WITH_STA, "Hotspot + STA started");
         else
             logEventf(Ev::HOTSPOT_STARTED, "Hotspot started");
-        WiFi.mode(staOn ? WIFI_MODE_APSTA : WIFI_MODE_AP);
-        startAccessPoint(staOn ? "APSTA" : "AP");
+        s_dropStaPending = false; // ein Abgleich, der gerade trennen wollte: Heimnetz-Zugang übernimmt
+        s_homeRetryMs = 0;
+        s_homeRequestSeen = false;
+        WiFi.mode((staOn || addSta) ? WIFI_MODE_APSTA : WIFI_MODE_AP);
+        startAccessPoint((staOn || addSta) ? "APSTA" : "AP", staOn || addSta);
         startCaptivePortal();
-        serialPrintf("AP aktiv — SSID: '%s'  IP: %s  mode=%d  ch=%d", s->internalSSID, WiFi.softAPIP().toString().c_str(),
-                     (int)WiFi.getMode(), s_wifiChannel);
+        serialPrintf("AP aktiv — SSID: '%s'  IP: %s  mode=%d  ch=%u", s->internalSSID, WiFi.softAPIP().toString().c_str(),
+                     (int)WiFi.getMode(), (unsigned)currentChannel());
+        if(addSta) {
+            s_retryCount = 0;
+            beginSta(0); // nach dem Hotspot: der ist sofort da, das Heimnetz braucht ein paar Sekunden
+        }
     } else {
         if(staOn || strlen(s->externalSSID) == 0)
             return; // läuft schon bzw. kein Heimnetz eingetragen
@@ -494,18 +609,18 @@ void startWifi(bool withAP) {
     }
 }
 
-// Schaltet nur den Hotspot ab (Drehknopf): bei APSTA bleibt das Heimnetz verbunden
+// Schaltet den Hotspot ab (Drehknopf); das Heimnetz geht mit aus, außer ein Zeitabgleich läuft noch
 void stopAccessPoint() {
     apOff(Ev::HOTSPOT_OFF_USER, "Hotspot off (user action)");
 }
 
 // Startet den Hotspot neu (z. B. nach geändertem Hotspot-Namen/-Passwort), nur wenn er gerade läuft;
-// das Heimnetz bleibt unberührt
+// das Heimnetz bleibt verbunden
 void restartAccessPoint() {
     wifi_mode_t mode = WiFi.getMode();
     if(mode != WIFI_MODE_AP && mode != WIFI_MODE_APSTA)
         return;
-    apOff(Ev::HOTSPOT_RESTART_SETTINGS, "Hotspot restart (settings)");
+    apOff(Ev::HOTSPOT_RESTART_SETTINGS, "Hotspot restart (settings)", true);
     startWifi(true);
 }
 
@@ -526,6 +641,18 @@ void requestTimeSync() {
     }
 }
 
+// Einstellung „Heimnetz mit Hotspot“ geändert. Eingeschaltet verbindet homeRetryLoop() bei laufendem Hotspot
+// von selbst. Ausgeschaltet: ein bestehendes Heimnetz neben dem Hotspot trennen — außer ein Abgleich läuft (der
+// trennt danach selbst), sonst über dropStaAfterSync() (wartet auf TSF-Erfassung/Werkzeug).
+void homeWithHotspotChanged() {
+    if(g_systemSettings->homeWithHotspot || WiFi.getMode() != WIFI_MODE_APSTA)
+        return;
+    if(s_syncInProgress || s_syncFailPending || s_dropStaPending)
+        return;
+    s_dropEv = Ev::STA_OFF_AFTER_NTP_HOTSPOT_STAYS;
+    s_dropStaPending = true;
+}
+
 // Startet einen neuen Abgleich mit den (geänderten) Heimnetz-Daten; der Hotspot bleibt unberührt
 void restartStaSync() {
     staOff(Ev::STA_RESTART_SETTINGS, "STA restart (settings)");
@@ -543,6 +670,8 @@ void stopWifi() {
 
     dnsServer.stop();
     WiFi.mode(WIFI_MODE_NULL);
+    s_syncInProgress = false;
+    s_dropStaPending = false;
 
     serialPrint("stopWifi: All WiFi services stopped");
 }
@@ -562,16 +691,34 @@ uint8_t wifiStatusBlinkCount() {
     }
 }
 
-// Hotspot läuft, aber noch kein Gerät verbunden (Lampe zeigt dann die Warte-Animation)
+// Hotspot läuft, aber noch kein Gerät verbunden — weder am Hotspot noch über das Heimnetz (Lampe zeigt dann
+// die Warte-Animation; Drehen/Drücken bricht sie ab und schaltet den Hotspot samt Heimnetz-Zugang aus)
 bool isApWaitingForClient() {
     wifi_mode_t mode = WiFi.getMode();
-    return (mode == WIFI_MODE_AP || mode == WIFI_MODE_APSTA) && WiFi.softAPgetStationNum() == 0;
+    return (mode == WIFI_MODE_AP || mode == WIFI_MODE_APSTA) && WiFi.softAPgetStationNum() == 0
+           && !homeClientActive();
 }
 
 // Gibt true zurück wenn WiFi in irgendeinem Modus aktiv ist
 bool isWiFiActive() {
     wifi_mode_t m = WiFi.getMode();
     return m == WIFI_MODE_AP || m == WIFI_MODE_APSTA || m == WIFI_MODE_STA;
+}
+
+// Kanal und Adresse von Hotspot und Heimnetz für die Anzeige (nur aus loop(): fragt den Treiber).
+// Aus ist ein Netz → zuletzt bekannte Werte (last = true).
+NetInfo getNetInfo() {
+    NetInfo n = {};
+    wifi_mode_t m = WiFi.getMode();
+    uint8_t ch = currentChannel();
+    n.apOn = m == WIFI_MODE_AP || m == WIFI_MODE_APSTA;
+    n.apIp = (uint32_t)localIP;
+    n.apCh = n.apOn && ch ? ch : s_netLast.apCh;
+    n.staOn = m == WIFI_MODE_STA || m == WIFI_MODE_APSTA;
+    n.staConnected = n.staOn && WiFi.status() == WL_CONNECTED && (uint32_t)WiFi.localIP() != 0;
+    n.staIp = n.staConnected ? (uint32_t)WiFi.localIP() : s_netLast.staIp;
+    n.staCh = n.staConnected && ch ? ch : s_netLast.staCh;
+    return n;
 }
 
 // Gibt true zurück wenn mindestens ein Gerät mit dem eigenen Hotspot verbunden ist
@@ -647,12 +794,22 @@ static void handleStaDisconnected(uint8_t reason) {
     // getrennt (TSF-Snapshot über mehrere Kanäle, danach Heimnetz aus): kein Neuverbinden
     if(s_syncFailPending || s_dropStaPending)
         return;
-    // Kein Telemetrie-Update nötig: der NTP-Status hängt nicht mehr an der Verbindung
-    logEventf(Ev::STA_DISCONNECTED, "STA disconnected: reason %u", (unsigned)reason); // Grund nur seriell
-
     wifi_mode_t curMode = WiFi.getMode();
     if(curMode != WIFI_MODE_APSTA && curMode != WIFI_MODE_STA)
         return;
+    // Heimnetz-Zugang nach fertigem Abgleich: Verbindung weg (z. B. Router neu gestartet) → kein neuer
+    // Fehlschlag fürs Zeitabgleich-Intervall, homeRetryLoop() verbindet nach HOME_RETRY_MS neu
+    if(!s_syncInProgress) {
+        if(g_wifiTracker->staConfigValid)
+            logEventf(Ev::STA_HOME_LOST, "STA lost, retry later (reason %u)", (unsigned)reason);
+        g_wifiTracker->staConfigValid = false;
+        s_retryCount = 0;
+        s_homeRetryMs = millis();
+        WiFi.disconnect(false); // nicht selbst neu verbinden lassen
+        return;
+    }
+    // Kein Telemetrie-Update nötig: der NTP-Status hängt nicht mehr an der Verbindung
+    logEventf(Ev::STA_DISCONNECTED, "STA disconnected: reason %u", (unsigned)reason); // Grund nur seriell
 
     g_wifiTracker->staConfigValid = false;
     if(s_retryCount < g_systemSettings->staRetries) {
@@ -678,32 +835,52 @@ static void handleStaDisconnected(uint8_t reason) {
 // anlassen, TSF-Fallback beauftragen (Uhrzeit aus den Bezugspunkten, neu gestartete APs neu basieren)
 // und das Heimnetz erst danach abschalten (dropStaAfterFail). Ohne TSF geht es sofort aus.
 // Meldet einen gescheiterten Abgleich (ev = Ereignistyp, text = Meldung fürs serielle Log)
+// Heimnetz-Zugang mit bestehender Verbindung (nur NTP antwortet nicht): verbunden bleiben, die TSF-Erfassung
+// lauscht dann nur auf dem aktuellen Kanal.
 static void syncFailed(Ev ev, const char* text) {
     logEventf(ev, "%s", text);
     s_lastSyncOk = false;
+    s_syncInProgress = false;
     noteClockSyncFailed(); // Backoff nach dem Einschalten (nextSyncIntervalMs)
+    if(holdSta() && WiFi.status() == WL_CONNECTED) {
+        requestTsfFallback();
+        return;
+    }
     g_wifiTracker->staConfigValid = false;
     s_syncFailPending = true;
     WiFi.disconnect(false); // kein weiteres Verbinden, STA-Modus (Funkteil) bleibt für die Beacon-Erfassung
     requestTsfFallback();
 }
 
-// Schaltet nach gescheitertem Versuch das Heimnetz ab, sobald der TSF-Fallback fertig ist
+// Schaltet nach gescheitertem Versuch das Heimnetz ab, sobald der TSF-Fallback fertig ist. Läuft der Hotspot
+// (Heimnetz-Zugang), bleibt die STA-Schnittstelle an und homeRetryLoop() versucht es nach HOME_RETRY_MS erneut.
 static void dropStaAfterFail() {
     if(!s_syncFailPending || isTsfCaptureBusy())
         return;
     s_syncFailPending = false;
+    if(holdSta()) {
+        s_homeRetryMs = millis();
+        return;
+    }
     staOff(Ev::STA_OFF_AFTER_FAILED_SYNC, "STA off after failed sync");
 }
 
 // Trennt nach dem NTP-Abgleich die Heimnetz-Verbindung: APSTA → nur Hotspot, STA-only → WLAN aus.
 // Wartet, bis der TSF-Snapshot (Beacon-Erfassung, mit Kanalwechsel ≈ 4 s) und eine WLAN-Suche/-Test
 // fertig sind, damit diesen nicht das Funkteil weggeschaltet wird.
+// Ist inzwischen der Hotspot an (Heimnetz-Zugang), bleibt es; homeRetryLoop() verbindet bei Bedarf neu.
+// Auch nach dem Abschalten des Hotspots (apOff) läuft das Trennen hierüber (s_dropEv).
 static void dropStaAfterSync() {
     if(!s_dropStaPending || s_toolActive || isTsfCaptureBusy())
         return;
     s_dropStaPending = false;
-    if(WiFi.getMode() == WIFI_MODE_APSTA)
+    Ev ev = s_dropEv;
+    s_dropEv = Ev::STA_OFF_AFTER_NTP;
+    if(holdSta())
+        return;
+    if(ev == Ev::STA_OFF_WITH_HOTSPOT)
+        staOff(ev, "STA off with hotspot");
+    else if(WiFi.getMode() == WIFI_MODE_APSTA)
         staOff(Ev::STA_OFF_AFTER_NTP_HOTSPOT_STAYS, "STA off after NTP, hotspot stays");
     else
         staOff(Ev::STA_OFF_AFTER_NTP, "STA off after NTP");
@@ -729,10 +906,11 @@ static void processWifiEvents() {
                 break; // Verbindung des Tests, nicht die gespeicherte
             // Verbindung erfolgreich → NTP-Sync sofort starten
             s_retryCount = 0;
-            serialPrintf("STA IP: %s", WiFi.localIP().toString().c_str()); // Heimnetz-Adresse (API dort gesperrt)
+            serialPrintf("STA IP: %s", WiFi.localIP().toString().c_str()); // Heimnetz-Adresse
             logEventf(Ev::STA_CONNECTED, "STA connected, NTP sync");
             g_wifiTracker->staConfigValid = true;
             g_wifiTracker->lastStaConnectionTime = millis();
+            rememberNet(); // Adresse und Kanal für die Anzeige (Hotspot folgt jetzt dem Kanal des Routers)
             syncTimeWithNTP();
             break;
         case MSG_DISCONNECTED:
@@ -750,6 +928,7 @@ static void processWifiEvents() {
                 logEventf(Ev::NTP_SYNC_OK, "NTP sync successful");
             g_wifiTracker->clockSynced = true;
             s_lastSyncOk = true; // nächster Abgleich nach syncIntervalMin
+            s_syncInProgress = false;
             noteClockSync(CLOCK_SYNC_NTP, CLOCK_BASE_ERR_NTP_MS); // Systemmonitor + Zeit im NVS sichern, Fehlerzähler auf 0
             g_wifiTracker->lastSucceededTestTime = millis();
             // Während Suche/Test/Optimierung (SNTP kann über deren Verbindung antworten): kein TSF-Snapshot und
@@ -757,6 +936,10 @@ static void processWifiEvents() {
             if(s_toolActive)
                 break;
             onNtpSynced();
+            // Heimnetz-Zugang: verbunden bleiben; der TSF-Snapshot lauscht dann nur auf dem aktuellen Kanal
+            if(holdSta())
+                break;
+            s_dropEv = Ev::STA_OFF_AFTER_NTP;
             s_dropStaPending = true; // Heimnetz nach dem TSF-Snapshot trennen (dropStaAfterSync)
             // Für den Snapshot gleich trennen (Funkteil bleibt an): verbunden darf die Erfassung den Kanal
             // nicht wechseln und hörte nur die Router auf dem Kanal des Heimnetzes

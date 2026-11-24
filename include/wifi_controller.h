@@ -13,14 +13,16 @@ static const unsigned long STA_SYNC_TIMEOUT_MS = 1 * 60 * 1000;   // Heimnetz: A
 void wifiLoop();                  // Muss in loop() aufgerufen werden
 void initWiFiController(const SystemSettings& settings, const std::vector<Route>& routes, WiFiTestTracker& tracker);
 
-// Hotspot und Heimnetz sind getrennte Modi, die gleichzeitig laufen dürfen (APSTA):
-// withAP=true  → Hotspot an (Web-UI erreichbar), Heimnetz bleibt wie es ist
+// Hotspot und Heimnetz dürfen gleichzeitig laufen (APSTA, dann auf dem Kanal des Routers):
+// withAP=true  → Hotspot an (Web-UI erreichbar); mit eingetragenem Heimnetz wird es dazu verbunden und bleibt
+//                es, solange der Hotspot läuft (Web-UI auch über die Heimnetz-Adresse, auth.h)
 // withAP=false → Heimnetz für den NTP-Abgleich an, Hotspot bleibt wie er ist
 void startWifi(bool withAP = true);
 void stopWifi();          // beides aus
-void stopAccessPoint();   // nur Hotspot aus; Heimnetz (APSTA → STA) bleibt verbunden
+void stopAccessPoint();   // Hotspot aus, Heimnetz mit (ein laufender Zeitabgleich darf fertig werden)
 void restartAccessPoint(); // Hotspot neu starten (nur wenn er läuft), Heimnetz unberührt
 void restartStaSync();    // Heimnetz mit neuen Daten neu verbinden, Hotspot unberührt
+void homeWithHotspotChanged(); // Einstellung homeWithHotspot geändert: aus → Heimnetz trennen (außer Abgleich läuft)
 void markClockValid();    // Uhr wurde von außen gestellt (z. B. vom Gerät): Zeitpunkt für /get_status merken
 void applyNtpServer();    // SNTP auf die NTP-Server-Liste aus den Einstellungen umstellen (Start, nach Änderung)
 void requestTimeSync();   // Abgleich von Hand: Heimnetz verbinden (falls aus), sonst NTP neu anfragen
@@ -28,12 +30,26 @@ void requestTimeSync();   // Abgleich von Hand: Heimnetz verbinden (falls aus), 
 void handleClientRequests();  // DNS-Captive-Portal-Anfragen verarbeiten
 void checkWifiStart();        // Zeitabgleich übers Heimnetz nach nextSyncIntervalMs(), unabhängig vom Hotspot
 unsigned long nextSyncIntervalMs(); // nach Erfolg syncIntervalMin, nach Fehlschlag syncRetryMin (in ms)
-bool isStaActive();           // Heimnetz gerade verbunden/im Aufbau (nur während Abgleich oder Test)
+bool isStaActive();           // Heimnetz gerade verbunden/im Aufbau (Abgleich, Test oder solange der Hotspot läuft)
 bool lastSyncOk();            // letzter Abgleich-Versuch erfolgreich
 long msUntilNextSync();       // Restzeit bis zum nächsten Abgleich; 0 = läuft gerade, -1 = kein Heimnetz
 void checkWifiStop();         // Hotspot und Heimnetz getrennt nach ihren Regeln abschalten
 bool isWiFiActive();
 void noteWebActivity();       // echte Bedienung der Weboberfläche: Hotspot-Laufzeit (apTimeoutMin) neu starten
+void noteHomeRequest();       // Anfrage über das Heimnetz (auch Polling): zählt für „1 min ohne Gerät“ als Gerät
+
+// Kanal und Adresse von Hotspot und Heimnetz (für /get_net_info). Ist ein Netz aus, stehen die zuletzt
+// bekannten Werte drin (0 = unbekannt). IPs als uint32_t wie IPAddress.
+struct NetInfo {
+    bool apOn;
+    uint32_t apIp;
+    uint8_t apCh;
+    bool staOn;        // Heimnetz-Schnittstelle an (verbunden oder im Aufbau)
+    bool staConnected; // verbunden mit IP-Adresse
+    uint32_t staIp;
+    uint8_t staCh;
+};
+NetInfo getNetInfo(); // nur aus loop()
 uint8_t wifiStatusBlinkCount(); // Status-LED: 0 = WLAN aus, 1 = Heimnetz, 2 = Hotspot, 3 = beides
 bool isApWaitingForClient();  // Hotspot an, aber noch kein Gerät verbunden
 bool hasWifiClients();        // Gibt true zurück wenn mindestens ein Gerät verbunden ist

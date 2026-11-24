@@ -9,6 +9,7 @@
 // belegen den RTC-Speicher unterschiedlich (die IDF lädt dort beim Start sogar initialisierte Daten hin) —
 // ein RTC-Merker der einen Version wäre für die andere verloren oder Datenmüll.
 #include "ota.h"
+#include "auth.h"
 #include <Update.h>
 #include <LittleFS.h>
 #include <Preferences.h>
@@ -267,9 +268,9 @@ static void handleUpload(AsyncWebServerRequest* request, const String& filename,
         request->_tempObject = st;
         if(st == nullptr)
             return;
-        // Nur über den eigenen Hotspot und nur von der eigenen Seite
-        if(!requestFromHotspot(request)) {
-            fail(st, Ev::OTA_FAIL_HOTSPOT_ONLY, "Update nur über den Hotspot der Lampe.");
+        // Nur über den eigenen Hotspot oder angemeldet im Heimnetz, und nur von der eigenen Seite
+        if(!requestAuthorized(request)) {
+            fail(st, Ev::OTA_FAIL_HOTSPOT_ONLY, "Update nur angemeldet möglich.");
             return;
         }
         if(!originMatchesHost(request)) {
