@@ -57,6 +57,8 @@ export const mockSystemSettings = {
   ntpServer: "pool.ntp.org",
   rdsIntervalMin: 1440,
   staRetries: 3,
+  staTxPower: 68,
+  staBandwidth: 0,
 };
 
 // Check if mocking is enabled via URL parameter
@@ -95,10 +97,16 @@ export const mockFetch = (url, options) => {
           lastCalcResult: "success", lastCalcAps: 5, lastCalcDeviationMs: 4, lastCalcMaxDevMs: 12,
           checkAps: 7, checkMaxDevMs: 38, checkSpanS: 18120,
           storedNtpAps: 12, storedDriftAps: 9, lastCalcGen: 0,
-          aps: [{ id: "3a:4f:c1", gen: 0, drift: 12200, hist: [12400, 12100, 13000, 11900] },
-                { id: "9e:02:7b", gen: 0, drift: -8150, hist: [-8300, -8000] },
-                { id: "51:aa:10", gen: 1, drift: 3000, hist: [3000] },
-                { id: "c4:e9:84", gen: 0, hist: [] }] }) });
+          aps: [{ id: "3a:4f:c1", gen: 0, ch: 1, drift: 12200, hist: [12400, 12100, 13000] },
+                { id: "9e:02:7b", gen: 0, ch: 6, drift: -8150, hist: [-8300, -8000] },
+                { id: "51:aa:10", gen: 1, ch: 1, drift: 3000, hist: [3000] },
+                { id: "c4:e9:84", gen: 0, ch: 11, hist: [] }] }) });
+      } else if (url.includes("/get_wifi_tune")) {
+        resolve({ ok: true, json: () => Promise.resolve({ status: "done", result: "done", step: 28, total: 28, runs: 2,
+          combos: [{ tx: 11, bw: 20, ok: 0, tries: 2, ms: 0, rssi: 0, reason: 201, best: false },
+                   { tx: 17, bw: 20, ok: 1, tries: 2, ms: 4100, rssi: -78, reason: 2, best: false },
+                   { tx: 17, bw: 40, ok: 2, tries: 2, ms: 1150, rssi: -74, reason: 0, best: true },
+                   { tx: 19.5, bw: 20, ok: 2, tries: 2, ms: 2300, rssi: -76, reason: 0, best: false }] }) });
       } else if (url.includes("/get_wifi_test")) {
         resolve({ ok: true, json: () => Promise.resolve({ status: "done", result: "wrong_password", slot: 1 }) });
       } else if (url.includes("/set_config") && options && options.method === "POST") {

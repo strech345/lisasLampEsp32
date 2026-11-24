@@ -1,7 +1,11 @@
 // TSF-Uhrzeit-Fallback — Implementierung
-// Erfasst Beacon-Frames per Promiscuous-Scan, berechnet mittels Medianfilter
+// Erfasst Beacon-Frames per Promiscuous-Modus, berechnet mittels Medianfilter
 // und Ausreißerelimination einen Unix-Zeitstempel und setzt damit die Systemzeit.
-// Neue APs werden per Quality-Score (RSSI + Laufzeit) gegen schwächere Einträge ausgetauscht.
+// Gemerkt wird je Router ein Eintrag: Mehrere WLANs eines Routers teilen sich einen TSF-Zähler und werden
+// zusammengefasst (tsfSameRouter). Neue Router werden per Quality-Score (RSSI + Laufzeit) gegen schwächere
+// Einträge ausgetauscht, nur ab MIN_NEW_RSSI.
+// Darf die Lampe den Kanal wechseln (kein Heimnetz verbunden, kein Gerät am Hotspot), hört sie nacheinander
+// mehrere Kanäle ab: beim Snapshot alle, im Fallback zuerst die der gespeicherten Router (siehe doc/tsf-uhrzeit.md).
 // Jeder Beacon bekommt beim Empfang einen monotonen esp_timer-Zeitstempel, damit die Unix-Zeit
 // exakt zum Empfangszeitpunkt (und nicht zum Scan-Start oder -Ende) berechnet wird.
 #include "tsf_clock.h"
@@ -24,6 +28,11 @@
 
 #define MIN_VALID_EPOCH_US (1577836800ULL * 1000000ULL) // 2020-01-01: alles davor gilt als "Uhrzeit unbekannt"
 #define MAX_DEVIATION_US 30000000ULL // Schätzungen weiter als 30 s vom Median entfernt sind Ausreißer
+#define MIN_NEW_RSSI (-85)           // neue Router erst ab dieser Signalstärke aufnehmen (schwächere hört man unzuverlässig)
+#define DWELL_SINGLE_MS 2000         // ohne Kanalwechsel: so lange auf dem aktuellen Kanal lauschen
+#define DWELL_HOP_MS 300             // mit Kanalwechsel: je Kanal (Beacons kommen alle ~102 ms → 2–3 je Router)
+#define FALLBACK_ENOUGH 5            // Fallback: ab so vielen gehörten gespeicherten Routern nicht weitersuchen
+#define WAIT_STA_OFF_MS 1500         // Snapshot: so lange auf das Trennen des Heimnetzes warten (sonst kein Kanalwechsel)
 
 static const SystemSettings* g_settings = nullptr;
 static WiFiTestTracker* g_tracker = nullptr;
@@ -51,16 +60,29 @@ struct CapturedBeacon {
     uint64_t tsf_us;
     int64_t monoUs; // esp_timer-Zeit beim Empfang des Beacons
     int8_t rssi;
+    uint8_t channel; // Kanal laut Beacon (sonst der, auf dem empfangen wurde)
 };
 
-#define MAX_CAPTURE 20
+#define MAX_CAPTURE 64 // alle BSSIDs (auch mehrere WLANs je Router) über alle Kanäle
 static CapturedBeacon g_capturedBeacons[MAX_CAPTURE];
 static volatile uint8_t g_capturedBeaconCount = 0;
 
-static unsigned long g_captureStartMs = 0;
 static uint64_t g_captureUnixUs = 0; // Unix-Zeit beim Scan-Start ...
 static int64_t g_captureMonoUs = 0;  // ... und die zugehörige esp_timer-Zeit
 static volatile bool g_captureRunning = false;
+
+// Kanalplan der laufenden Erfassung: der Reihe nach je g_dwellMs lauschen
+static uint8_t g_plan[TSF_MAX_CHANNEL];
+static uint8_t g_planCount = 0;
+static uint8_t g_planIdx = 0;
+static uint8_t g_planKnown = 0;      // Fallback: so viele Kanäle vorn stammen von gespeicherten Routern
+static uint16_t g_dwellMs = DWELL_SINGLE_MS;
+static unsigned long g_dwellStartMs = 0;
+static uint8_t g_origChannel = 0;    // Kanal vor der Erfassung (danach wiederherstellen)
+static wifi_second_chan_t g_origSecond = WIFI_SECOND_CHAN_NONE;
+static bool g_channelChanged = false;
+static uint8_t g_lastPlanCount = 0; // für den Status: Kanäle der letzten Erfassung
+static unsigned long g_ntpSyncedAtMs = 0;
 
 static volatile bool g_ntpSyncedTrigger = false;
 static bool g_snapshotScheduled = false;
@@ -109,28 +131,109 @@ static void IRAM_ATTR beaconRxCallback(void* buf, wifi_promiscuous_pkt_type_t ty
 
     uint64_t tsf;
     memcpy(&tsf, payload + 24, 8);
+    const int64_t monoUs = esp_timer_get_time();
+    // Kanal aus dem Beacon: auf dem Nachbarkanal empfangene Router stehen dort richtig drin
+    uint8_t ch = tsfBeaconChannel(payload, len > 4 ? len - 4 : len); // ohne Prüfsumme
+    if(ch == 0)
+        ch = pkt->rx_ctrl.channel;
 
     uint8_t idx = g_capturedBeaconCount;
     memcpy(g_capturedBeacons[idx].bssid, bssid, 6);
     g_capturedBeacons[idx].tsf_us = tsf;
-    g_capturedBeacons[idx].monoUs = esp_timer_get_time();
+    g_capturedBeacons[idx].monoUs = monoUs;
     g_capturedBeacons[idx].rssi = pkt->rx_ctrl.rssi;
+    g_capturedBeacons[idx].channel = ch;
     // Barriere: der Eintrag muss vollständig geschrieben sein, bevor der Zähler ihn sichtbar macht
     // (der Hauptthread liest nur Einträge < g_capturedBeaconCount)
     std::atomic_thread_fence(std::memory_order_release);
     g_capturedBeaconCount = idx + 1; // kein ++ auf volatile (C++20 deprecated)
 }
 
-// Aktiviert den Promiscuous-Modus und startet die Beacon-Erfassung;
+// Darf die Erfassung den Funkkanal wechseln? Nicht, solange das Heimnetz verbunden ist (der Treiber lässt es
+// nicht zu) oder ein Gerät am Hotspot hängt (es würde getrennt)
+static bool channelSwitchAllowed() {
+    wifi_ap_record_t info;
+    if(esp_wifi_sta_get_ap_info(&info) == ESP_OK)
+        return false;
+    return WiFi.softAPgetStationNum() == 0;
+}
+
+// Erlaubter Kanalbereich laut Ländereinstellung des WLAN-Treibers
+static void channelRange(uint8_t* first, uint8_t* last) {
+    wifi_country_t c = {};
+    esp_wifi_get_country(&c);
+    *first = c.schan >= 1 ? c.schan : 1;
+    uint16_t l = (uint16_t)*first + (c.nchan > 0 ? c.nchan : 11) - 1;
+    *last = l > TSF_MAX_CHANNEL ? TSF_MAX_CHANNEL : (uint8_t)l;
+}
+
+// Kanalplan festlegen: ohne Kanalwechsel nur der aktuelle Kanal (2 s); beim Snapshot der aktuelle und dann
+// alle übrigen; im Fallback zuerst die Kanäle der gespeicherten Router, danach der Rest (je 300 ms)
+static void buildPlan(bool snapshot) {
+    g_planCount = 0;
+    g_planKnown = 0;
+    g_planIdx = 0;
+    g_channelChanged = false;
+    g_origChannel = 0;
+    g_origSecond = WIFI_SECOND_CHAN_NONE;
+    esp_wifi_get_channel(&g_origChannel, &g_origSecond);
+    if(!channelSwitchAllowed()) {
+        g_plan[g_planCount++] = g_origChannel;
+        g_planKnown = 1;
+        g_dwellMs = DWELL_SINGLE_MS;
+        return;
+    }
+    g_dwellMs = DWELL_HOP_MS;
+    uint8_t first, last;
+    channelRange(&first, &last);
+    if(snapshot) {
+        g_plan[g_planCount++] = g_origChannel;
+        for(uint8_t ch = first; ch <= last; ch++)
+            if(ch != g_origChannel)
+                g_plan[g_planCount++] = ch;
+        g_planKnown = g_planCount;
+    } else {
+        g_planCount = tsfFallbackChannels(g_storedEntries, g_storedCount, first, last, g_plan, &g_planKnown);
+        if(g_planCount == 0)
+            g_plan[g_planCount++] = g_origChannel;
+    }
+}
+
+// Auf Kanal ch umschalten (falls nötig); false = abgelehnt (z. B. außerhalb der Ländereinstellung)
+static bool tuneTo(uint8_t ch) {
+    uint8_t cur = 0;
+    wifi_second_chan_t sec;
+    esp_wifi_get_channel(&cur, &sec);
+    if(cur == ch)
+        return true;
+    if(esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE) != ESP_OK)
+        return false;
+    g_channelChanged = true;
+    return true;
+}
+
+// Zum nächsten Kanal des Plans ab g_planIdx gehen, der sich einstellen lässt; false = keiner mehr
+static bool tuneToPlan() {
+    while(g_planIdx < g_planCount) {
+        if(tuneTo(g_plan[g_planIdx])) {
+            g_dwellStartMs = millis();
+            return true;
+        }
+        g_planIdx++;
+    }
+    return false;
+}
+
+// Aktiviert den Promiscuous-Modus und startet die Beacon-Erfassung nach dem Kanalplan;
 // speichert Unix- und Monotonzeit als gemeinsame Referenz für spätere Berechnungen.
 // Gibt false zurück wenn der Promiscuous-Modus nicht gestartet werden konnte.
-static bool startCapture() {
+static bool startCapture(bool snapshot) {
     g_capturedBeaconCount = 0;
+    buildPlan(snapshot);
     struct timeval tv;
     gettimeofday(&tv, nullptr);
     g_captureUnixUs = (uint64_t)tv.tv_sec * 1000000ULL + tv.tv_usec;
     g_captureMonoUs = esp_timer_get_time();
-    g_captureStartMs = millis();
 
     wifi_promiscuous_filter_t filter = {};
     filter.filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT;
@@ -142,14 +245,50 @@ static bool startCapture() {
         esp_wifi_set_promiscuous_rx_cb(nullptr);
         return false;
     }
+    if(!tuneToPlan()) { // kein Kanal einstellbar: auf dem aktuellen bleiben
+        g_plan[0] = g_origChannel;
+        g_planCount = 1;
+        g_planIdx = 0;
+        g_dwellStartMs = millis();
+    }
     return true;
 }
 
-// Beendet den Promiscuous-Modus und deregistriert den Beacon-Callback
+// Beendet den Promiscuous-Modus, deregistriert den Beacon-Callback und stellt den Kanal wieder ein: läuft der
+// Hotspot, seinen eigenen (er kann während der Erfassung gestartet worden sein), sonst den vorigen
 static void stopCapture() {
     g_captureRunning = false; // zuerst: der Callback ignoriert danach alle Pakete
     esp_wifi_set_promiscuous(false);
     esp_wifi_set_promiscuous_rx_cb(nullptr);
+    if(g_channelChanged) {
+        uint8_t ch = g_origChannel;
+        wifi_second_chan_t sec = g_origSecond;
+        wifi_mode_t mode = WIFI_MODE_NULL;
+        wifi_config_t ap = {};
+        if(esp_wifi_get_mode(&mode) == ESP_OK && (mode == WIFI_MODE_AP || mode == WIFI_MODE_APSTA) &&
+           esp_wifi_get_config(WIFI_IF_AP, &ap) == ESP_OK && ap.ap.channel != 0 && ap.ap.channel != g_origChannel) {
+            ch = ap.ap.channel;
+            sec = WIFI_SECOND_CHAN_NONE;
+        }
+        if(ch != 0)
+            esp_wifi_set_channel(ch, sec);
+    }
+    g_channelChanged = false;
+    g_lastPlanCount = g_planIdx < g_planCount ? g_planIdx + 1 : g_planCount;
+}
+
+// Fallback: wie viele gespeicherte Router sind schon gehört worden?
+static uint8_t heardStoredCount() {
+    const uint8_t count = g_capturedBeaconCount;
+    std::atomic_thread_fence(std::memory_order_acquire);
+    uint8_t heard = 0;
+    for(uint8_t s = 0; s < g_storedCount; s++)
+        for(uint8_t n = 0; n < count; n++)
+            if(memcmp(g_storedEntries[s].bssid, g_capturedBeacons[n].bssid, 6) == 0) {
+                heard++;
+                break;
+            }
+    return heard;
 }
 
 // Berechnet den Quality-Score eines Eintrags:
@@ -232,13 +371,38 @@ static void updateDrift(const TsfEntry& old, TsfEntry& neu) {
     int64_t measured;
     uint64_t spanUs;
     if(tsfUpdateDrift(old, neu, &measured, &spanUs))
-        logDrift(neu.bssid, measured, spanUs, neu.drift_ppb);
+        logDrift(neu.bssid, measured, spanUs, tsfDriftPpb(neu));
 }
 
-// Verarbeitet einen NTP-Snapshot: mergt neue APs per Quality-Score in die gespeicherte Liste.
-// Bekannte APs werden aktualisiert (frischerer Messzeitpunkt = besserer Score).
-// Unbekannte APs verdrängen nur den schwächsten Eintrag wenn ihr Score höher ist.
-// Nicht gescannte APs bleiben unberührt in der Liste.
+// Index des gespeicherten Eintrags mit dieser BSSID, -1 = keiner
+static int findStored(const uint8_t* bssid) {
+    for(uint8_t s = 0; s < g_storedCount; s++)
+        if(memcmp(g_storedEntries[s].bssid, bssid, 6) == 0)
+            return s;
+    return -1;
+}
+
+// Router-Gruppen der Erfassung: group[n] = Index des ersten Beacons desselben Routers (gleicher TSF-Zähler)
+static void groupByRouter(uint8_t count, uint8_t* group) {
+    for(uint8_t n = 0; n < count; n++) {
+        group[n] = n;
+        const CapturedBeacon& b = g_capturedBeacons[n];
+        for(uint8_t m = 0; m < n; m++) {
+            if(group[m] != m)
+                continue;
+            const CapturedBeacon& r = g_capturedBeacons[m];
+            if(tsfSameRouter(b.tsf_us, b.monoUs, r.tsf_us, r.monoUs)) {
+                group[n] = m;
+                break;
+            }
+        }
+    }
+}
+
+// Verarbeitet einen NTP-Snapshot: je Router (mehrere WLANs zusammengefasst) einen Bezugspunkt.
+// Bekannte Router werden aktualisiert (frischer NTP-Bezug, Gangmessung); weitere gespeicherte Einträge
+// desselben Routers fliegen raus. Unbekannte Router (ab MIN_NEW_RSSI) kommen dazu oder verdrängen den
+// schwächsten Eintrag, wenn ihr Score höher ist. Nicht gehörte Router bleiben unberührt in der Liste.
 static void processSnapshot() {
     g_snapshotScheduled = false;
     uint8_t count = g_capturedBeaconCount;
@@ -257,38 +421,67 @@ static void processSnapshot() {
 
     checkAgainstSystemTime(count);
 
-    uint8_t newAdded = 0;
-    uint8_t updated = 0;
+    uint8_t group[MAX_CAPTURE];
+    groupByRouter(count, group);
 
-    for(uint8_t n = 0; n < count; n++) {
-        const CapturedBeacon& b = g_capturedBeacons[n];
-        TsfEntry newEntry;
-        memcpy(newEntry.bssid, b.bssid, 6);
-        newEntry.tsf_us = b.tsf_us;
-        // Unix-Zeit zum Empfangszeitpunkt dieses Beacons (nicht zum Scan-Start)
-        newEntry.unix_us = g_captureUnixUs + (uint64_t)(b.monoUs - g_captureMonoUs);
-        newEntry.rssi = b.rssi;
-        newEntry.gen = 0; // Snapshot nur mit NTP-genauer Systemzeit (automatisch nach NTP oder frisch von Hand)
-        newEntry.drift_ppb = TSF_DRIFT_UNKNOWN;
-        newEntry.rate_tsf_us = newEntry.tsf_us; // dieser NTP-Punkt ist Messpunkt für die nächste Gangmessung
-        newEntry.rate_unix_us = newEntry.unix_us;
-        for(uint8_t h = 0; h < TSF_DRIFT_HIST; h++)
-            newEntry.drift_hist[h] = TSF_DRIFT_UNKNOWN;
-        int newScore = calcScore(newEntry.rssi, newEntry.tsf_us);
+    uint8_t newAdded = 0, updated = 0, removed = 0, routers = 0;
+    bool drop[MAX_TSF_ENTRIES] = {};
+    bool handled[MAX_CAPTURE] = {}; // Router (erster Beacon der Gruppe) schon einem Eintrag zugeordnet
 
-        // Bereits bekannter AP: Eintrag mit frischen Messwerten überschreiben
-        bool found = false;
-        for(uint8_t s = 0; s < g_storedCount; s++) {
-            if(memcmp(g_storedEntries[s].bssid, newEntry.bssid, 6) == 0) {
-                updateDrift(g_storedEntries[s], newEntry);
-                g_storedEntries[s] = newEntry;
+    // 1. Bekannte Router aktualisieren, Doppel desselben Routers zum Entfernen vormerken
+    for(uint8_t g = 0; g < count; g++) {
+        if(group[g] != g)
+            continue;
+        routers++;
+        int keep = -1;
+        for(uint8_t n = g; n < count; n++) {
+            if(group[n] != g)
+                continue;
+            const int s = findStored(g_capturedBeacons[n].bssid);
+            if(s < 0)
+                continue;
+            if(keep < 0) {
+                keep = s;
+                const CapturedBeacon& b = g_capturedBeacons[n];
+                TsfEntry neu;
+                // Unix-Zeit zum Empfangszeitpunkt dieses Beacons (nicht zum Scan-Start); Generation 0 (NTP)
+                tsfInitEntry(neu, b.bssid, b.tsf_us, g_captureUnixUs + (uint64_t)(b.monoUs - g_captureMonoUs),
+                             b.rssi, b.channel, 0);
+                updateDrift(g_storedEntries[s], neu);
+                g_storedEntries[s] = neu;
                 updated++;
-                found = true;
-                break;
+            } else {
+                drop[s] = true; // weiteres WLAN desselben Routers
             }
         }
-        if(found)
+        handled[g] = keep >= 0;
+    }
+
+    // Vorgemerkte Doppel entfernen (Liste zusammenschieben)
+    uint8_t w = 0;
+    for(uint8_t s = 0; s < g_storedCount; s++) {
+        if(drop[s]) {
+            removed++;
             continue;
+        }
+        g_storedEntries[w++] = g_storedEntries[s];
+    }
+    g_storedCount = w;
+
+    // 2. Unbekannte Router: stärkstes WLAN der Gruppe nehmen, ab MIN_NEW_RSSI aufnehmen
+    for(uint8_t g = 0; g < count; g++) {
+        if(group[g] != g || handled[g])
+            continue;
+        uint8_t best = g;
+        for(uint8_t n = g + 1; n < count; n++)
+            if(group[n] == g && g_capturedBeacons[n].rssi > g_capturedBeacons[best].rssi)
+                best = n;
+        const CapturedBeacon& b = g_capturedBeacons[best];
+        if(b.rssi < MIN_NEW_RSSI)
+            continue;
+        TsfEntry newEntry;
+        tsfInitEntry(newEntry, b.bssid, b.tsf_us, g_captureUnixUs + (uint64_t)(b.monoUs - g_captureMonoUs), b.rssi,
+                     b.channel, 0);
 
         if(g_storedCount < MAX_TSF_ENTRIES) {
             g_storedEntries[g_storedCount++] = newEntry;
@@ -306,7 +499,7 @@ static void processSnapshot() {
                 worstIdx = s;
             }
         }
-        if(newScore > worstScore) {
+        if(calcScore(newEntry.rssi, newEntry.tsf_us) > worstScore) {
             g_storedEntries[worstIdx] = newEntry;
             newAdded++;
         }
@@ -320,6 +513,8 @@ static void processSnapshot() {
     snprintf(msg, sizeof(msg), "TSF: snapshot %d new, %d replaced, %d total", newAdded, updated, g_storedCount);
     logEvent(Ev::TSF_SNAPSHOT); // Werte nur seriell
     serialPrint(msg);
+    serialPrintf("TSF: %u Beacons, %u Router auf %u Kanaelen, %u Doppel entfernt", (unsigned)count,
+                 (unsigned)routers, (unsigned)g_lastPlanCount, (unsigned)removed);
 }
 
 // Eintrag für "zu wenig brauchbare APs" ins Ergebnis und ins Event-Log
@@ -370,15 +565,20 @@ static void processFallback() {
     uint8_t rebaseCaptured[MAX_TSF_ENTRIES];
     bool rebaseOutlier[MAX_TSF_ENTRIES]; // true = Ausreißer (evtl. anderes Gerät), false = Neustart (gleicher Quarz)
     uint8_t rebaseCount = 0;
+    bool channelMoved = false; // ein Router sendet inzwischen auf einem anderen Kanal → Liste sichern
 
-    // Jeder gespeicherte AP kommt höchstens einmal vor (Schätzung ODER Rebase)
+    // Jeder gespeicherte Router kommt höchstens einmal vor (Schätzung ODER Rebase)
     for(uint8_t s = 0; s < g_storedCount; s++) {
         for(uint8_t n = 0; n < newCount; n++) {
             if(memcmp(g_storedEntries[s].bssid, g_capturedBeacons[n].bssid, 6) != 0)
                 continue;
 
             const CapturedBeacon& b = g_capturedBeacons[n];
-            const TsfEntry& e = g_storedEntries[s];
+            TsfEntry& e = g_storedEntries[s];
+            if(b.channel >= 1 && b.channel <= TSF_MAX_CHANNEL && e.channel != b.channel) {
+                e.channel = b.channel; // dort sucht der nächste Fallback zuerst
+                channelMoved = true;
+            }
 
             if(b.tsf_us < e.tsf_us) {
                 // TSF-Zähler zurückgesetzt (AP neu gestartet) → neu basieren
@@ -392,6 +592,11 @@ static void processFallback() {
             }
             break;
         }
+    }
+
+    if(channelMoved) {
+        saveTsfEntries(g_storedEntries, g_storedCount);
+        publishEntries();
     }
 
     if(estCount < 3) {
@@ -428,7 +633,7 @@ static void processFallback() {
     for(uint8_t i = 0; i < keptCount; i++)
         if(kept[i].gen > gStar)
             gStar = kept[i].gen;
-    const uint8_t rebaseGen = gStar < 254 ? gStar + 1 : 255;
+    const uint8_t rebaseGen = gStar < TSF_GEN_MAX ? gStar + 1 : TSF_GEN_MAX;
     if(medianNowUs < MIN_VALID_EPOCH_US) {
         g_lastCalcResult = "invalid";
         g_lastCalcAps = keptCount;
@@ -466,13 +671,10 @@ static void processFallback() {
             e.unix_us = medianNowUs - (uint64_t)(nowMonoUs - b.monoUs); // Zeit beim Empfang dieses Beacons
             e.rssi = b.rssi;                                            // aktuellerer Messwert
             e.gen = rebaseGen; // abgeleitet: eine Stufe schlechter als die verwendeten Bezüge
-            e.rate_unix_us = 0; // kein NTP-Messpunkt mehr (Zeit nur aus TSF)
-            // Neustart: gleicher Quarz → Gang bleibt. Ausreißer: womöglich anderes Gerät → Gang verwerfen
-            if(rebaseOutlier[i]) {
-                e.drift_ppb = TSF_DRIFT_UNKNOWN;
-                for(uint8_t h = 0; h < TSF_DRIFT_HIST; h++)
-                    e.drift_hist[h] = TSF_DRIFT_UNKNOWN; // Verlauf gehörte womöglich zu einem anderen Gerät
-            }
+            tsfClearRate(e);   // kein NTP-Messpunkt mehr (Zeit nur aus TSF)
+            // Neustart: gleicher Quarz → Gang bleibt. Ausreißer: womöglich anderes Gerät → Gang und Verlauf verwerfen
+            if(rebaseOutlier[i])
+                tsfClearDrift(e);
         }
         saveTsfEntries(g_storedEntries, g_storedCount);
         publishEntries();
@@ -500,6 +702,13 @@ void initTsfClock(const SystemSettings* settings, WiFiTestTracker* tracker) {
     g_settings = settings;
     g_tracker = tracker;
     g_storedCount = loadTsfEntries(g_storedEntries, MAX_TSF_ENTRIES);
+    // Doppel desselben Routers (mehrere WLANs, z. B. aus einem Stand mit zu enger Erkennung) gleich entfernen
+    const uint8_t before = g_storedCount;
+    g_storedCount = tsfRemoveDuplicates(g_storedEntries, g_storedCount);
+    if(g_storedCount != before) {
+        saveTsfEntries(g_storedEntries, g_storedCount);
+        serialPrintf("TSF: %u Doppel entfernt", (unsigned)(before - g_storedCount));
+    }
     publishEntries();
 
     char msg[52];
@@ -511,6 +720,7 @@ void initTsfClock(const SystemSettings* settings, WiFiTestTracker* tracker) {
 void onNtpSynced() {
     if(g_settings == nullptr || !g_settings->tsfFallbackEnabled)
         return;
+    g_ntpSyncedAtMs = millis();
     g_ntpSyncedTrigger = true;
 }
 
@@ -531,7 +741,8 @@ void requestTsfFallback() {
 }
 
 // Hauptschleife: startet nach jedem Sync-Versuch eine Beacon-Erfassung — nach NTP-Erfolg als Snapshot
-// (neue Bezugspunkte), nach Fehlschlag als Fallback (Uhrzeit berechnen) — und wertet sie nach 2 s aus
+// (neue Bezugspunkte), nach Fehlschlag als Fallback (Uhrzeit berechnen) —, geht den Kanalplan durch
+// (je Kanal DWELL_HOP_MS, ohne Kanalwechsel DWELL_SINGLE_MS) und wertet danach aus
 void tsfClockLoop() {
     if(g_settings == nullptr || !g_settings->tsfFallbackEnabled) {
         // Während einer Erfassung abgeschaltet: Promiscuous-Modus beenden und Aufträge verwerfen —
@@ -546,8 +757,13 @@ void tsfClockLoop() {
     }
 
     if(g_ntpSyncedTrigger && !g_snapshotScheduled && !g_captureRunning) {
+        // Das Heimnetz wird nach NTP getrennt (wifi_controller), erst danach lässt sich der Kanal wechseln.
+        // Kurz darauf warten; bleibt es verbunden, lauscht die Erfassung nur auf dem aktuellen Kanal.
+        wifi_ap_record_t info;
+        if(esp_wifi_sta_get_ap_info(&info) == ESP_OK && millis() - g_ntpSyncedAtMs < WAIT_STA_OFF_MS)
+            return;
         g_ntpSyncedTrigger = false;
-        if(startCapture()) {
+        if(startCapture(true)) {
             g_snapshotScheduled = true;
             serialPrint("TSF: Starte Snapshot-Scan");
         } else {
@@ -558,7 +774,7 @@ void tsfClockLoop() {
 
     if(g_fallbackTrigger && !g_snapshotScheduled && !g_captureRunning) {
         g_fallbackTrigger = false;
-        if(startCapture()) {
+        if(startCapture(false)) {
             g_fallbackScheduled = true;
             serialPrint("TSF: Starte Fallback-Scan");
         } else {
@@ -567,12 +783,29 @@ void tsfClockLoop() {
         return;
     }
 
-    if(g_captureRunning && millis() - g_captureStartMs >= 2000) {
-        stopCapture();
-        if(g_snapshotScheduled) {
-            processSnapshot();
-        } else if(g_fallbackScheduled) {
-            processFallback();
+    if(g_captureRunning && millis() - g_dwellStartMs >= g_dwellMs) {
+        // Kanal fertig abgehört: Fallback hört auf, sobald genug gespeicherte Router gehört sind — bzw. nach
+        // den Kanälen der gespeicherten Router, wenn es für eine Uhrzeit reicht; sonst nächster Kanal
+        bool done = g_planIdx + 1 >= g_planCount;
+        if(!done && g_fallbackScheduled) {
+            const uint8_t heard = heardStoredCount();
+            done = heard >= FALLBACK_ENOUGH || (g_planIdx + 1 >= g_planKnown && heard >= 3);
+        }
+        // Gerät hat sich inzwischen mit dem Hotspot verbunden: nicht weiter umschalten
+        if(!done && g_dwellMs == DWELL_HOP_MS && WiFi.softAPgetStationNum() > 0)
+            done = true;
+        if(!done) {
+            g_planIdx++;
+            done = !tuneToPlan();
+        }
+        if(done) {
+            stopCapture();
+            if(g_snapshotScheduled) {
+                processSnapshot();
+            } else if(g_fallbackScheduled) {
+                serialPrintf("TSF: %u Kanaele abgehoert", (unsigned)g_lastPlanCount);
+                processFallback();
+            }
         }
     }
 }
@@ -604,10 +837,10 @@ String getTsfStatusJson() {
     doc["storedNtpAps"] = gen0; // davon mit NTP-Anker (Generation 0)
     uint8_t withDrift = 0;
     for(uint8_t i = 0; i < count; i++)
-        if(entries[i].drift_ppb != TSF_DRIFT_UNKNOWN)
+        if(tsfDriftPpb(entries[i]) != TSF_DRIFT_UNKNOWN)
             withDrift++;
     doc["storedDriftAps"] = withDrift; // davon mit gemessener Gangabweichung
-    // Je AP: Kennung (letzte 3 BSSID-Bytes), Generation, verwendeter Gang und Verlauf der Messungen (ppb)
+    // Je Router: Kennung (letzte 3 BSSID-Bytes), Generation, Kanal, verwendeter Gang und Verlauf der Messungen (ppb)
     JsonArray aps = doc["aps"].to<JsonArray>();
     for(uint8_t i = 0; i < count; i++) {
         const TsfEntry& e = entries[i];
@@ -615,13 +848,19 @@ String getTsfStatusJson() {
         char id[9];
         snprintf(id, sizeof(id), "%02x:%02x:%02x", e.bssid[3], e.bssid[4], e.bssid[5]);
         o["id"] = id;
+        char mac[18];
+        snprintf(mac, sizeof(mac), "%02x:%02x:%02x:%02x:%02x:%02x", e.bssid[0], e.bssid[1], e.bssid[2], e.bssid[3],
+                 e.bssid[4], e.bssid[5]);
+        o["mac"] = mac;
+        o["rssi"] = e.rssi;
         o["gen"] = e.gen;
-        if(e.drift_ppb != TSF_DRIFT_UNKNOWN)
-            o["drift"] = e.drift_ppb;
+        o["ch"] = e.channel;
+        if(tsfDriftPpb(e) != TSF_DRIFT_UNKNOWN)
+            o["drift"] = tsfDriftPpb(e);
         JsonArray h = o["hist"].to<JsonArray>();
         for(uint8_t k = 0; k < TSF_DRIFT_HIST; k++)
-            if(e.drift_hist[k] != TSF_DRIFT_UNKNOWN)
-                h.add(e.drift_hist[k]);
+            if(tsfHistPpb(e, k) != TSF_DRIFT_UNKNOWN)
+                h.add(tsfHistPpb(e, k));
     }
     // Genauigkeitstest beim letzten Snapshot (checkAps = 0: noch keiner)
     doc["checkAps"] = g_checkAps;

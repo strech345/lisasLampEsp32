@@ -26,8 +26,9 @@ Uhrzeit jetzt = Uhrzeit damals + (Zähler jetzt − Zähler damals)
 
 | Begriff | Bedeutung |
 |---|---|
-| **Beacon-Erfassung** | 2 s lang alle Beacons auf dem aktuellen Funkkanal mitschneiden (Promiscuous-Modus), je AP ein Zählerstand |
-| **Bezugspunkt** | pro AP gespeichert: Zählerstand + Uhrzeit zum selben Moment (`TsfEntry`, bis 16 APs, im Flash) |
+| **Beacon-Erfassung** | Beacons mitschneiden (Promiscuous-Modus), je BSSID ein Zählerstand — nacheinander auf mehreren Kanälen, wenn die Lampe den Kanal wechseln darf (siehe 3.2) |
+| **Router** | ein Gerät mit einem TSF-Zähler. Sendet es mehrere WLANs (z. B. Gastnetz), laufen ihre Zähler mit demselben Quarz und zählen **einmal** (`tsfSameRouter()`: Zähler- und Empfangsabstand gleich bis auf 100 ms — die Zähler der WLANs eines Routers sind oft um einige ms versetzt, gemessen 3, 34 und 51 ms). Doppel in der gespeicherten Liste entfernt `tsfRemoveDuplicates()` schon beim Laden |
+| **Bezugspunkt** | pro Router gespeichert: Zählerstand + Uhrzeit zum selben Moment, Kanal, Gang (`TsfEntry`, 40 Byte, bis 24 Router, im Flash). „AP“ meint in dieser Datei immer einen Router |
 | **Snapshot** | Beacon-Erfassung direkt nach einem **erfolgreichen** NTP-Abgleich → neue Bezugspunkte aus echter Zeit |
 | **Fallback** | Beacon-Erfassung nach einem **gescheiterten** NTP-Versuch → Uhrzeit aus den Bezugspunkten berechnen |
 | **Generation** | Herkunft eines Bezugspunkts: **0** = Uhrzeit aus NTP; **n** = aus einer TSF-Berechnung (neu basiert), höchstens eine Stufe über den dabei verwendeten Bezügen. Nur zur Information |
@@ -55,8 +56,33 @@ NTP-Versuch über das Heimnetz
     1 min ohne NTP)
 ```
 
-Das Funkteil bleibt dafür nach dem Fehlschlag noch ~2 s an (`syncFailed()` → `requestTsfFallback()` →
-`dropStaAfterFail()`). Ob der Hotspot läuft, spielt keine Rolle.
+Das Funkteil bleibt dafür nach dem Fehlschlag noch an, bis die Erfassung fertig ist (`syncFailed()` →
+`requestTsfFallback()` → `dropStaAfterFail()`). Nach einem NTP-Erfolg trennt die Lampe das Heimnetz sofort
+(`WiFi.disconnect`, Funkteil bleibt an), damit der Snapshot den Kanal wechseln darf; ganz aus geht es erst
+nach dem Snapshot (`dropStaAfterSync()`).
+
+### 3.2 Welche Kanäle werden abgehört?
+
+Ein Router sendet auf genau einem Kanal; die Lampe hört nur den, auf dem ihr Funkteil gerade steht. Ohne
+Heimnetz steht es auf dem Kanal des Hotspots — und den wählt die Lampe gerade so, dass dort möglichst
+**wenig** fremde WLANs sind. Deshalb sucht die Erfassung die Router auf mehreren Kanälen:
+
+| Lage | Kanäle | Dauer |
+|---|---|---|
+| Gerät am Hotspot verbunden (oder Heimnetz noch verbunden) | nur der aktuelle — ein Kanalwechsel würde das Gerät trennen | 2 s |
+| Snapshot | aktueller Kanal, danach alle übrigen des erlaubten Bereichs (Ländereinstellung des Treibers) | 300 ms je Kanal, ≈ 3,5–4 s |
+| Fallback | zuerst die Kanäle der gespeicherten Router (die mit den meisten zuerst), danach die übrigen | 300 ms je Kanal, meist < 1 s |
+
+- 300 ms reichen: Beacons kommen etwa alle 102 ms, jeder Router wird 2–3-mal gehört.
+- Der Fallback hört auf, sobald **5** gespeicherte Router gehört sind, oder nach den bekannten Kanälen,
+  wenn es für eine Uhrzeit reicht (≥ 3). Sonst sucht er die übrigen Kanäle ab — falls Router inzwischen
+  auf einem anderen Kanal senden.
+- Der gespeicherte Kanal ist nur ein **Hinweis**, wo zuerst gesucht wird: Ist er falsch, kostet das Zeit,
+  nie Genauigkeit. Er wird bei jeder Erfassung erneuert (auch im Fallback). Gelesen wird er aus dem Beacon
+  selbst (Element „DS Parameter Set“): Ein Router auf Kanal 2 ist auch auf Kanal 1 zu hören.
+- Verbindet sich während der Erfassung ein Gerät mit dem Hotspot, bleibt sie auf dem aktuellen Kanal stehen.
+  Danach stellt die Lampe den vorigen Kanal (Hotspot) wieder ein.
+- Funkzeit: ≈ 4 s Empfang alle 5 h — für den Strom unerheblich.
 
 Einen **Snapshot von Hand** gibt es nicht (mehr): Ein Snapshot speichert die Systemzeit als „echten“
 Generation-0-Bezug und ist nur direkt nach NTP sinnvoll — das passiert ohnehin automatisch. Wer neue
@@ -115,12 +141,16 @@ Wichtig dabei:
 
 ### 4.1 Snapshot (nach NTP-Erfolg)
 
-Für jeden gehörten AP, in dieser Reihenfolge:
+Zuerst werden die gehörten BSSIDs zu **Routern** zusammengefasst (gleicher Zähler). Von einem bekannten
+Router bleibt der gespeicherte Eintrag (dessen BSSID); weitere gespeicherte Einträge desselben Routers werden
+entfernt. Für jeden gehörten Router, in dieser Reihenfolge:
 
 1. **Genauigkeitstest** — nur für schon gespeicherte APs mit Generation 0 und ohne Neustart:
    `Abweichung = berechnete TSF-Zeit − NTP-Zeit`. Angezeigt wird die **größte** Abweichung, wie lange
    der Bezug zurücklag und wie viele APs verglichen wurden.
-2. **Gang messen** — liegt der Messpunkt ≥ 2 h zurück und hat der AP nicht neu gestartet:
+2. **Gang messen** — liegt der Messpunkt (der NTP-Snapshot, ab dem gemessen wird) mindestens 2 h echte
+   Zeit zurück und hat der Router seitdem nicht neu gestartet. Deep Sleep oder Stromausfall dazwischen
+   stören nicht: Beide Endpunkte sind NTP-Zeiten, der Messpunkt liegt im Flash.
    ```
    Gang = (Zählerlauf seit Messpunkt − echte Zeit seit Messpunkt) / echte Zeit seit Messpunkt
    neuer Gang = Mittel aus bisherigem und gemessenem Gang (beim ersten Mal: der gemessene)
@@ -138,7 +168,10 @@ Für jeden gehörten AP, in dieser Reihenfolge:
      nächste Snapshot setzt einen neuen. Hat der AP neu gestartet oder war der Wert unplausibel, wird der
      aktuelle Snapshot zum neuen Messpunkt. Gemessen wird jeweils frühestens 2 h später.
 3. **Bezugspunkt erneuern** — Zählerstand + NTP-Zeit, Generation 0. Unbekannte APs kommen dazu; ist
-   die Liste voll (16), verdrängen sie den schwächsten Eintrag (Signalstärke + Laufzeit des APs).
+   die Liste voll (24), verdrängen sie den schwächsten Eintrag (Signalstärke + Laufzeit des Routers). Neue
+   Router nur ab **−85 dBm** (vom Router das stärkste WLAN): Ein schwaches Signal macht den Zählerstand
+   nicht ungenau, aber der Router wird unzuverlässig gehört und belegte einen Platz umsonst. Schon
+   gespeicherte Router werden auch schwächer weiter aktualisiert.
 
 ### 4.2 Fallback (nach NTP-Fehlschlag)
 
@@ -308,6 +341,10 @@ Für die Gangkorrektur spielt es **keine Rolle**, wie schnell oder langsam die e
 
 - **Gangmessung:** Beide Endpunkte sind NTP-Zeiten (jeder Snapshot folgt direkt auf einen
   NTP-Abgleich). Was die eigene Uhr dazwischen tut — auch 1,5 % RC-Drift im Deep Sleep — geht nicht ein.
+  Gemessen wird deshalb auch über Deep Sleep und Stromausfall hinweg (Messpunkt liegt im Flash); ein
+  32-kHz-Quarz ändert daran nichts. Eine Messung **ohne** NTP gegen die eigene Uhr brächte nichts: Der
+  Quarz der Lampe (±20 ppm und mehr, temperaturabhängig) ist nicht genauer als die der Router — gemessen
+  würde nur der Unterschied beider Quarze.
 - **Erfassung und Fallback:** Die eigene Uhr überbrückt nur die Zeit vom Empfang eines Beacons bis
   „jetzt“ (höchstens 2 s). Wach läuft sie über den Hauptquarz (40 MHz, ≈ ±20 ppm) → < 0,1 ms.
 - **Deshalb gibt es Snapshots nur direkt nach NTP:** Ein Snapshot zu einem anderen Zeitpunkt würde die
@@ -326,18 +363,24 @@ seit dem letzten NTP, nicht mit der Zahl der Berechnungen. Die Rechenfunktionen 
 
 ## 7. Grenzen
 
-- **Nur der aktuelle Funkkanal:** Die Erfassung wechselt den Kanal nicht. Hört die Lampe weniger als
-  3 gespeicherte APs, setzt sie keine Uhrzeit.
+- **Kanalwechsel nur ohne Gerät am Hotspot:** Ist ein Gerät verbunden, hört die Lampe nur den aktuellen
+  Kanal. Hört sie weniger als 3 gespeicherte Router, setzt sie keine Uhrzeit.
+- **Kanäle 12/13** nur, wenn die Ländereinstellung des WLAN-Treibers sie erlaubt (Standard „01“: 1–11;
+  nach einer Verbindung mit einem Router mit Länderangabe passt der Treiber sie an).
+- **Router-Zusammenfassung** über den Zähler: Starten zwei verschiedene Router auf 0,1 s genau gleichzeitig
+  (z. B. nach einem Stromausfall), zählen sie als einer — dann fehlt nur ein Router in der Liste.
 - **Gang erst nach zwei Snapshots** mit mindestens 2 h Abstand bekannt; vorher rechnet sie ohne Korrektur.
 - **Uhrzeit-Auflösung:** NTP selbst schwankt um einige ms; genauer als das kann auch TSF nicht werden.
-- **Liste im Flash** (NVS-Schlüssel `tsfData4`): übersteht Neustarts, Deep Sleep und Stromausfall. Bei
-  Formatänderungen der Firmware beginnt sie neu.
+- **Liste im Flash** (NVS-Schlüssel `tsfData5`, 24 × 40 Byte): übersteht Neustarts, Deep Sleep und
+  Stromausfall. Bei Formatänderungen der Firmware beginnt sie neu (keine Migration; der alte Schlüssel
+  wird gelöscht). Kompakt gespeichert: Gang in 10 ppb (`int16`), Messpunkt als Abstand zum Bezug
+  (2-µs-Schritte + Zählerabweichung), Kanal und Generation (0–15) je 4 Bit.
 - **Springende Router-Zähler:** Normalerweise läuft der TSF-Zähler eines Routers frei (nur seine
   Systemuhr gleicht er per NTP ab). Mesh-Repeater oder Treiber können ihn aber verstellen; dann wird der
   Gang mal zu hoch, mal zu niedrig gemessen. Mittelwert und Median dämpfen das nur. Zur Beobachtung
-  speichert jeder Bezugspunkt seine **letzten 4 Gangmessungen** (`drift_hist`, im Flash) — sichtbar unter
-  Einstellungen → Synchronisation → TSF → „Gespeicherte Access Points“ (eine Zeile je AP: Bezug NTP oder
-  Stufe n, verwendeter Gang in ppm und pro Tag, die letzten drei Messungen). Springen die Werte eines APs,
+  speichert jeder Bezugspunkt seine **letzten 3 Gangmessungen** (`drift_hist`, im Flash) — sichtbar unter
+  Einstellungen → Synchronisation → TSF → „Gespeicherte Router“ (eine Zeile je Router: Kanal, Bezug NTP
+  oder Stufe n, verwendeter Gang in ppm und pro Tag, die letzten drei Messungen). Springen die Werte eines APs,
   wäre der nächste Schritt: Gang nur verwenden, wenn die letzten zwei Messungen bis auf ±2 ppm übereinstimmen.
 
 ## 7.1 Gangmessungen beobachten
@@ -359,12 +402,15 @@ Neustart eines APs: Verlauf bleibt (gleicher Quarz). Ausreißer: Verlauf wird ge
 | Aufgabe | Funktion |
 |---|---|
 | Erfassung starten/stoppen | `startCapture()`, `stopCapture()`, `beaconRxCallback()` |
+| Kanalplan, Kanalwechsel | `buildPlan()`, `tuneToPlan()`, `channelSwitchAllowed()`; Reihenfolge im Fallback `tsfFallbackChannels()` |
+| Router zusammenfassen | `groupByRouter()` → `tsfSameRouter()`; Kanal aus dem Beacon `tsfBeaconChannel()` |
 | Snapshot verarbeiten | `processSnapshot()` → `checkAgainstSystemTime()`, `updateDrift()` |
 | Fallback rechnen | `processFallback()` |
-| TSF-Zeit eines Bezugs mit Gangkorrektur | `estimateUnixUs()` |
+| TSF-Zeit eines Bezugs mit Gangkorrektur | `tsfEstimateUnixUs()` (`lib/lamp_logic/tsf_math.cpp`, Host-Tests) |
 | Auslöser nach NTP-Erfolg / -Fehlschlag | `onNtpSynced()` / `requestTsfFallback()` (aus `wifi_controller.cpp`) |
 | Status für die Weboberfläche | `getTsfStatusJson()` → `/get_tsf_fallback` |
 
 Protokoll-Meldungen: „TSF: Genauigkeit N APs, max. ±X ms“ (Test), „TSF: Snapshot …“ (neue Bezüge),
 „TSF: Zeit gesetzt, N APs (NTP-Bezug | abgeleitet, Stufe n) max. ±X ms“ (Fallback), „TSF: zu wenige APs“,
-„TSF: Gang AP …xx:xx:xx gemessen … ppm über … h, verwendet … ppm“ (Gangmessung).
+„TSF: Gang AP …xx:xx:xx gemessen … ppm über … h, verwendet … ppm“ (Gangmessung). Nur seriell:
+„TSF: N Beacons, M Router auf K Kanaelen, D Doppel entfernt“ (Snapshot), „TSF: K Kanaele abgehoert“ (Fallback).

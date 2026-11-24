@@ -50,28 +50,35 @@ struct FullConfig {
     uint16_t animationSpeed;
 };
 
-#define MAX_TSF_ENTRIES 16
+#define MAX_TSF_ENTRIES 24 // so viele Router merkt sich der TSF-Fallback (je Router ein Eintrag)
 
-// TSF-Bezugspunkt eines Access Points: Zählerstand und Uhrzeit zum selben Moment.
+// TSF-Bezugspunkt eines Routers: Zählerstand und Uhrzeit zum selben Moment (40 Byte, liegt binär im NVS).
 // gen = Herkunft der Uhrzeit: 0 = direkt aus NTP (genauester Anker), n > 0 = aus einer TSF-Berechnung
-// neu basiert, die Bezüge der Generation n−1 (oder besser) benutzt hat. Damit lassen sich abgeleitete
-// Bezüge von NTP-Ankern trennen, und Fehler addieren sich nicht unbemerkt über mehrere Berechnungen.
-// Gangkorrektur: drift_ppb = wie viel schneller (+) oder langsamer (−) der AP-Zähler gegenüber echter Zeit
-// läuft, in Milliardstel. Gemessen zwischen zwei NTP-Snapshots (Messpunkt rate_*, Abstand ≥ 2 h).
-#define TSF_DRIFT_UNKNOWN INT32_MIN
-#define TSF_DRIFT_HIST 4 // so viele Gangmessungen je AP bleiben gespeichert (zur Beobachtung der Stabilität)
+// neu basiert, die Bezüge der Generation n−1 (oder besser) benutzt hat (höchstens TSF_GEN_MAX).
+// Gangkorrektur: drift = wie viel schneller (+) oder langsamer (−) der Router-Zähler gegenüber echter Zeit
+// läuft, in Schritten von 10 ppb (Milliardstel). Gemessen zwischen zwei NTP-Snapshots (Messpunkt, ≥ 2 h).
+// Der Messpunkt steht als Abstand zum Bezug drin (rate_*): spart gegenüber zwei absoluten Werten 8 Byte.
+// Zugriffe auf Gang und Messpunkt nur über die Funktionen in tsf_math.h (Einheiten, „unbekannt“).
+#define TSF_DRIFT_HIST 3          // so viele Gangmessungen je Router bleiben gespeichert (Stabilität beobachten)
+#define TSF_DRIFT_STEP_PPB 10     // Einheit von drift/drift_hist: 10 ppb (≈ 0,9 ms pro Tag)
+#define TSF_DRIFT16_UNKNOWN INT16_MIN // drift/drift_hist: noch nicht gemessen bzw. leer
+#define TSF_RATE_NONE UINT32_MAX  // rate_span: kein gültiger Messpunkt (z. B. nach Router-Neustart)
+#define TSF_RATE_UNIT_US 2        // Einheit von rate_span: 2 µs (reicht bis 2,4 h; gespeichert wird höchstens 2 h)
+#define TSF_GEN_MAX 15            // gen hat 4 Bit
 
 struct TsfEntry {
-    uint8_t  bssid[6];
-    uint64_t tsf_us;       // TSF-Wert zum Messzeitpunkt (Mikrosekunden)
-    uint64_t unix_us;      // Unix-Zeit zum Messzeitpunkt (Mikrosekunden)
+    uint64_t tsf_us;       // TSF-Zählerstand beim Bezug (Mikrosekunden)
+    uint64_t unix_us;      // Unix-Zeit beim Bezug (Mikrosekunden)
+    uint32_t rate_span;    // Messpunkt liegt so viele TSF_RATE_UNIT_US vor dem Bezug (0 = der Bezug selbst); TSF_RATE_NONE = keiner
+    int32_t  rate_dev_us;  // Zählerlauf minus Zeitspanne vom Messpunkt bis zum Bezug (µs)
+    uint8_t  bssid[6];     // Kennung des Routers (eine seiner BSSIDs; weitere WLANs desselben Routers zählen nicht)
     int8_t   rssi;         // Empfangsstärke bei der Messung (dBm)
-    uint8_t  gen;          // Generation (siehe oben)
-    int32_t  drift_ppb;    // Gangabweichung des AP-Zählers; TSF_DRIFT_UNKNOWN = noch nicht gemessen
-    uint64_t rate_tsf_us;  // NTP-Messpunkt für die nächste Gangmessung: Zählerstand …
-    uint64_t rate_unix_us; // … und Unix-Zeit dazu; 0 = kein gültiger Messpunkt (z. B. nach AP-Neustart)
-    int32_t  drift_hist[TSF_DRIFT_HIST]; // letzte gemessene Gänge (ppb), neueste zuerst; TSF_DRIFT_UNKNOWN = leer
+    uint8_t  channel : 4;  // Funkkanal beim letzten Empfang (1–14): dort sucht der Fallback zuerst
+    uint8_t  gen : 4;      // Generation (siehe oben), 0–TSF_GEN_MAX
+    int16_t  drift;        // Gang in TSF_DRIFT_STEP_PPB; TSF_DRIFT16_UNKNOWN = noch nicht gemessen
+    int16_t  drift_hist[TSF_DRIFT_HIST]; // letzte gemessene Gänge, neueste zuerst; TSF_DRIFT16_UNKNOWN = leer
 };
+static_assert(sizeof(TsfEntry) == 40, "TsfEntry liegt binär im NVS: Größe bewusst ändern (neuer NVS-Schlüssel)");
 
 
 #endif // LAMP_MODEL_H

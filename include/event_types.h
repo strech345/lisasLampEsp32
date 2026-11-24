@@ -100,6 +100,12 @@ enum class Ev : uint8_t {
     WIFI_TEST_NOT_FOUND = 105, // "WiFi test: not_found" — WLAN-Test: Netz nicht gefunden
     WIFI_TEST_FAILED = 106, // "WiFi test: failed" — WLAN-Test: Verbindung fehlgeschlagen (anderer Grund)
     WIFI_TEST_TIMEOUT = 107, // "WiFi test: timeout" — WLAN-Test: Zeitüberschreitung
+    WIFI_TUNE_STARTED = 108, // "WiFi tune started" — WLAN-Optimierung gestartet
+    WIFI_TUNE_CHANGED = 109, // (nicht mehr erzeugt) "WiFi tune: <dBm> dBm <bw>" — WLAN-Optimierung: neue Funkparameter übernommen
+    WIFI_TUNE_KEPT = 110, // (nicht mehr erzeugt) "WiFi tune: kept" — WLAN-Optimierung: bisherige Funkparameter bleiben
+    WIFI_TUNE_FAILED = 111, // "WiFi tune failed: <grund>" — WLAN-Optimierung nicht möglich (kein externes WLAN; Grund nur seriell)
+    WIFI_TUNE_DONE = 112, // "WiFi tune done, run <n>" — WLAN-Optimierung: Messlauf fertig (Nummer nur seriell)
+    WIFI_TUNE_CLEARED = 113, // "WiFi tune cleared" — WLAN-Optimierung: Messwerte gelöscht
 
     // --- 130-179 Uhr (NTP / TSF / RDS / RTC-Quarz / Browser) ---
     NTP_STALE = 130, // "NTP stale" — NTP-Abgleich seit 24 h nicht mehr erfolgt, Status zurückgenommen

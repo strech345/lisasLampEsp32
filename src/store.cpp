@@ -219,6 +219,8 @@ SystemSettings getDefaultSystemSettings() {
     strlcpy(defaultSettings.ntpServer, DEFAULT_NTP_SERVER, sizeof(defaultSettings.ntpServer));
     defaultSettings.rdsIntervalMin = DEFAULT_RDS_INTERVAL_MIN;
     defaultSettings.staRetries = DEFAULT_STA_RETRIES;
+    defaultSettings.staTxPower = DEFAULT_STA_TX_POWER;
+    defaultSettings.staBandwidth = DEFAULT_STA_BANDWIDTH;
     return defaultSettings;
 }
 
@@ -259,10 +261,30 @@ bool resetSystemSettings() {
     return true;
 }
 
-// "tsfData4": seit Gangverlauf in TsfEntry (ältere Stände haben ein anderes Format und werden verworfen)
-static const char* TSF_DATA_KEY = "tsfData4";
+// "tsfData5": kompakter Eintrag je Router mit Kanal (40 Byte). Ältere Stände haben ein anderes Format und
+// werden verworfen (keine Migration); der alte Schlüssel wird beim Laden gelöscht, um NVS-Platz freizugeben.
+static const char* TSF_DATA_KEY = "tsfData5";
+static const char* TSF_DATA_KEY_OLD = "tsfData4";
 
 // Speichert die TSF-Zeitstempel-Einträge (count Stück) in den Flash-Speicher
+// Messwerte der WLAN-Optimierung (summiert über alle Läufe, bis zum Löschen). "wifiTune1": Format von WifiTuneStats
+static const char* WIFI_TUNE_KEY = "wifiTune1";
+
+// Speichert die Messwerte der WLAN-Optimierung
+bool saveWifiTuneStats(const WifiTuneStats& stats) {
+    return saveStruct(WIFI_TUNE_KEY, stats);
+}
+
+// Lädt die Messwerte; fehlen sie oder passt die Größe nicht (andere Firmware), sind sie leer
+void loadWifiTuneStats(WifiTuneStats& stats) {
+    memset(&stats, 0, sizeof(stats));
+    if(!preferences.begin(PREF_NAMESPACE, true))
+        return;
+    if(preferences.getBytesLength(WIFI_TUNE_KEY) == sizeof(stats))
+        preferences.getBytes(WIFI_TUNE_KEY, &stats, sizeof(stats));
+    preferences.end();
+}
+
 bool saveTsfEntries(const TsfEntry* entries, uint8_t count) {
     if (!preferences.begin(PREF_NAMESPACE, false)) return false;
     size_t written = preferences.putBytes(TSF_DATA_KEY, entries, count * sizeof(TsfEntry));
@@ -272,6 +294,11 @@ bool saveTsfEntries(const TsfEntry* entries, uint8_t count) {
 
 // Lädt bis zu maxCount TSF-Einträge; gibt die Anzahl tatsächlich geladener Einträge zurück
 uint8_t loadTsfEntries(TsfEntry* entries, uint8_t maxCount) {
+    // Altes Format löschen (einmalig nach dem Update, danach nicht mehr vorhanden)
+    if (preferences.begin(PREF_NAMESPACE, false)) {
+        if (preferences.isKey(TSF_DATA_KEY_OLD)) preferences.remove(TSF_DATA_KEY_OLD);
+        preferences.end();
+    }
     // Preferences nur einmal öffnen: Länge und Daten in derselben Sitzung lesen
     if (!preferences.begin(PREF_NAMESPACE, true)) return 0;
     size_t storedSize = preferences.getBytesLength(TSF_DATA_KEY);
@@ -389,4 +416,8 @@ void loadSystemSettingsOrDefault(SystemSettings& settings) {
         settings.rdsIntervalMin = DEFAULT_RDS_INTERVAL_MIN;
     if(settings.staRetries > MAX_STA_RETRIES)
         settings.staRetries = DEFAULT_STA_RETRIES;
+    if(!isStaTxLevel(settings.staTxPower))
+        settings.staTxPower = DEFAULT_STA_TX_POWER;
+    if(settings.staBandwidth != 0 && settings.staBandwidth != 20 && settings.staBandwidth != 40)
+        settings.staBandwidth = DEFAULT_STA_BANDWIDTH;
 }

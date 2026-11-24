@@ -39,7 +39,7 @@ geänderter Hotspot-Name/-Passwort → `restartAccessPoint()` (nur wenn er läuf
 |---|---|
 | Hotspot-IP | `4.3.2.1` (öffentlicher Bereich, Samsung-Geräte akzeptieren sonst das Captive Portal nicht) |
 | Max. Geräte im Hotspot | 4 |
-| Sendeleistung / Bandbreite | 17 dBm für Hotspot **und** Heimnetz (`WIFI_TX_POWER`, in `startAccessPoint()` und `beginSta()`) / HT40, WLAN-Schlafmodus aus (aus Messungen ermittelt). Mit der Standardleistung scheitert die Anmeldung am Router mit Grund 2 (Anmeldung abgelaufen). CPU-Takt fest 160 MHz: mit 80 MHz war die Weboberfläche nach jeder Einwahl in den Hotspot erst nach 10–20 s erreichbar (Paketverlust; Begründung und Entscheidung in [hardware.md](hardware.md#cpu-takt-fest-160-mhz)) |
+| Sendeleistung / Bandbreite | Hotspot: 17 dBm (`WIFI_TX_POWER`, `startAccessPoint()`) / HT40. Heimnetz: aus den Einstellungen (`staTxPower`, `staBandwidth`, Standard 17 dBm / Treiber-Standard, gesetzt in `applyStaRadio()` vor jedem Verbinden); vom Benutzer gewählt, Messhilfe **WLAN-Optimierung** (siehe unten). Die Sendeleistung gilt fürs ganze Funkteil, beim Verbinden also auch für einen laufenden Hotspot. WLAN-Schlafmodus aus (aus Messungen ermittelt). Mit der Standardleistung scheitert die Anmeldung am Router mit Grund 2 (Anmeldung abgelaufen). CPU-Takt fest 160 MHz: mit 80 MHz war die Weboberfläche nach jeder Einwahl in den Hotspot erst nach 10–20 s erreichbar (Paketverlust; Begründung und Entscheidung in [hardware.md](hardware.md#cpu-takt-fest-160-mhz)) |
 | Kanal | beim Einschalten der beste aus 1/6/11 per Scan; im RTC-Speicher gemerkt → nach Deep Sleep kein Scan |
 | Standard-Zugangsdaten | aus `include/secrets.h` (siehe [README](../README.md)) |
 
@@ -166,6 +166,39 @@ Eine ausgeschaltete Lampe wird durch Warnungen nie eingeschaltet.
 
 ---
 
+## Funkwerte und WLAN-Optimierung (Einstellungen → WLAN)
+
+Nach einem Standortwechsel kann die Verbindung zum Heimnetz mit den bisherigen Funkwerten scheitern (z. B.
+Grund 2 „Anmeldung abgelaufen“ oder 34 „Router hört die Lampe schlecht“ bei schwachem Signal).
+
+- **Funkwerte wählen:** Sendeleistung (alle Stufen des Treibers, 2–21 dBm, `STA_TX_LEVELS` in `types.h`) und
+  Bandbreite (Standard des Treibers, HT20, HT40) als Auswahlfelder; gespeichert über `/set_system_config`
+  (`staTxPower` in 0,25 dBm, `staBandwidth` 0/20/40) in den Systemeinstellungen. Sie gelten ab dem nächsten
+  Verbinden mit dem Heimnetz und für den WLAN-Test (`applyStaRadio()`).
+- **Messlauf als Entscheidungshilfe** (`requestWifiTune()` → `tuneLoop()` in `wifi_controller.cpp`, über den
+  Ablauf der WLAN-Werkzeuge wie Suche und Test): jede Kombination aus 14 Leistungsstufen × HT20/HT40 einmal —
+  Werte setzen, verbinden, bis zu 10 s auf die IP-Adresse warten, Zeit und Signal notieren, trennen,
+  0,5 s Pause. 28 Versuche, ein Lauf dauert 2–5 min. Anmeldefehler (202/15) brechen nicht ab: bei schwachem
+  Funk kommen sie trotz richtigem Passwort vor (gemessen).
+- **Messwerte summiert:** Erfolge, Versuche, Zeit bis zur IP und Signal je Kombination werden über alle Läufe
+  addiert und im NVS gesichert (Schlüssel `wifiTune1`, `WifiTuneStats` ≈ 450 Byte, überstehen Neustart und
+  Stromausfall). Mehrere Läufe machen die Tabelle aussagekräftiger. **Tabelle löschen** (`/clear_wifi_tune`)
+  setzt sie auf null — nach einem Standortwechsel.
+- **Übernommen wird nichts automatisch.** Die Tabelle markiert eine **Empfehlung**: höchste Erfolgsquote,
+  dann kürzeste Zeit bis zur IP, dann geringste Leistung; und die gespeicherten Werte.
+- **Gerät am Hotspot (das den Lauf gestartet hat):** Beim ersten Versuch wechselt der Hotspot auf den
+  Kanal des Heimnetzes — das Gerät wird meist kurz getrennt und verbindet sich neu. Die Sendeleistung gilt
+  fürs ganze Funkteil: Bei den Versuchen mit geringer Leistung sendet auch der Hotspot schwach. Beides stört
+  den Lauf nicht: Er läuft allein in der Lampe, die Oberfläche fragt nur alle 2 s nach (bis 8 min) und
+  übersteht Aussetzer; beim Öffnen der Seite zeigt sie die gespeicherten Messwerte und verfolgt einen
+  laufenden Lauf weiter (`resumeTune()`). Während Suche/Test/Messlauf schaltet sich der Hotspot nicht ab
+  („kein Gerät“ bzw. Laufzeit). Danach bekommt der Hotspot wieder 17 dBm (`restoreApTxPower()`, auch nach
+  jedem Abgleich übers Heimnetz).
+- Ein TSF-Snapshot oder NTP während des Laufs wird nicht ausgelöst.
+- Ereignisprotokoll: „WLAN-Optimierung gestartet / Messlauf fertig / Messwerte gelöscht / fehlgeschlagen“
+  (kein externes WLAN); je Versuch eine serielle Zeile `WiFi tune: <dBm> dBm bw <20|40> ok <ms> ms rssi <dBm>`
+  bzw. `failed reason <n>`.
+
 ## TSF-Fallback (`src/tsf_clock.cpp`)
 
 Uhr stellen ohne Internet aus den Beacon-Zählern (TSF) der WLANs in der Nähe. **Ausführlich mit
@@ -178,13 +211,16 @@ Fallback (Zeit unbekannt): unix_jetzt = unix_ref + (tsf_jetzt − tsf_ref) · (1
 
 - **Bei jedem NTP-Versuch:** Erfolg → Snapshot (Genauigkeitstest, Gang messen, Bezüge erneuern);
   Fehlschlag → Fallback (Uhrzeit = Median der AP-Schätzungen, Ausreißer > 30 s raus, mindestens 3 APs;
-  neu gestartete APs und Ausreißer werden neu basiert). Je 2 s Lauschen auf dem aktuellen Kanal.
+  neu gestartete APs und Ausreißer werden neu basiert). Ohne Gerät am Hotspot über mehrere Kanäle
+  (Snapshot alle, Fallback zuerst die der gespeicherten Router, je 300 ms), sonst 2 s auf dem aktuellen.
+- **Je Router ein Eintrag:** Mehrere WLANs eines Routers (gleicher TSF-Zähler) zählen einmal.
 - **Gangkorrektur:** Gang je AP gemessen zwischen zwei NTP-Snapshots mit ≥ 2 h Abstand, gemittelt.
 - **Generation** je Bezug (0 = NTP, n = abgeleitet) nur zur Information; gerechnet wird mit allen.
 - **Kein Snapshot von Hand:** Snapshots gibt es nur direkt nach einem NTP-Erfolg (sonst landete eine
   gedriftete Uhrzeit als NTP-Bezug in der Liste); „Uhr jetzt synchronisieren“ löst NTP und damit den
   Snapshot aus.
-- Liste mit bis zu 16 APs im NVS (Schlüssel `tsfData4`), je AP mit den letzten 4 Gangmessungen.
+- Liste mit bis zu 24 Routern im NVS (Schlüssel `tsfData5`, 40 Byte je Router), je Router mit Kanal und
+  den letzten 3 Gangmessungen; neue Router erst ab −85 dBm.
 - Erfolg zählt als gültige Zeitquelle für die Systemwarnung (nicht als NTP).
 - Schalter: **TSF-Fallback** (Standard an).
 

@@ -235,17 +235,26 @@ static void sleep_celebration_far_away_no_overflow() {
 
 // --- TSF ---
 
+static const uint8_t TSF_BSSID[6] = {0x3a, 0x11, 0x22, 0x33, 0x44, 0x55};
+
 static TsfEntry tsfEntry(uint64_t tsf, uint64_t unixUs) {
     TsfEntry e;
-    std::memset(&e, 0, sizeof(e));
-    e.tsf_us = tsf;
-    e.unix_us = unixUs;
-    e.drift_ppb = TSF_DRIFT_UNKNOWN;
-    for(int i = 0; i < TSF_DRIFT_HIST; i++)
-        e.drift_hist[i] = TSF_DRIFT_UNKNOWN;
-    e.rate_tsf_us = tsf;
-    e.rate_unix_us = unixUs;
+    tsfInitEntry(e, TSF_BSSID, tsf, unixUs, -60, 6, 0);
     return e;
+}
+
+static void tsf_entry_is_compact() {
+    CHECK_EQ(sizeof(TsfEntry), 40u);
+    TsfEntry e = tsfEntry(1, 2);
+    CHECK_EQ(e.channel, 6);
+    CHECK_EQ(tsfDriftPpb(e), TSF_DRIFT_UNKNOWN);
+    tsfSetDriftPpb(e, -13684); // auf 10 ppb gerundet
+    CHECK_EQ(tsfDriftPpb(e), -13680);
+    tsfSetDriftPpb(e, 200000); // Grenze der Plausibilität passt noch hinein
+    CHECK_EQ(tsfDriftPpb(e), 200000);
+    TsfEntry g;
+    tsfInitEntry(g, TSF_BSSID, 1, 2, -60, 1, 40); // Generation hat 4 Bit
+    CHECK_EQ(g.gen, TSF_GEN_MAX);
 }
 
 static void tsf_estimate_without_and_with_drift() {
@@ -253,8 +262,8 @@ static void tsf_estimate_without_and_with_drift() {
     TsfEntry e = tsfEntry(T0, U0);
     // ohne Gang: Zählerdifferenz = Zeitdifferenz
     CHECK_EQ(tsfEstimateUnixUs(e, T0 + 3600000000ULL) - U0, 3600000000LL);
-    // AP-Zähler 10 ppm zu schnell: nach 1 h Zähler 36 ms mehr → echte Zeit 36 ms weniger
-    e.drift_ppb = 10000;
+    // Router-Zähler 10 ppm zu schnell: nach 1 h Zähler 36 ms mehr → echte Zeit 36 ms weniger
+    tsfSetDriftPpb(e, 10000);
     CHECK_EQ(tsfEstimateUnixUs(e, T0 + 3600000000ULL) - U0, 3600000000LL - 36000);
 }
 
@@ -268,18 +277,33 @@ static void tsf_drift_measured_after_two_hours() {
     uint64_t spanUs = 0;
     CHECK(tsfUpdateDrift(old, neu, &measured, &spanUs));
     CHECK_EQ(measured, 20000);
-    CHECK_EQ(neu.drift_ppb, 20000);
-    CHECK_EQ(neu.drift_hist[0], 20000);
+    CHECK_EQ(tsfDriftPpb(neu), 20000);
+    CHECK_EQ(tsfHistPpb(neu, 0), 20000);
     CHECK_EQ(spanUs, span);
+    uint64_t rt, ru; // neuer Messpunkt = der neue Bezug selbst
+    CHECK(tsfRatePoint(neu, &rt, &ru));
+    CHECK_EQ(rt, neu.tsf_us);
+    CHECK_EQ(ru, neu.unix_us);
 }
 
 static void tsf_drift_too_short_keeps_old_point() {
     const uint64_t T0 = 5000000000ULL, U0 = 1795000000ULL * 1000000ULL;
     TsfEntry old = tsfEntry(T0, U0);
-    TsfEntry neu = tsfEntry(T0 + 3600000000ULL, U0 + 3600000000ULL); // nur 1 h
+    // nur 1 h (+ 0,5 ms), Zähler 20 ppm zu schnell
+    const uint64_t s1 = 3600000501ULL; // ungerade µs: Rundung auf 2 µs
+    TsfEntry neu = tsfEntry(T0 + s1 + s1 / 50000, U0 + s1);
     CHECK(!tsfUpdateDrift(old, neu, nullptr, nullptr));
-    CHECK_EQ(neu.rate_unix_us, U0); // alter Messpunkt bleibt für eine längere Messung
-    CHECK_EQ(neu.drift_ppb, TSF_DRIFT_UNKNOWN);
+    CHECK_EQ(tsfDriftPpb(neu), TSF_DRIFT_UNKNOWN);
+    uint64_t rt, ru; // alter Messpunkt bleibt für eine längere Messung: Zähler exakt, Zeit auf 2 µs genau
+    CHECK(tsfRatePoint(neu, &rt, &ru));
+    CHECK_EQ(rt, T0);
+    CHECK(ru >= U0 && ru - U0 < TSF_RATE_UNIT_US);
+    // weitere 2 h später: gemessen über die ganzen 3 h ab dem alten Messpunkt
+    const uint64_t s2 = 3ULL * 3600 * 1000000;
+    TsfEntry later = tsfEntry(T0 + s2 + s2 / 50000, U0 + s2);
+    int64_t measured = 0;
+    CHECK(tsfUpdateDrift(neu, later, &measured, nullptr));
+    CHECK(measured >= 19999 && measured <= 20001);
 }
 
 static void tsf_drift_implausible_or_restart_rejected() {
@@ -288,8 +312,62 @@ static void tsf_drift_implausible_or_restart_rejected() {
     TsfEntry old = tsfEntry(T0, U0);
     TsfEntry fast = tsfEntry(T0 + span + span / 1000, U0 + span); // 1000 ppm → unplausibel
     CHECK(!tsfUpdateDrift(old, fast, nullptr, nullptr));
-    TsfEntry restarted = tsfEntry(1000, U0 + span); // Zähler kleiner → AP neu gestartet
+    TsfEntry restarted = tsfEntry(1000, U0 + span); // Zähler kleiner → Router neu gestartet
     CHECK(!tsfUpdateDrift(old, restarted, nullptr, nullptr));
+    TsfEntry rebased = old; // kein Messpunkt (nach Neu-Basieren) → keine Messung
+    tsfClearRate(rebased);
+    TsfEntry neu = tsfEntry(T0 + span + span / 50000, U0 + span);
+    CHECK(!tsfUpdateDrift(rebased, neu, nullptr, nullptr));
+}
+
+static void tsf_same_router_by_counter() {
+    // Zwei WLANs eines Routers: Zähler 100 ms auseinander, Empfang 100,3 ms auseinander → gleicher Zähler
+    CHECK(tsfSameRouter(9000100000ULL, 5100300, 9000000000ULL, 5000000));
+    // gemessen: WLANs eines Routers um 51 ms gegeneinander versetzt
+    CHECK(tsfSameRouter(9000051000ULL, 5000000, 9000000000ULL, 5000000));
+    // anderer Router: Zähler um Sekunden verschoben
+    CHECK(!tsfSameRouter(9003100000ULL, 5100300, 9000000000ULL, 5000000));
+    CHECK(!tsfSameRouter(9000000000ULL, 5000000, 9000000000ULL, 5150000)); // 150 ms > 100 ms
+}
+
+static void tsf_remove_stored_duplicates() {
+    const uint64_t U0 = 1795000000ULL * 1000000ULL;
+    TsfEntry e[4];
+    tsfInitEntry(e[0], TSF_BSSID, 5000000000ULL, U0, -80, 6, 0);          // Router A, WLAN 1
+    tsfInitEntry(e[1], TSF_BSSID, 7000000000ULL, U0 + 1000, -60, 1, 0);   // Router B
+    tsfInitEntry(e[2], TSF_BSSID, 5000034000ULL, U0 + 2000, -70, 6, 0);   // Router A, WLAN 2 (34 ms versetzt, stärker)
+    tsfInitEntry(e[3], TSF_BSSID, 5000000000ULL + 3600000000ULL, U0 + 3600000000ULL, -50, 6, 0); // 1 h später: nicht vergleichbar
+    const uint8_t n = tsfRemoveDuplicates(e, 4);
+    CHECK_EQ(n, 3);
+    CHECK_EQ(e[0].tsf_us, 7000000000ULL); // B bleibt
+    CHECK_EQ(e[1].rssi, -70);             // von A bleibt das stärkere WLAN
+}
+
+static void tsf_beacon_channel_from_ds_element() {
+    uint8_t f[60] = {0x80, 0x00};
+    // Elemente ab Byte 36: SSID "ab", Raten (1 Byte), DS Parameter Set = Kanal 11
+    const uint8_t ies[] = {0, 2, 'a', 'b', 1, 1, 0x82, 3, 1, 11};
+    std::memcpy(f + 36, ies, sizeof(ies));
+    CHECK_EQ(tsfBeaconChannel(f, 36 + sizeof(ies)), 11);
+    CHECK_EQ(tsfBeaconChannel(f, 36 + 7), 0); // abgeschnitten vor dem DS-Element
+    f[36 + 9] = 99;                           // ungültiger Kanal
+    CHECK_EQ(tsfBeaconChannel(f, 36 + sizeof(ies)), 0);
+}
+
+static void tsf_fallback_channel_order() {
+    TsfEntry e[5];
+    const uint8_t ch[5] = {6, 1, 1, 11, 1};
+    for(int i = 0; i < 5; i++)
+        tsfInitEntry(e[i], TSF_BSSID, 1, 2, -60, ch[i], 0);
+    uint8_t out[TSF_MAX_CHANNEL], known = 0;
+    const uint8_t n = tsfFallbackChannels(e, 5, 1, 13, out, &known);
+    CHECK_EQ(known, 3);
+    CHECK_EQ(n, 13);
+    CHECK_EQ(out[0], 1); // 3 Router
+    CHECK_EQ(out[1], 6); // Gleichstand 6/11 → niedrigerer zuerst
+    CHECK_EQ(out[2], 11);
+    CHECK_EQ(out[3], 2); // danach die übrigen der Reihe nach
+    CHECK_EQ(out[12], 13);
 }
 
 // --- Ereignis-Ringpuffer ---
@@ -414,10 +492,15 @@ int main() {
     RUN(sleep_short_window_stays_awake);
     RUN(sleep_alarm_just_beyond_lead_not_ignored);
     RUN(sleep_celebration_far_away_no_overflow);
+    RUN(tsf_entry_is_compact);
     RUN(tsf_estimate_without_and_with_drift);
     RUN(tsf_drift_measured_after_two_hours);
     RUN(tsf_drift_too_short_keeps_old_point);
     RUN(tsf_drift_implausible_or_restart_rejected);
+    RUN(tsf_same_router_by_counter);
+    RUN(tsf_remove_stored_duplicates);
+    RUN(tsf_beacon_channel_from_ds_element);
+    RUN(tsf_fallback_channel_order);
     RUN(ring_gap_is_counter_minutes);
     RUN(ring_overflow_keeps_newest);
     RUN(ring_time_jump_for_long_gap);

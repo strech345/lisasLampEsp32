@@ -70,6 +70,7 @@
     loadClockInfo();
     loadRdsStatus();
     loadRtcCrystalStatus();
+    resumeTune();
     // Beim Verlassen Intervall aufräumen
     return () => stopRdsPolling();
   });
@@ -573,6 +574,91 @@
     testBusy = false;
   }
 
+  // --- WLAN-Optimierung (Messhilfe; POST /trigger_wifi_tune, GET /get_wifi_tune, POST /clear_wifi_tune) ---
+  // Ein Lauf verbindet jede Kombination aus Sendeleistung und Bandbreite einmal; die Lampe summiert die Ergebnisse
+  // über alle Läufe (bis „Tabelle löschen“). Übernommen wird nichts: Der Benutzer wählt die Funkwerte selbst.
+  const RADIO_KEYS = ["staTxPower", "staBandwidth"];
+  let tuneBusy = false;
+  let tune = null;        // letzte Antwort von /get_wifi_tune
+  let tuneError = false;
+  let radioBusy = false;
+  $: dirtyRadio = $systemStore && systemStore.hasChanges(RADIO_KEYS);
+
+  // Bandbreite als Text: 0 = Treiber-Standard
+  function bwText(bw) {
+    return bw === 20 ? "HT20" : bw === 40 ? "HT40" : $t("set.wifi.tuneBwDefault");
+  }
+
+  // Sendeleistung in 0,25 dBm als dBm-Text
+  function txText(q) {
+    return (q / 4).toLocaleString(localeFor($lang), { maximumFractionDigits: 2 });
+  }
+
+  // Zeile entspricht den gespeicherten Funkwerten?
+  function isCurrentRadio(c) {
+    return Math.round(c.tx * 4) === $systemStore.staTxPower && c.bw === $systemStore.staBandwidth && !dirtyRadio;
+  }
+
+  // Fragt alle 2 s den Stand ab (höchstens 8 min). Bricht die Verbindung zum Hotspot ab (Kanalwechsel, geringe
+  // Sendeleistung), wird einfach weiter gefragt — die Lampe arbeitet allein weiter.
+  async function pollTune() {
+    tuneBusy = true;
+    const end = Date.now() + 480000;
+    while (Date.now() < end) {
+      await sleep(2000);
+      try {
+        tune = await getJson("/get_wifi_tune");
+      } catch (e) {
+        continue;
+      }
+      if (tune.status !== "running") break;
+    }
+    if (!tune || tune.status === "running") tuneError = true;
+    tuneBusy = false;
+  }
+
+  // Startet einen Messlauf
+  async function startTune() {
+    tuneError = false;
+    try {
+      await postJson("/trigger_wifi_tune");
+    } catch (e) {
+      tuneError = true;
+      return;
+    }
+    await pollTune();
+  }
+
+  // Beim Öffnen der Seite: gespeicherte Messwerte zeigen; läuft gerade ein Lauf (Seite neu geladen, Handy war
+  // getrennt), ihn weiter verfolgen
+  async function resumeTune() {
+    try {
+      tune = await getJson("/get_wifi_tune");
+      if (tune.status === "running") await pollTune();
+    } catch (e) {
+      // ältere Firmware oder offline: nichts anzeigen
+    }
+  }
+
+  // Löscht die gesammelten Messwerte (neuer Standort, von vorn beginnen)
+  async function clearTune() {
+    if (!confirm($t("set.wifi.tuneClearConfirm"))) return;
+    try {
+      await postJson("/clear_wifi_tune");
+      await sleep(300);
+      tune = await getJson("/get_wifi_tune");
+    } catch (e) {
+      showError($t("set.wifi.tuneClearFailed"), e);
+    }
+  }
+
+  // Auswahl der Funkwerte speichern (gelten ab dem nächsten Verbinden mit dem externen WLAN)
+  async function saveRadio() {
+    radioBusy = true;
+    if (await systemStore.post(RADIO_KEYS)) messageStore.show("success", $t("set.wifi.radioSaved"));
+    radioBusy = false;
+  }
+
   // --- Update über die Weboberfläche (POST /update, siehe src/ota.cpp) ---
   // Nur das Update-Paket (lisas-lamp-update.bin aus ./build.sh all): Firmware und Oberfläche aus demselben
   // Build in einem Upload. Einzelne Teile (?target=firmware|fs) gehen nur noch per curl zum Debuggen.
@@ -949,6 +1035,75 @@
             </div>
           </div>
 
+          <!-- WLAN-Optimierung: Funkwerte fürs externe WLAN wählen und speichern; Messläufe als Entscheidungshilfe
+               (Tabelle summiert über alle Läufe, löschbar), Empfehlung = beste Quote, dann schnellste, dann wenigste Leistung -->
+          <div class="group">
+            <div class="rubric">{$t("set.wifi.tuneTitle")}</div>
+            <div class="wrow">
+              <label for="staTxPower">{$t("set.wifi.radioTx")}</label>
+              <select id="staTxPower" value={$systemStore.staTxPower}
+                on:change={(e) => systemStore.updateField("staTxPower", Number(e.target.value))}>
+                {#each $limits.staTxLevels as q}
+                  <option value={q}>{txText(q)} dBm{q === 68 ? " (" + $t("set.wifi.tuneBwDefault") + ")" : ""}</option>
+                {/each}
+              </select>
+              <span></span>
+
+              <label for="staBandwidth">{$t("set.wifi.radioBw")}</label>
+              <select id="staBandwidth" value={$systemStore.staBandwidth}
+                on:change={(e) => systemStore.updateField("staBandwidth", Number(e.target.value))}>
+                <option value={0}>{bwText(0)}</option>
+                <option value={20}>HT20</option>
+                <option value={40}>HT40</option>
+              </select>
+              <CheckButton title={$t("set.wifi.radioSave")} dirty={dirtyRadio} busy={radioBusy}
+                disabled={radioBusy || !dirtyRadio} on:click={saveRadio} />
+            </div>
+            <div class="acc-actions">
+              <button class="btn-small btn-blue" type="button" disabled={tuneBusy || scanBusy || testBusy || !$systemStore.externalSSID}
+                on:click={startTune}>
+                {tuneBusy ? $t("set.wifi.tuneRunning", { step: tune ? tune.step : 0, total: tune ? tune.total : "…" }) : $t("set.wifi.tuneBtn")}
+              </button>
+              <button class="btn-small" type="button" disabled={tuneBusy || !tune || !tune.runs} on:click={clearTune}>
+                {$t("set.wifi.tuneClear")}
+              </button>
+            </div>
+            {#if tuneError}
+              <small class="test-result bad">{$t("set.wifi.tuneResult.error")}</small>
+            {:else if tune && tune.result === "no_network"}
+              <small class="test-result bad">{$t("set.wifi.tuneResult.no_network")}</small>
+            {/if}
+            {#if tune && tune.combos && tune.combos.length}
+              <details class="tsf-aps" open>
+                <summary>{$t("set.wifi.tuneTable", { n: tune.combos.length, runs: tune.runs })}</summary>
+                <div class="tsf-aps-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th class="num">{$t("set.wifi.tuneTx")}</th><th>{$t("set.wifi.tuneBw")}</th>
+                        <th class="num">{$t("set.wifi.tuneOk")}</th><th class="num">{$t("set.wifi.tuneMs")}</th>
+                        <th class="num">{$t("set.wifi.tuneRssi")}</th><th></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {#each tune.combos as c}
+                        <tr class:tune-best={c.best}>
+                          <td class="num">{txText(c.tx * 4)}</td>
+                          <td>{bwText(c.bw)}</td>
+                          <td class="num">{c.ok}/{c.tries}</td>
+                          <td class="num">{c.ok ? c.ms + " ms" : c.reason ? "#" + c.reason : "–"}</td>
+                          <td class="num">{c.rssi ? c.rssi + " dBm" : "–"}</td>
+                          <td>{[c.best ? $t("set.wifi.tuneBest") : "", isCurrentRadio(c) ? $t("set.wifi.tuneRef") : ""].filter(Boolean).join(", ")}</td>
+                        </tr>
+                      {/each}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            {/if}
+            <small class="nrow-hint">{$t("set.wifi.tuneHint")}</small>
+          </div>
+
           <small class="hint">{$t("set.wifi.hint")}</small>
         </form>
         </fieldset>
@@ -1021,8 +1176,8 @@
               {$t("set.clock.tsfStored", { n: tsfStatus.storedAps ?? 0, ntp: tsfStatus.storedNtpAps ?? 0, drift: tsfStatus.storedDriftAps ?? 0 })} ·
               {tsfStatus.lastSnapshotMs > 0 ? $t("set.clock.tsfSnapshotAt", { at: formatAt(tsfStatus.lastSnapshotMs) }) : $t("set.clock.tsfNoSnapshot")}
             </small>
-            <!-- Gespeicherte APs (aus dem Flash): Bezug (NTP oder abgeleitete Stufe), verwendeter Gang in ppm und
-                 pro Tag, letzte Gangmessungen. Eine Zeile je AP; reicht die Breite nicht, scrollt nur die Tabelle. -->
+            <!-- Gespeicherte Router (aus dem Flash): Kanal, Bezug (NTP oder abgeleitete Stufe), verwendeter Gang in ppm
+                 und pro Tag, letzte Gangmessungen. Eine Zeile je Router; reicht die Breite nicht, scrollt nur die Tabelle. -->
             {#if tsfStatus.aps && tsfStatus.aps.length}
               <details class="tsf-aps">
                 <summary>{$t("set.clock.tsfApsTitle", { n: tsfStatus.aps.length })}</summary>
@@ -1030,7 +1185,7 @@
                   <table>
                     <thead>
                       <tr>
-                        <th>AP</th><th>{$t("set.clock.tsfApsRef")}</th><th class="num">{$t("set.clock.tsfApsDrift")}</th>
+                        <th>Router</th><th class="num">{$t("set.clock.tsfApsCh")}</th><th>{$t("set.clock.tsfApsRef")}</th><th class="num">{$t("set.clock.tsfApsDrift")}</th>
                         <th class="num">{$t("set.clock.tsfApsDay")}</th><th>{$t("set.clock.tsfApsHist")}</th>
                       </tr>
                     </thead>
@@ -1038,6 +1193,7 @@
                       {#each tsfStatus.aps as ap}
                         <tr>
                           <td>{ap.id}</td>
+                          <td class="num">{ap.ch || "–"}</td>
                           <td>{ap.gen > 0 ? $t("set.clock.tsfApsGen", { g: ap.gen }) : "NTP"}</td>
                           <td class="num">{ap.drift !== undefined ? fmtPpb(ap.drift) : "–"}</td>
                           <td class="num">{ap.drift !== undefined ? fmtPerDay(ap.drift) : "–"}</td>
@@ -1384,6 +1540,10 @@
 
   .group > label:first-child {
     margin-top: 0;
+  }
+
+  .tune-best td {
+    font-weight: 600;
   }
 
   .warnings-section {

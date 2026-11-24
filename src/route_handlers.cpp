@@ -411,6 +411,29 @@ static void handleGetWifiTest(AsyncWebServerRequest* request, const String&) {
     request->send(200, "application/json", getWifiTestJson());
 }
 
+// POST /trigger_wifi_tune: Messlauf der WLAN-Optimierung mit dem gespeicherten Heimnetz starten (≈ 2–5 min);
+// Ergebnis über GET /get_wifi_tune. 409 = Suche/Test/Optimierung läuft schon
+static void handleTriggerWifiTune(AsyncWebServerRequest* request, const String&) {
+    if(!requestWifiTune()) {
+        sendError(request, 409, "WLAN ist gerade beschäftigt.");
+        return;
+    }
+    request->send(200, "application/json", "{\"status\":\"ok\"}");
+}
+
+static void handleGetWifiTune(AsyncWebServerRequest* request, const String&) {
+    request->send(200, "application/json", getWifiTuneJson());
+}
+
+// POST /clear_wifi_tune: gesammelte Messwerte der Optimierung löschen (neuer Standort); 409 = Lauf aktiv
+static void handleClearWifiTune(AsyncWebServerRequest* request, const String&) {
+    if(!requestWifiTuneClear()) {
+        sendError(request, 409, "Optimierung läuft gerade.");
+        return;
+    }
+    request->send(200, "application/json", "{\"status\":\"ok\"}");
+}
+
 // Live-Systemdaten (Heap, CPU, Flash, Temperatur, Hotspot-Geräte …); die Absender-IP markiert das eigene Gerät
 static void handleGetSystemInfo(AsyncWebServerRequest* request, const String&) {
     request->send(200, "application/json", getSystemInfoJson(request->client()->remoteIP()));
@@ -447,5 +470,8 @@ std::vector<Route> initRouteHandlers(GenericStateUpdateCallback stateCallback) {
             {"/get_wifi_scan", HTTP_GET, handleGetWifiScan},
             {"/test_wifi", HTTP_POST, handleTestWifi},
             {"/get_wifi_test", HTTP_GET, handleGetWifiTest},
+            {"/trigger_wifi_tune", HTTP_POST, handleTriggerWifiTune},
+            {"/get_wifi_tune", HTTP_GET, handleGetWifiTune},
+            {"/clear_wifi_tune", HTTP_POST, handleClearWifiTune},
             {"/factory_reset", HTTP_POST, handleFactoryReset}};
 }

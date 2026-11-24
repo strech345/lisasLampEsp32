@@ -81,6 +81,12 @@ bool evKnown(uint8_t type) {
     case Ev::WIFI_TEST_NOT_FOUND:
     case Ev::WIFI_TEST_FAILED:
     case Ev::WIFI_TEST_TIMEOUT:
+    case Ev::WIFI_TUNE_STARTED:
+    case Ev::WIFI_TUNE_CHANGED:
+    case Ev::WIFI_TUNE_KEPT:
+    case Ev::WIFI_TUNE_FAILED:
+    case Ev::WIFI_TUNE_DONE:
+    case Ev::WIFI_TUNE_CLEARED:
     case Ev::NTP_STALE:
     case Ev::NTP_SYNC_TRIGGERED_WEB:
     case Ev::NTP_SYNC_OK:

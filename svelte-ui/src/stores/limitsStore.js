@@ -18,6 +18,8 @@ export const limits = writable({
   rdsMax: 1440,
   ntpServerMax: 63,
   staRetriesMax: 10,
+  // Sendeleistungen des WLAN-Treibers in 0,25 dBm (Auswahl „Sendeleistung“)
+  staTxLevels: [8, 20, 28, 34, 44, 52, 60, 68, 74, 76, 78, 80, 82, 84],
   ntpServerCount: 3,
   // Standardwerte (nach dem Zurücksetzen), werden bei den Feldern angezeigt
   defaults: {

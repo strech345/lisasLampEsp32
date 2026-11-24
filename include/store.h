@@ -41,6 +41,10 @@ void saveCrashText(const char* text);
 void loadCrashText(char* buf, size_t len);
 
 bool saveTsfEntries(const TsfEntry* entries, uint8_t count);
+
+// Messwerte der WLAN-Optimierung (NVS-Schlüssel "wifiTune1"): summiert über alle Läufe bis zum Löschen
+bool saveWifiTuneStats(const WifiTuneStats& stats);
+void loadWifiTuneStats(WifiTuneStats& stats);
 uint8_t loadTsfEntries(TsfEntry* entries, uint8_t maxCount);
 
 #endif // STORE_H

@@ -2,6 +2,15 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **Einstellungen → WLAN → Funkwerte und Verbindung optimieren:** Sendeleistung (2–21 dBm) und Bandbreite fürs
+  externe WLAN selbst wählbar. Ein Messlauf probiert alle Kombinationen durch; die Tabelle summiert alle Läufe,
+  markiert eine Empfehlung und lässt sich nach einem Standortwechsel löschen. Übernommen wird nichts
+  automatisch. Das Update setzt die Systemeinstellungen einmalig zurück (neue Felder).
+- **TSF-Uhrzeit:** sucht die Router jetzt auf mehreren Kanälen (Snapshot: alle, Fallback: zuerst die
+  Kanäle der gespeicherten Router), solange kein Gerät am Hotspot hängt — vorher lauschte sie nur auf dem
+  Hotspot-Kanal, der absichtlich wenig belegt ist, und fand oft zu wenige Router. Mehrere WLANs eines
+  Routers zählen einmal; Liste 24 statt 16 Router, neue erst ab −85 dBm; Tabelle zeigt den Kanal. Das
+  Update verwirft die gespeicherten TSF-Bezüge einmalig (neuer Aufbau nach dem nächsten NTP-Abgleich).
 - **Einstellungen → WLAN:** Checkboxen „Passwort entfernen“ entfallen — leeres Passwortfeld = kein
   Passwort. Neue Icon-Knöpfe: **Lupe** sucht WLANs in der Nähe (Auswahlliste), **gestrichelter Haken** testet die
   Verbindung mit den eingegebenen Daten (erfolgreich / Passwort falsch / Netz nicht gefunden).

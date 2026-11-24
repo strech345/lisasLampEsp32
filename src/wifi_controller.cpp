@@ -113,6 +113,28 @@ static void dropStaAfterFail();
 static void syncFailed(Ev ev, const char* text);
 
 // Verbindet mit dem externen WLAN an Index idx; fällt auf primäres zurück wenn kein Fallback konfiguriert
+// Bandbreite der STA-Schnittstelle, wie der Treiber sie von sich aus nutzt (beim ersten applyStaRadio gelesen)
+static wifi_bandwidth_t s_staDriverBw = (wifi_bandwidth_t)0;
+
+// Funkparameter fürs Heimnetz setzen (vor WiFi.begin, STA nicht verbunden): Sendeleistung in 0,25 dBm
+// (wirkt aufs ganze Funkteil, also auch auf einen laufenden Hotspot) und Bandbreite (0 = Treiber-Standard,
+// 20 = HT20, 40 = HT40). Ohne gesetzte Sendeleistung scheiterte die Anmeldung mit Grund 2 (AUTH_EXPIRE).
+static void applyStaRadio(int8_t txPower, uint8_t bandwidth) {
+    if(s_staDriverBw == 0 && esp_wifi_get_bandwidth(WIFI_IF_STA, &s_staDriverBw) != ESP_OK)
+        s_staDriverBw = (wifi_bandwidth_t)0;
+    WiFi.setTxPower((wifi_power_t)txPower);
+    wifi_bandwidth_t bw = bandwidth == 40 ? WIFI_BW_HT40 : bandwidth == 20 ? WIFI_BW_HT20 : s_staDriverBw;
+    if(bw != 0)
+        esp_wifi_set_bandwidth(WIFI_IF_STA, bw);
+}
+
+// Läuft nur noch der Hotspot (Heimnetz aus), wieder dessen Sendeleistung einstellen: applyStaRadio() setzt
+// die Leistung fürs ganze Funkteil, also auch für den Hotspot
+static void restoreApTxPower() {
+    if(WiFi.getMode() == WIFI_MODE_AP)
+        WiFi.setTxPower(WIFI_TX_POWER);
+}
+
 static void beginSta(uint8_t idx) {
     bool useFallback = (idx == 1 && strlen(g_systemSettings->externalSSID2) > 0);
     const char* ssid = useFallback ? g_systemSettings->externalSSID2 : g_systemSettings->externalSSID;
@@ -122,7 +144,7 @@ static void beginSta(uint8_t idx) {
     s_staStartMs = millis();
     logEventf(useFallback ? Ev::STA_CONNECT_FALLBACK : Ev::STA_CONNECT, "STA connect%s: %s",
               useFallback ? " (fallback)" : "", ssid); // SSID nur seriell
-    WiFi.setTxPower(WIFI_TX_POWER); // nach WiFi.mode(): sonst Standardleistung → Anmeldung scheitert
+    applyStaRadio(g_systemSettings->staTxPower, g_systemSettings->staBandwidth); // nach WiFi.mode()
     WiFi.begin(ssid, pw);
 }
 
@@ -299,6 +321,7 @@ static void staOff(Ev ev, const char* text) {
     logEventf(ev, "%s", text);
     g_wifiTracker->staConfigValid = false;
     WiFi.mode(mode == WIFI_MODE_APSTA ? WIFI_MODE_AP : WIFI_MODE_NULL);
+    restoreApTxPower();
 }
 
 // Automatisches Abschalten — Hotspot und Heimnetz getrennt, jeder Modus nach eigenen Regeln:
@@ -312,7 +335,9 @@ void checkWifiStop() {
 
     // --- Hotspot ---
     unsigned long apTimeoutMs = (unsigned long)g_systemSettings->apTimeoutMin * 60UL * 1000UL;
-    if(!apOn || apTimeoutMs == 0 || hasWifiClients()) {
+    // Während Suche/Test/Optimierung nie: das Gerät, das sie gestartet hat, kann dabei kurz getrennt sein
+    // (Hotspot folgt dem Kanal des Heimnetzes) und holt das Ergebnis danach ab
+    if(!apOn || apTimeoutMs == 0 || hasWifiClients() || s_toolActive) {
         s_wifiStopTimerMs = millis();
     } else if(isTimeForAction(&s_wifiStopTimerMs, STOP_WIFI_AFTER_MS)) {
         apOff(Ev::HOTSPOT_OFF_NO_CLIENT, "Hotspot off: no client");
@@ -323,7 +348,7 @@ void checkWifiStop() {
     // Upload alle 64 KB). Andersherum könnte er zwischen beiden Lesezugriffen neuer als „jetzt“ werden — die
     // Differenz liefe unter 0, als unsigned riesig, und der Hotspot ginge mitten im Upload aus.
     unsigned long lastActivityMs = s_lastWebActivityMs;
-    if(apOn && apTimeoutMs > 0 && millis() - lastActivityMs >= apTimeoutMs) {
+    if(apOn && apTimeoutMs > 0 && !s_toolActive && millis() - lastActivityMs >= apTimeoutMs) {
         apOff(Ev::HOTSPOT_OFF_IDLE, "Hotspot off: idle timeout");
     }
 
@@ -618,8 +643,9 @@ static void handleStaDisconnected(uint8_t reason) {
     // Während (und kurz nach) Suche/Test gehören Trennungen zum Test, nicht zur normalen Verbindung
     if(s_toolActive || (long)(millis() - s_toolQuietUntilMs) < 0)
         return;
-    // Gescheiterter Versuch wird schon abgewickelt (TSF lauscht, danach Heimnetz aus)
-    if(s_syncFailPending)
+    // Gescheiterter Versuch wird schon abgewickelt (TSF lauscht, danach Heimnetz aus) bzw. nach NTP bewusst
+    // getrennt (TSF-Snapshot über mehrere Kanäle, danach Heimnetz aus): kein Neuverbinden
+    if(s_syncFailPending || s_dropStaPending)
         return;
     // Kein Telemetrie-Update nötig: der NTP-Status hängt nicht mehr an der Verbindung
     logEventf(Ev::STA_DISCONNECTED, "STA disconnected: reason %u", (unsigned)reason); // Grund nur seriell
@@ -671,7 +697,7 @@ static void dropStaAfterFail() {
 }
 
 // Trennt nach dem NTP-Abgleich die Heimnetz-Verbindung: APSTA → nur Hotspot, STA-only → WLAN aus.
-// Wartet, bis der TSF-Snapshot (2 s Beacon-Erfassung auf dem aktuellen Kanal) und eine WLAN-Suche/-Test
+// Wartet, bis der TSF-Snapshot (Beacon-Erfassung, mit Kanalwechsel ≈ 4 s) und eine WLAN-Suche/-Test
 // fertig sind, damit diesen nicht das Funkteil weggeschaltet wird.
 static void dropStaAfterSync() {
     if(!s_dropStaPending || s_toolActive || isTsfCaptureBusy())
@@ -726,8 +752,16 @@ static void processWifiEvents() {
             s_lastSyncOk = true; // nächster Abgleich nach syncIntervalMin
             noteClockSync(CLOCK_SYNC_NTP, CLOCK_BASE_ERR_NTP_MS); // Systemmonitor + Zeit im NVS sichern, Fehlerzähler auf 0
             g_wifiTracker->lastSucceededTestTime = millis();
+            // Während Suche/Test/Optimierung (SNTP kann über deren Verbindung antworten): kein TSF-Snapshot und
+            // kein Trennen — das Werkzeug stellt den Zustand danach selbst wieder her (endTool)
+            if(s_toolActive)
+                break;
             onNtpSynced();
             s_dropStaPending = true; // Heimnetz nach dem TSF-Snapshot trennen (dropStaAfterSync)
+            // Für den Snapshot gleich trennen (Funkteil bleibt an): verbunden darf die Erfassung den Kanal
+            // nicht wechseln und hörte nur die Router auf dem Kanal des Heimnetzes
+            if(isTsfCaptureBusy())
+                WiFi.disconnect(false);
             break;
         }
     }
@@ -794,16 +828,116 @@ static char s_testPw[64];
 static uint8_t s_testSlot = 1;          // 1 = externes WLAN, 2 = Fallback (für die Maske "******")
 static const char* s_testResult = "none"; // ok | wrong_password | not_found | timeout | failed
 
+// WLAN-Optimierung (Messhilfe): je Lauf jede Kombination aus Sendeleistung (STA_TX_LEVELS) und Bandbreite
+// (HT20, HT40) einmal verbinden; die Ergebnisse werden über alle Läufe summiert und im NVS gesichert, bis der
+// Benutzer sie löscht (z. B. nach einem Standortwechsel). Übernommen wird nichts — die Werte wählt der Benutzer.
+#define TUNE_ATTEMPT_TIMEOUT_MS 10000 // je Versuch bis zur IP-Adresse
+#define TUNE_PAUSE_MS 500             // Pause nach dem Trennen, bevor der nächste Versuch beginnt
+static const uint8_t TUNE_BW[WIFI_TUNE_BW_COUNT] = {20, 40};
+
+static ToolState s_tuneState = TOOL_IDLE;
+static WifiTuneStats s_tuneStats;         // summierte Messwerte (geladen beim ersten Zugriff)
+static bool s_tuneLoaded = false;
+static volatile bool s_tuneClearRequested = false; // Auftrag „Tabelle löschen“ (aus dem Webserver-Task)
+static uint8_t s_tuneIdx = 0, s_tuneStep = 0;
+static bool s_tuneConnecting = false;     // false = Pause vor dem Versuch, true = Versuch läuft
+static unsigned long s_tunePhaseMs = 0;
+static const char* s_tuneResult = "none"; // done | no_network
+
 static unsigned long s_toolStartMs = 0;
 static wifi_mode_t s_modeBeforeTool = WIFI_MODE_NULL;
 static bool s_staWasConnected = false;
 static bool s_scanNeedsReconnect = false; // Heimnetz-Aufbau wurde für den Scan angehalten
 
-// Auftrag: WLAN-Suche. false = gerade beschäftigt (Suche oder Test läuft)
+// Läuft gerade Suche, Test oder Optimierung (oder ist beauftragt)? Nur unter s_toolMutex aufrufen.
+static bool toolsBusy() {
+    return s_scanState == TOOL_REQUESTED || s_scanState == TOOL_RUNNING || s_testState == TOOL_REQUESTED
+           || s_testState == TOOL_RUNNING || s_tuneState == TOOL_REQUESTED || s_tuneState == TOOL_RUNNING;
+}
+
+// Auftrag: WLAN-Optimierung mit dem gespeicherten Heimnetz. false = beschäftigt
+bool requestWifiTune() {
+    xSemaphoreTake(s_toolMutex, portMAX_DELAY);
+    bool busy = toolsBusy();
+    if(!busy) {
+        s_tuneResult = "none";
+        s_tuneStep = 0;
+        s_tuneState = TOOL_REQUESTED;
+    }
+    xSemaphoreGive(s_toolMutex);
+    return !busy;
+}
+
+// Auftrag: gesammelte Messwerte löschen (neuer Standort). false = Optimierung läuft gerade
+bool requestWifiTuneClear() {
+    xSemaphoreTake(s_toolMutex, portMAX_DELAY);
+    bool busy = s_tuneState == TOOL_REQUESTED || s_tuneState == TOOL_RUNNING;
+    if(!busy)
+        s_tuneClearRequested = true;
+    xSemaphoreGive(s_toolMutex);
+    return !busy;
+}
+
+// Kennzahl einer Kombination fürs Sortieren: Erfolgsquote, dann Zeit bis zur IP, dann weniger Leistung
+static bool tuneBetter(const WifiTuneStat& a, int txA, const WifiTuneStat& b, int txB) {
+    // Quote a.ok/a.tries gegen b.ok/b.tries ohne Division vergleichen
+    const uint32_t qa = (uint32_t)a.ok * b.tries, qb = (uint32_t)b.ok * a.tries;
+    if(qa != qb)
+        return qa > qb;
+    if(a.ok == 0)
+        return false;
+    const uint32_t ma = a.msSum / a.ok, mb = b.msSum / b.ok;
+    if(ma != mb)
+        return ma < mb;
+    return txA < txB;
+}
+
+// {"status":"idle|running|done","result":"none|done|no_network","step","total","runs",
+//  "combos":[{"tx" (dBm),"bw" (20|40),"ok","tries","ms" (Mittel bis zur IP, 0 = nie),"rssi" (Mittel, 0 = nie),
+//  "reason" (letzter Fehlergrund),"best" (Empfehlung: beste Quote, dann schnellste, dann wenigste Leistung)}]}
+// Nur Kombinationen mit mindestens einem Versuch. Messwerte werden erst im Hauptthread geladen (initWifiTune…).
+String getWifiTuneJson() {
+    JsonDocument doc;
+    xSemaphoreTake(s_toolMutex, portMAX_DELAY);
+    doc["status"] = s_tuneState == TOOL_DONE ? "done" : s_tuneState == TOOL_IDLE ? "idle" : "running";
+    doc["result"] = s_tuneResult;
+    doc["step"] = s_tuneStep;
+    doc["total"] = WIFI_TUNE_COMBOS;
+    doc["runs"] = s_tuneStats.runs;
+    int best = -1;
+    for(int i = 0; i < WIFI_TUNE_COMBOS; i++) {
+        const WifiTuneStat& c = s_tuneStats.c[i];
+        if(c.ok == 0)
+            continue;
+        if(best < 0 || tuneBetter(c, STA_TX_LEVELS[i / WIFI_TUNE_BW_COUNT], s_tuneStats.c[best],
+                                  STA_TX_LEVELS[best / WIFI_TUNE_BW_COUNT]))
+            best = i;
+    }
+    JsonArray arr = doc["combos"].to<JsonArray>();
+    for(int i = 0; i < WIFI_TUNE_COMBOS; i++) {
+        const WifiTuneStat& c = s_tuneStats.c[i];
+        if(c.tries == 0)
+            continue;
+        JsonObject o = arr.add<JsonObject>();
+        o["tx"] = STA_TX_LEVELS[i / WIFI_TUNE_BW_COUNT] / 4.0f;
+        o["bw"] = TUNE_BW[i % WIFI_TUNE_BW_COUNT];
+        o["ok"] = c.ok;
+        o["tries"] = c.tries;
+        o["ms"] = c.ok ? c.msSum / c.ok : 0;
+        o["rssi"] = c.ok ? (int)(c.rssiSum / (int32_t)c.ok) : 0;
+        o["reason"] = c.lastReason;
+        o["best"] = i == best;
+    }
+    xSemaphoreGive(s_toolMutex);
+    String out;
+    serializeJson(doc, out);
+    return out;
+}
+
+// Auftrag: WLAN-Suche. false = gerade beschäftigt (Suche, Test oder Optimierung läuft)
 bool requestWifiScan() {
     xSemaphoreTake(s_toolMutex, portMAX_DELAY);
-    bool busy = s_scanState == TOOL_REQUESTED || s_scanState == TOOL_RUNNING || s_testState == TOOL_REQUESTED
-                || s_testState == TOOL_RUNNING;
+    bool busy = toolsBusy();
     if(!busy)
         s_scanState = TOOL_REQUESTED;
     xSemaphoreGive(s_toolMutex);
@@ -814,8 +948,7 @@ bool requestWifiScan() {
 // false = gerade beschäftigt
 bool requestWifiTest(uint8_t slot, const char* ssid, const char* password) {
     xSemaphoreTake(s_toolMutex, portMAX_DELAY);
-    bool busy = s_scanState == TOOL_REQUESTED || s_scanState == TOOL_RUNNING || s_testState == TOOL_REQUESTED
-                || s_testState == TOOL_RUNNING;
+    bool busy = toolsBusy();
     if(!busy) {
         strlcpy(s_testSsid, ssid, sizeof(s_testSsid));
         strlcpy(s_testPw, password, sizeof(s_testPw));
@@ -886,6 +1019,7 @@ static void endTool(bool staTouched) {
         s_retryCount = 0;
         beginSta(s_staIdx); // gespeichertes Netz wieder verbinden (GOT_IP setzt den Status)
     }
+    restoreApTxPower(); // falls das Heimnetz jetzt aus ist
     s_toolQuietUntilMs = millis() + 1500;
     s_toolActive = false;
 }
@@ -966,6 +1100,119 @@ static void finishTest(const char* result) {
     logEventf(ev, "WiFi test: %s", result);
 }
 
+// Lauf beenden: Messwerte sichern, Heimnetz-Zustand wiederherstellen. Übernommen wird nichts.
+static void finishTune() {
+    WiFi.disconnect(false);
+    xSemaphoreTake(s_toolMutex, portMAX_DELAY);
+    s_tuneStats.runs++;
+    xSemaphoreGive(s_toolMutex);
+    saveWifiTuneStats(s_tuneStats);
+    endTool(true); // Heimnetz ggf. mit den gewählten Werten wieder verbinden
+    xSemaphoreTake(s_toolMutex, portMAX_DELAY);
+    s_tuneResult = "done";
+    s_tuneState = TOOL_DONE;
+    xSemaphoreGive(s_toolMutex);
+    logEventf(Ev::WIFI_TUNE_DONE, "WiFi tune done, run %u", (unsigned)s_tuneStats.runs);
+}
+
+// Nächster Versuch: jede Kombination einmal je Lauf
+static void tuneNext() {
+    WiFi.disconnect(false);
+    s_tuneConnecting = false;
+    s_tunePhaseMs = millis();
+    xSemaphoreTake(s_toolMutex, portMAX_DELAY);
+    s_tuneStep++;
+    xSemaphoreGive(s_toolMutex);
+    if(++s_tuneIdx >= WIFI_TUNE_COMBOS)
+        finishTune();
+}
+
+// WLAN-Optimierung schrittweise (blockiert nie): je Versuch Funkparameter setzen, verbinden, auf die IP-Adresse
+// warten (höchstens TUNE_ATTEMPT_TIMEOUT_MS), Zeit und Signal aufsummieren, trennen. Anmeldefehler (202/15) brechen
+// nicht ab: bei schwachem Funk kommen sie trotz richtigem Passwort vor (gemessen).
+static void tuneLoop() {
+    if(!s_tuneLoaded) {
+        WifiTuneStats st;
+        loadWifiTuneStats(st);
+        xSemaphoreTake(s_toolMutex, portMAX_DELAY);
+        s_tuneStats = st;
+        xSemaphoreGive(s_toolMutex);
+        s_tuneLoaded = true;
+    }
+    if(s_tuneClearRequested) {
+        xSemaphoreTake(s_toolMutex, portMAX_DELAY);
+        memset(&s_tuneStats, 0, sizeof(s_tuneStats));
+        s_tuneResult = "none";
+        s_tuneStep = 0;
+        if(s_tuneState == TOOL_DONE)
+            s_tuneState = TOOL_IDLE;
+        s_tuneClearRequested = false;
+        xSemaphoreGive(s_toolMutex);
+        saveWifiTuneStats(s_tuneStats);
+        logEventf(Ev::WIFI_TUNE_CLEARED, "WiFi tune cleared");
+    }
+    if(s_tuneState == TOOL_REQUESTED) {
+        if(isTsfCaptureBusy())
+            return; // Beacon-Erfassung erst fertig werden lassen (sie stellt den Kanal um)
+        if(g_systemSettings->externalSSID[0] == '\0') {
+            xSemaphoreTake(s_toolMutex, portMAX_DELAY);
+            s_tuneResult = "no_network";
+            s_tuneState = TOOL_DONE;
+            xSemaphoreGive(s_toolMutex);
+            logEventf(Ev::WIFI_TUNE_FAILED, "WiFi tune failed: no_network");
+            return;
+        }
+        beginTool();
+        WiFi.disconnect(false);
+        s_tuneIdx = 0;
+        s_tuneConnecting = false;
+        s_tunePhaseMs = millis();
+        xSemaphoreTake(s_toolMutex, portMAX_DELAY);
+        s_tuneStep = 0;
+        s_tuneState = TOOL_RUNNING;
+        xSemaphoreGive(s_toolMutex);
+        logEventf(Ev::WIFI_TUNE_STARTED, "WiFi tune started: %u combos", (unsigned)WIFI_TUNE_COMBOS);
+        return;
+    }
+    if(s_tuneState != TOOL_RUNNING)
+        return;
+
+    const int8_t tx = STA_TX_LEVELS[s_tuneIdx / WIFI_TUNE_BW_COUNT];
+    const uint8_t bw = TUNE_BW[s_tuneIdx % WIFI_TUNE_BW_COUNT];
+    WifiTuneStat& c = s_tuneStats.c[s_tuneIdx];
+    if(!s_tuneConnecting) {
+        if(millis() - s_tunePhaseMs < TUNE_PAUSE_MS)
+            return;
+        applyStaRadio(tx, bw);
+        s_lastDisconnectReason = 0;
+        WiFi.begin(g_systemSettings->externalSSID, g_systemSettings->externalPW[0] ? g_systemSettings->externalPW : nullptr);
+        s_tuneConnecting = true;
+        s_tunePhaseMs = millis();
+        return;
+    }
+
+    const unsigned long elapsed = millis() - s_tunePhaseMs;
+    const uint8_t reason = s_lastDisconnectReason;
+    if(WiFi.status() == WL_CONNECTED && (uint32_t)WiFi.localIP() != 0) {
+        const int rssi = WiFi.RSSI();
+        xSemaphoreTake(s_toolMutex, portMAX_DELAY);
+        c.ok++;
+        c.tries++;
+        c.msSum += elapsed;
+        c.rssiSum += rssi;
+        xSemaphoreGive(s_toolMutex);
+        serialPrintf("WiFi tune: %.2f dBm bw %u ok %lu ms rssi %d", tx / 4.0, (unsigned)bw, elapsed, rssi);
+        tuneNext();
+    } else if(elapsed >= TUNE_ATTEMPT_TIMEOUT_MS) {
+        xSemaphoreTake(s_toolMutex, portMAX_DELAY);
+        c.tries++;
+        c.lastReason = reason;
+        xSemaphoreGive(s_toolMutex);
+        serialPrintf("WiFi tune: %.2f dBm bw %u failed reason %u", tx / 4.0, (unsigned)bw, (unsigned)reason);
+        tuneNext();
+    }
+}
+
 // Hauptthread: führt Suche und Test schrittweise aus (blockiert nie)
 static void wifiToolsLoop() {
     // --- Suche ---
@@ -1012,7 +1259,7 @@ static void wifiToolsLoop() {
             pw = s_testSlot == 2 ? g_systemSettings->externalPW2 : g_systemSettings->externalPW;
         WiFi.disconnect(false);
         s_lastDisconnectReason = 0;
-        WiFi.setTxPower(WIFI_TX_POWER);
+        applyStaRadio(g_systemSettings->staTxPower, g_systemSettings->staBandwidth);
         WiFi.begin(s_testSsid, pw[0] ? pw : nullptr);
         s_toolStartMs = millis();
         xSemaphoreTake(s_toolMutex, portMAX_DELAY);
@@ -1034,4 +1281,6 @@ static void wifiToolsLoop() {
             finishTest(reason == WIFI_REASON_NO_AP_FOUND ? "not_found" : (reason ? "failed" : "timeout"));
         }
     }
+
+    tuneLoop();
 }
