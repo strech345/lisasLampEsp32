@@ -36,7 +36,10 @@ Hotspot aus (Laufzeit, „kein Gerät“, Drehknopf), geht das Heimnetz mit aus 
 - **Abgleich nebenbei:** Jede Verbindung mit dem Heimnetz fragt NTP (`GOT_IP`). Beim Heimnetz-Zugang bleibt
   die Verbindung danach bestehen; der TSF-Snapshot lauscht dann nur auf dem aktuellen Kanal. Antwortet NTP
   nicht, zählt der Abgleich als gescheitert (TSF-Fallback), die Verbindung bleibt trotzdem.
-- **Verbindung weg oder Aufbau gescheitert:** `homeRetryLoop()` versucht es erneut, solange der Hotspot läuft:
+- **Verbindung weg oder Aufbau gescheitert:** Die Heimnetz-Schnittstelle wird ganz abgeschaltet (APSTA → AP),
+  der Hotspot läuft allein weiter. Eingeschaltet, aber unverbunden störte sie die Anmeldung am Hotspot
+  (gemessen 24.11.2026 mit unerreichbarem Heimnetz: 5 von 8 Einwahlen, ohne Schnittstelle 12 von 12).
+  `homeRetryLoop()` schaltet sie für jeden neuen Versuch wieder dazu, solange der Hotspot läuft:
   nach einem Verlust nach 1 min, nach gescheiterten Versuchen in Folge nach 1, 2, 5, dann alle 10 min
   (`HOME_RETRY_MIN`). Hängt ein Gerät am Hotspot oder hing es in den letzten 30 s (`HOME_IDLE_MS`, z. B. Handy
   wählt sich gerade neu ein), gibt es keinen neuen Versuch — jeder sucht einige Sekunden

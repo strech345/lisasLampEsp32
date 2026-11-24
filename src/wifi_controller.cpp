@@ -831,7 +831,10 @@ static void handleStaDisconnected(uint8_t reason) {
         g_wifiTracker->staConfigValid = false;
         s_retryCount = 0;
         s_homeRetryMs = millis();
-        WiFi.disconnect(false); // nicht selbst neu verbinden lassen
+        // Heimnetz-Schnittstelle ganz aus (nicht nur trennen), bis homeRetryLoop() es erneut versucht —
+        // unverbunden, aber eingeschaltet störte sie die Anmeldung am Hotspot
+        WiFi.mode(curMode == WIFI_MODE_APSTA ? WIFI_MODE_AP : WIFI_MODE_NULL);
+        restoreApTxPower();
         return;
     }
     // Kein Telemetrie-Update nötig: der NTP-Status hängt nicht mehr an der Verbindung
@@ -888,8 +891,10 @@ static void dropStaAfterFail() {
         s_homeRetryMs = millis();
         if(s_homeFails < 255)
             s_homeFails++;
-        return;
     }
+    // Auch beim Heimnetz-Zugang ganz abschalten: Eine eingeschaltete, aber unverbundene Heimnetz-Schnittstelle
+    // störte die Anmeldung am Hotspot (gemessen: 5 von 8 Einwahlen statt 8 von 8). homeRetryLoop() schaltet sie
+    // für den nächsten Versuch wieder dazu.
     staOff(Ev::STA_OFF_AFTER_FAILED_SYNC, "STA off after failed sync");
 }
 

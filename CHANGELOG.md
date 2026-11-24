@@ -13,6 +13,9 @@
 - **Tests ohne Internet:** Der Test-Adapter (esp-testrig) beantwortet NTP im Testnetz mit der Uhrzeit des PCs;
   die Heimnetz-Tests prüfen damit den NTP-Abgleich (auch eine falsch gehende Uhr), und die Uhr-/Wecker-Tests
   stellen die Uhr vorher selbst, statt übersprungen zu werden. Befehlszeile: `time`.
+- **Hotspot bei unerreichbarem Heimnetz:** Nach einem gescheiterten Heimnetz-Versuch schaltet die Lampe die
+  Heimnetz-Schnittstelle bis zum nächsten Versuch ganz ab — vorher scheiterten Einwahlen in den Hotspot
+  (Handy kam nicht drauf, gemessen 5 von 8; jetzt 12 von 12).
 - **Heimnetz-Zugang:** Neuversuche gestaffelt (1, 2, 5, dann alle 10 min) und nie, solange ein Gerät am
   Hotspot hängt — jeder Versuch stört den Hotspot einige Sekunden.
 - **WLAN-Test:** Ein unbekanntes Netz meldet wieder „nicht gefunden“ statt „fehlgeschlagen“ (der Grund des
