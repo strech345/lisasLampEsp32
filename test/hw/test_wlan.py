@@ -50,7 +50,16 @@ class WlanTest(LampTest):
         """Einwählen und warten, bis /ping antwortet → (Sekunden Einwahl, Sekunden bis Web).
         Bricht ab, sobald eine Obergrenze überschritten ist."""
         t0 = time.monotonic()
-        joined = self.rig.wifi_join(PROFILE, timeout=JOIN_MAX_S + 6)
+        try:
+            joined = self.rig.wifi_join(PROFILE, timeout=JOIN_MAX_S + 6)
+        except RigError as e:
+            # Gelegentlich findet der Adapter den Hotspot kurz nach dem Abmelden nicht (status=1, Grund 201),
+            # obwohl die Lampe nichts tut (gesehen 24.11.2026) — einmal wiederholen, ab dort messen
+            if "status=1" not in str(e):
+                raise
+            print("\n    Einwahl wiederholt (Hotspot nicht gefunden)", file=sys.stderr)
+            t0 = time.monotonic()
+            joined = self.rig.wifi_join(PROFILE, timeout=JOIN_MAX_S + 6)
         join_s = time.monotonic() - t0
         self.assertTrue(joined.get("ip", "").startswith("4.3.2."), joined)
         self.assertLessEqual(join_s, JOIN_MAX_S, f"Einwahl dauerte {join_s:.1f} s (erlaubt {JOIN_MAX_S} s)")
