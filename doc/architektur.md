@@ -20,6 +20,7 @@ _Stand: November 2026_
 | `src/sleep_manager.cpp` | Deep Sleep: Bedingungen, Aufwachzeit inkl. Uhrabweichung, Wakeup-Pins |
 | `src/wifi_controller.cpp` | WLAN AP/STA/APSTA, Auto-Start/-Stopp, Kanalwahl, NTP, Wiederverbinden |
 | `src/captive_portal.cpp` | Webserver-/DNS-Setup, Captive-Portal-URLs, Zugriffsprüfung (Hotspot/Token), POST-Prüfung (JSON, Origin, Größe) |
+| `src/serial_console.cpp` | Serielle Befehlszeile über UART0 (Debuggen, Hardware-Tests mit dem Test-Adapter): `get`, `set {json}`, `net`, `ap on\|off`, `sync`, `scan`, `test`, `tune`, `restart` — siehe [testrig.md](testrig.md#befehlszeile-der-lampe-über-rx) |
 | `src/auth.cpp` | Anmeldung im Heimnetz: Token (NVS `authTok1`, neu bei geändertem Hotspot-Passwort), `requestAuthorized()`, `/login` mit Sperre nach Fehlversuchen; Logik in `lib/lamp_logic/src/auth_logic.cpp` |
 | `src/route_handlers.cpp` | HTTP-API (siehe unten) |
 | `src/json_utils.cpp` | JSON ↔ Strukturen inkl. Wertebereichsprüfung |

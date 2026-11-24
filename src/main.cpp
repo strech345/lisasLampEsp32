@@ -32,6 +32,7 @@
 #include "web_commands.h"
 #include "wifi_controller.h"
 #include "auth.h"
+#include "serial_console.h"
 
 // Taktzeit der Hauptschleife in ms (Tick-Rate 1000 Hz): genug für LED-Animationen (≈ 10–20 ms je Bild),
 // Drehknopf läuft über Interrupts
@@ -148,6 +149,7 @@ void setup() {
 void loop() {
     // --- Aufträge vom Webserver abarbeiten (hier im Arduino-Task, nicht im async_tcp-Task) ---
     processWebCommands();
+    serialConsoleLoop(); // Befehle über UART0 (Debuggen, Hardware-Tests), siehe serial_console.h
     otaLoop(); // neue Firmware nach stabiler Phase bestätigen (sonst Rückfall beim nächsten Start)
 
     // --- Hardware-Eingaben und Verbindungen ---

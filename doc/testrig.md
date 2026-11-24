@@ -78,6 +78,32 @@ rig log -n 200              # die letzten 200 Einträge (Log, Ereignisse, Befehl
 - Über den USB-Port der Lampe selbst läuft weiterhin das Aufspielen (`./deploy.sh`) – der Adapter
   braucht dafür nicht abgesteckt zu werden.
 
+## Befehlszeile der Lampe über RX
+
+Ist zusätzlich **C6 GPIO19 → C3 GPIO20 (RX)** verbunden, lässt sich die Lampe über ihre serielle
+Befehlszeile (`src/serial_console.cpp`) steuern — auch wenn Hotspot und Heimnetz nicht erreichbar sind:
+Einstellungen lesen und setzen, Hotspot ein/aus, WLAN-Suche, -Test und -Optimierung starten und die
+Ergebnisse holen. `scripts/lampe-cmd` schickt einen Befehl und gibt die Antwort aus:
+
+```bash
+scripts/lampe-cmd help                          # Befehlsliste
+scripts/lampe-cmd get                           # Systemeinstellungen (JSON, Passwörter maskiert)
+scripts/lampe-cmd set '{"deepSleepEnabled":false,"apTimeoutMin":0}'   # wie POST /set_system_config
+scripts/lampe-cmd net                           # Kanal/Adresse von Hotspot und Heimnetz
+scripts/lampe-cmd ap on                         # Hotspot ein (wie langer Druck)
+scripts/lampe-cmd tune; scripts/lampe-cmd tune? # WLAN-Optimierung starten, Ergebnis abholen
+```
+
+Jede Antwort ist eine Zeile `@<befehl> <JSON oder Text>` bzw. `@err <Text>`. Längere Antworten kommen in
+Stücken zu 400 Zeichen (`@<befehl>~ …`, das letzte ohne `~`), weil der Adapter nur ≈ 512 Zeichen pro Zeile
+puffert; `lampe-cmd` setzt sie zusammen. Eine Anmeldung gibt es hier nicht — wer am Kabel hängt, kann die
+Lampe ohnehin neu flashen.
+
+**Als „Heimnetz“ für Tests** spannt der Adapter selbst ein WLAN auf. Mit dem Namen und Passwort, die in
+`secrets.h` als externes WLAN eingetragen sind, verbindet sich die Lampe mit Standardwerten von selbst
+(`rig wifi ap <SECRET_EXT_SSID> --password … --channel 6`); sie bekommt dann z. B. `192.168.4.2`, und
+`rig http GET http://192.168.4.2/…` spricht sie über das Heimnetz an.
+
 ## Einrichtung
 
 Einmalig pro Rechner (Python ≥ 3.11 mit `pyserial`, PlatformIO):

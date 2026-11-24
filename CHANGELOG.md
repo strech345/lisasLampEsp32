@@ -2,6 +2,9 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **Serielle Befehlszeile** über UART0 (RX/TX) zum Debuggen und für Hardware-Tests: Einstellungen lesen und
+  setzen, Hotspot ein/aus, WLAN-Suche, -Test und -Optimierung starten und Ergebnisse holen — auch wenn die
+  Weboberfläche nicht erreichbar ist. Vom Rechner aus über den Test-Adapter: `scripts/lampe-cmd`.
 - **Weboberfläche auch über das Heimnetz:** Solange der Hotspot läuft (langer Druck), ist die Lampe auch
   mit dem Heim-WLAN verbunden und unter ihrer Heimnetz-Adresse erreichbar; geht der Hotspot aus, trennt sie
   auch das Heimnetz. Hat der Hotspot ein Passwort, fragt die Seite im Heimnetz einmal danach und merkt sich

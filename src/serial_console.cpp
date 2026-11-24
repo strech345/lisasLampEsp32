@@ -1,0 +1,153 @@
+// Serielle Befehlszeile — Implementierung (siehe serial_console.h)
+// Läuft in loop(): WLAN-Funktionen dürfen direkt aufgerufen werden. Änderungen an den Systemeinstellungen gehen
+// trotzdem über die Auftragsablage (queueJsonCommand) — derselbe Weg wie aus der Weboberfläche, inklusive
+// Prüfung, Speichern und Neustart des betroffenen WLAN-Modus.
+#include "serial_console.h"
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include "json_utils.h"
+#include "shared_state.h"
+#include "web_commands.h"
+#include "wifi_controller.h"
+
+#define CONSOLE_LINE_MAX 512 // längste Zeile (set {json} mit Passwörtern passt locker hinein)
+// Längere Antworten in Stücke teilen: der Test-Adapter puffert nur ≈ 512 Zeichen pro Zeile
+#define CONSOLE_CHUNK 400
+
+static char s_line[CONSOLE_LINE_MAX + 1];
+static size_t s_len = 0;
+static bool s_overflow = false; // Zeile war zu lang → bis zum Zeilenende verwerfen
+
+// Antwort "@<tag> <text>" — immer auf UART0, unabhängig davon, ob serielle Logs an sind. Längere Texte in
+// Stücken zu CONSOLE_CHUNK Zeichen: "@<tag>~ <stück>" für alle bis auf das letzte, dann "@<tag> <rest>";
+// zusammengesetzt (ohne Trenner) ergibt sich wieder der ganze Text.
+static void reply(const char* tag, const String& text) {
+    size_t pos = 0;
+    const size_t len = text.length();
+    do {
+        const size_t n = len - pos > CONSOLE_CHUNK ? CONSOLE_CHUNK : len - pos;
+        const bool last = pos + n >= len;
+        Serial.print('@');
+        Serial.print(tag);
+        Serial.print(last ? " " : "~ ");
+        Serial.write((const uint8_t*)text.c_str() + pos, n);
+        Serial.println();
+        pos += n;
+    } while(pos < len);
+}
+
+// Netzwerkdaten aus dem Schnappschuss als JSON (wie /get_net_info)
+static String netJson() {
+    const NetInfo n = readStatusSnapshot().net;
+    JsonDocument doc;
+    JsonObject ap = doc["ap"].to<JsonObject>();
+    ap["on"] = n.apOn;
+    ap["ip"] = IPAddress(n.apIp).toString();
+    ap["ch"] = n.apCh;
+    JsonObject sta = doc["sta"].to<JsonObject>();
+    sta["on"] = n.staOn;
+    sta["connected"] = n.staConnected;
+    sta["ip"] = n.staIp ? IPAddress(n.staIp).toString() : String("");
+    sta["ch"] = n.staCh;
+    String out;
+    serializeJson(doc, out);
+    return out;
+}
+
+// Führt eine Zeile aus. cmd = erstes Wort, arg = Rest (ohne führende Leerzeichen)
+static void runLine(char* line) {
+    char* arg = strchr(line, ' ');
+    if(arg != nullptr) {
+        *arg++ = '\0';
+        while(*arg == ' ')
+            arg++;
+    } else {
+        arg = line + strlen(line);
+    }
+    const char* cmd = line;
+
+    if(strcmp(cmd, "help") == 0) {
+        reply("help", "get | set {json} | net | ap on|off | sync | scan | scan? | test <ssid> [pw] | test? | "
+                      "tune | tune? | tune clear | restart");
+    } else if(strcmp(cmd, "get") == 0) {
+        reply("get", createSystemConfigJson(readSystemSettingsSnapshot()));
+    } else if(strcmp(cmd, "set") == 0) {
+        // Erst prüfen (Fehlermeldung sofort), dann wie aus der Weboberfläche als Auftrag ablegen
+        SystemSettings check = readSystemSettingsSnapshot();
+        String error;
+        if(*arg == '\0' || !parseSystemConfigJson(String(arg), check, &error))
+            reply("err", error.isEmpty() ? String("set: JSON fehlt") : error);
+        else if(!queueJsonCommand(STATE_CHANGE_SYSTEM_CONFIG, String(arg)))
+            reply("err", "set: Warteschlange voll");
+        else
+            reply("set", "ok");
+    } else if(strcmp(cmd, "net") == 0) {
+        publishSharedStateNow(); // frischer Stand, nicht bis zu 250 ms alt
+        reply("net", netJson());
+    } else if(strcmp(cmd, "ap") == 0) {
+        if(strcmp(arg, "on") == 0) {
+            startWifi(true);
+            reply("ap", "on");
+        } else if(strcmp(arg, "off") == 0) {
+            stopAccessPoint();
+            reply("ap", "off");
+        } else {
+            reply("err", "ap on|off");
+        }
+    } else if(strcmp(cmd, "sync") == 0) {
+        requestTimeSync();
+        reply("sync", "ok");
+    } else if(strcmp(cmd, "scan") == 0) {
+        reply("scan", requestWifiScan() ? "ok" : "busy");
+    } else if(strcmp(cmd, "scan?") == 0) {
+        reply("scan?", getWifiScanJson());
+    } else if(strcmp(cmd, "test") == 0) {
+        // test <ssid> [passwort] — SSID ohne Leerzeichen; ohne Passwort = offenes Netz, "******" = gespeichertes
+        char* pw = strchr(arg, ' ');
+        if(pw != nullptr)
+            *pw++ = '\0';
+        if(*arg == '\0')
+            reply("err", "test <ssid> [pw]");
+        else
+            reply("test", requestWifiTest(1, arg, pw != nullptr ? pw : "") ? "ok" : "busy");
+    } else if(strcmp(cmd, "test?") == 0) {
+        reply("test?", getWifiTestJson());
+    } else if(strcmp(cmd, "tune") == 0) {
+        if(strcmp(arg, "clear") == 0)
+            reply("tune", requestWifiTuneClear() ? "cleared" : "busy");
+        else
+            reply("tune", requestWifiTune() ? "ok" : "busy");
+    } else if(strcmp(cmd, "tune?") == 0) {
+        reply("tune?", getWifiTuneJson());
+    } else if(strcmp(cmd, "restart") == 0) {
+        reply("restart", "ok");
+        queueWebCommand(STATE_CHANGE_RESTART, nullptr); // verzögert, ausstehende Config wird vorher gesichert
+    } else if(*cmd != '\0') {
+        reply("err", String("unbekannt: ") + cmd + " (help)");
+    }
+}
+
+void serialConsoleLoop() {
+    while(Serial.available() > 0) {
+        int c = Serial.read();
+        if(c < 0)
+            break;
+        if(c == '\r')
+            continue;
+        if(c == '\n') {
+            if(s_overflow) {
+                reply("err", "Zeile zu lang");
+            } else {
+                s_line[s_len] = '\0';
+                runLine(s_line);
+            }
+            s_len = 0;
+            s_overflow = false;
+            continue;
+        }
+        if(s_len < CONSOLE_LINE_MAX)
+            s_line[s_len++] = (char)c;
+        else
+            s_overflow = true;
+    }
+}
