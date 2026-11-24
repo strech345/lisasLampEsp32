@@ -9,7 +9,7 @@ import unittest
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from lamp_rig import HotspotTest, tearDownModule  # noqa: F401 — Lampe danach vollständig zurücksetzen
+from lamp_rig import HotspotTest
 
 TZ = ZoneInfo("Europe/Berlin")  # entspricht TIMEZONE in src/wifi_controller.cpp
 STATE_ALARM = 1                  # LAMP_STATE_ALARM in include/types.h

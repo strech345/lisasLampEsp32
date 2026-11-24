@@ -3,7 +3,7 @@
 import time
 import unittest
 
-from lamp_rig import HotspotTest, tearDownModule  # noqa: F401 — Lampe danach vollständig zurücksetzen
+from lamp_rig import HotspotTest
 
 
 class ApiLesenTest(HotspotTest):

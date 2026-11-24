@@ -13,7 +13,7 @@ import unittest
 
 from testrig.api import RigError
 
-from lamp_rig import LampTest, tearDownModule  # noqa: F401 — Lampe danach vollständig zurücksetzen
+from lamp_rig import LampTest
 
 PROFILE = "lamp"
 # Obergrenzen für die Einwahl (gemessen 21.11.2026 bei 160 MHz: Einwahl 1,4–2,4 s, Weboberfläche

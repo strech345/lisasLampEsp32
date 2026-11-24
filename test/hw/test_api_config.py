@@ -11,7 +11,7 @@ import time
 import unittest
 from datetime import date, timedelta
 
-from lamp_rig import HotspotTest, tearDownModule  # noqa: F401 — Lampe danach vollständig zurücksetzen
+from lamp_rig import HotspotTest
 
 APPLIED = r"Full configuration updated via WiFi"
 

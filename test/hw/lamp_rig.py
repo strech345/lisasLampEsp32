@@ -9,8 +9,10 @@ Start:  rig test                (alle)      rig test test_wlan   (ein Modul)
 
 from __future__ import annotations
 
+import atexit
 import json
 import re
+import sys
 import time
 import unittest
 
@@ -74,17 +76,34 @@ def factory_reset_lamp(rig: Rig) -> None:
         pass
 
 
-def tearDownModule() -> None:
-    """Nach jedem Testmodul: Lampe vollständig zurücksetzen — jedes Modul hinterlässt sie wie neu.
-    Einbinden im Testmodul mit ``from lamp_rig import tearDownModule``."""
+_final_reset_registered = False
+
+
+def _final_reset() -> None:
+    """Läuft einmal beim Ende des Testprozesses (atexit): Lampe vollständig zurücksetzen."""
     rig = Rig()
     try:
-        if rig.connected():
-            rig.up()
-            factory_reset_lamp(rig)
+        if not rig.connected():
+            print("\nLampe NICHT zurückgesetzt: Test-Adapter nicht verbunden", file=sys.stderr)
+            return
+        rig.up()
+        factory_reset_lamp(rig)
+        print("\nLampe vollständig zurückgesetzt (factory_reset)", file=sys.stderr)
+    except Exception as e:  # noqa: BLE001 — beim Programmende nur melden
+        print(f"\nFEHLER: Lampe nicht zurückgesetzt: {e}", file=sys.stderr)
     finally:
         rig.release()
         rig.close()
+
+
+def reset_lamp_at_exit() -> None:
+    """Meldet einmal pro Testlauf den vollständigen Reset für das Ende an (nach allen Tests, auch wenn nur
+    einzelne laufen oder einer abbricht). Dazwischen wird nicht zurückgesetzt — das spart Schreibvorgänge im
+    Flash der Lampe."""
+    global _final_reset_registered
+    if not _final_reset_registered:
+        atexit.register(_final_reset)
+        _final_reset_registered = True
 
 
 class LampTest(unittest.TestCase):
@@ -102,6 +121,7 @@ class LampTest(unittest.TestCase):
             cls.rig.close()
             raise unittest.SkipTest("Test-Adapter nicht verbunden (rig status)")
         cls.rig.up()  # UART der Lampe öffnen, Status-LED und RDS-Strom überwachen
+        reset_lamp_at_exit()  # am Ende aller Tests: Lampe vollständig zurücksetzen
 
     @classmethod
     def tearDownClass(cls):
@@ -269,6 +289,7 @@ class HotspotTest(LampTest):
     @classmethod
     def connect(cls, timeout: float = 20.0) -> None:
         """Hotspot bei Bedarf per langem Druck starten, einwählen, auf /ping warten."""
+        cls.rig.wifi_off()  # alte Verbindung (z. B. vor einem Neustart der Lampe) beenden, sonst hängt der Scan
         if not cls.hotspot_visible():
             seq = cls.rig.mark("Hotspot starten")
             cls.rig.press("encoder_sw", 2500)
@@ -342,19 +363,29 @@ class HotspotTest(LampTest):
 
     @classmethod
     def restore(cls) -> None:
-        """Gesicherte Konfiguration zurückschreiben (Teil-Updates, Szenen und Wecker getrennt)."""
+        """Gesicherte Konfiguration zurückschreiben (Teil-Updates, Szenen und Wecker getrennt) — nur Felder, die
+        sich geändert haben."""
         cfg, sysc = cls.saved_config, cls.saved_system
         try:
             cls.rig.http("GET", "/ping", timeout=2)
         except RigError:
             cls.connect()  # z. B. nach Neustart oder Kanalwechsel der Lampe
-        steps = [
-            ("/set_config", {"sets": cfg["sets"], "activeSet": cfg["activeSet"]}),
-            ("/set_config", {k: cfg[k] for k in CONFIG_FIELDS if k not in ("sets", "activeSet")}),
-            ("/set_system_config", {k: sysc[k] for k in SYSTEM_FIELDS}),
-            ("/set_led_count", {"count": sysc["ledCount"]}),
-            ("/set_option", {"option": "statusLed", "enabled": sysc["statusLedEnabled"]}),
-        ]
+        # Nur zurückschreiben, was sich geändert hat: jeder Schreibvorgang landet im Flash der Lampe
+        cur_cfg, cur_sys = cls.get_json("/get_config"), cls.get_json("/get_system_config")
+        changed_cfg = [k for k in CONFIG_FIELDS if cur_cfg.get(k) != cfg[k]]
+        changed_sys = {k: sysc[k] for k in SYSTEM_FIELDS if cur_sys.get(k) != sysc[k]}
+        steps = []
+        if "sets" in changed_cfg or "activeSet" in changed_cfg:
+            steps.append(("/set_config", {"sets": cfg["sets"], "activeSet": cfg["activeSet"]}))
+        rest = {k: cfg[k] for k in changed_cfg if k not in ("sets", "activeSet")}
+        if rest:
+            steps.append(("/set_config", rest))
+        if changed_sys:
+            steps.append(("/set_system_config", changed_sys))
+        if cur_sys.get("ledCount") != sysc["ledCount"]:
+            steps.append(("/set_led_count", {"count": sysc["ledCount"]}))
+        if cur_sys.get("statusLedEnabled") != sysc["statusLedEnabled"]:
+            steps.append(("/set_option", {"option": "statusLed", "enabled": sysc["statusLedEnabled"]}))
         failed = []
         for url, body in steps:
             status, resp = cls.post_json(url, body)

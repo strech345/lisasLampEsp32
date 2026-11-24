@@ -3,7 +3,7 @@
 import time
 import unittest
 
-from lamp_rig import LED, LampTest, tearDownModule  # noqa: F401 — Lampe danach vollständig zurücksetzen
+from lamp_rig import LED, LampTest
 
 EINGAENGE = ["encoder_sw", "encoder_clk", "encoder_dt", "boot"]  # Ruhezustand: HIGH
 

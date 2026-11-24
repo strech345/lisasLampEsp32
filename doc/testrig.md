@@ -164,10 +164,13 @@ rig test -f                     # beim ersten Fehler abbrechen
 | `test_heimnetz` | Lampe im **Testnetz** des Adapters (Hotspot + Heimnetz auf einem Kanal); **NTP vom Adapter** stellt die Uhr (±2 s zum PC, Bezug `ntp`), eine um 10 min verstellte Uhr wird korrigiert (gemessene Abweichung +10 min); über die Heimnetz-Adresse: Seite offen, API 401, Login falsch/richtig, Token (auch falsch), `/get_net_info` mit `via: home`, `/events?token=`, Werkzeuge 409, 404; WLAN-Test der Lampe (richtig → ok, falsches Passwort, unbekanntes Netz); Testnetz kurz weg → Lampe verbindet neu; Schalter „Heimnetz mit dem Hotspot“ aus/ein; Hotspot aus → Heimnetz aus (~4 min) | Test-Config über die Befehlszeile, danach `restore` |
 | `test_neustart` | Werte ändern, `POST /restart`, Hotspot neu öffnen: Werte erhalten, Neustartgrund `software`, Protokoll übersteht den Neustart, danach „Neustart: Software“ und „Start“ | Neustart; Werte werden wiederhergestellt |
 
-- **Nach jedem Testmodul wird die Lampe vollständig zurückgesetzt** (`tearDownModule` aus `lamp_rig.py`, über
-  die Befehlszeile `factory_reset`): ganze NVS-Partition gelöscht, RTC-Daten ungültig, Neustart mit den
-  Standardwerten aus `secrets.h`. Jedes Modul hinterlässt sie also wie neu — Szenen, Wecker, Einstellungen,
-  TSF-Bezüge und Messwerte der eigenen Lampe sind nach einem Testlauf weg. Schläft sie, wird sie vorher geweckt.
+- **Am Ende des Testlaufs wird die Lampe einmal vollständig zurückgesetzt** (über die Befehlszeile
+  `factory_reset`: ganze NVS-Partition gelöscht, RTC-Daten ungültig, Neustart mit den Standardwerten aus
+  `secrets.h`) — auch wenn nur einzelne Tests laufen oder einer abbricht (`reset_lamp_at_exit()` in
+  `lamp_rig.py`, angemeldet beim ersten Lampentest, ausgeführt per `atexit`). Dazwischen wird nicht
+  zurückgesetzt, um den Flash der Lampe zu schonen; die Testklassen schreiben nur geänderte Werte zurück.
+  Szenen, Wecker, Einstellungen, TSF-Bezüge und Messwerte der eigenen Lampe sind nach einem Testlauf weg.
+  Gemessen bei der ganzen Suite: 1 Löschung und ≈ 35 Schreibvorgänge (vorher mit Reset nach jeder Datei: 9 und 85).
 - Schläft die Lampe, weckt die Basisklasse sie mit einem kurzen Druck (wird beim Aufwachen ignoriert).
 - **API-Tests** erben von `HotspotTest` ([`lamp_rig.py`](../test/hw/lamp_rig.py)): Hotspot bei Bedarf per
   langem Druck starten, einwählen, `get_json`/`post_ok`/`post_rejected`/`wait_json`. Vorher wird die

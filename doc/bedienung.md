@@ -203,7 +203,7 @@ USB-Logs gibt es nur, solange die Lampe wach ist: Im Deep Sleep ist der USB-Ansc
 
 Über die serielle Befehlszeile (`factory_reset`, siehe [testrig.md](testrig.md#befehlszeile-der-lampe-über-rx)) gibt es
 zusätzlich einen **vollständigen** Werksreset: Er löscht auch TSF-Bezüge, Messwerte der WLAN-Optimierung,
-Anmelde-Token und Ereignisprotokoll. Die Hardware-Tests nutzen ihn nach jedem Testmodul.
+Anmelde-Token und Ereignisprotokoll. Die Hardware-Tests nutzen ihn am Ende jedes Testlaufs.
 
 Nach dem Werksreset gelten die Standard-Zugangsdaten (Hotspot `Lampe-XXXX` mit den letzten 4 Hex-Stellen der MAC bzw. der Name aus `secrets.h`, Passwort aus
 `include/secrets.h` bzw. `Erdmaennchen`). Farbe, Wecker und WLAN-Daten sind zurückgesetzt.
