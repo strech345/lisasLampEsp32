@@ -14,6 +14,11 @@
 // Längere Antworten in Stücke teilen: der Test-Adapter puffert nur ≈ 512 Zeichen pro Zeile
 #define CONSOLE_CHUNK 400
 
+// Sicherung der Systemeinstellungen für Tests (backup/restore), nur im RAM: Ein Neustart verwirft sie —
+// dann bleiben die Testwerte stehen, bis sie von Hand zurückgesetzt werden.
+static SystemSettings s_backup;
+static bool s_hasBackup = false;
+
 static char s_line[CONSOLE_LINE_MAX + 1];
 static size_t s_len = 0;
 static bool s_overflow = false; // Zeile war zu lang → bis zum Zeilenende verwerfen
@@ -54,6 +59,19 @@ static String netJson() {
     return out;
 }
 
+// Gesicherte Einstellungen als JSON für /set_system_config — mit den echten Passwörtern (createSystemConfigJson
+// maskiert sie, die Maske hieße beim Zurückschreiben „unverändert“, also die Testwerte)
+static String backupJson() {
+    JsonDocument doc;
+    deserializeJson(doc, createSystemConfigJson(s_backup));
+    doc["internalPW"] = s_backup.internalPW;
+    doc["externalPW"] = s_backup.externalPW;
+    doc["externalPW2"] = s_backup.externalPW2;
+    String out;
+    serializeJson(doc, out);
+    return out;
+}
+
 // Führt eine Zeile aus. cmd = erstes Wort, arg = Rest (ohne führende Leerzeichen)
 static void runLine(char* line) {
     char* arg = strchr(line, ' ');
@@ -67,7 +85,7 @@ static void runLine(char* line) {
     const char* cmd = line;
 
     if(strcmp(cmd, "help") == 0) {
-        reply("help", "get | set {json} | net | ap on|off | sync | scan | scan? | test <ssid> [pw] | test? | "
+        reply("help", "get | set {json} | backup | restore | net | ap on|off | sync | scan | scan? | test <ssid> [pw] | test? | "
                       "tune | tune? | tune clear | restart");
     } else if(strcmp(cmd, "get") == 0) {
         reply("get", createSystemConfigJson(readSystemSettingsSnapshot()));
@@ -81,6 +99,18 @@ static void runLine(char* line) {
             reply("err", "set: Warteschlange voll");
         else
             reply("set", "ok");
+    } else if(strcmp(cmd, "backup") == 0) {
+        s_backup = readSystemSettingsSnapshot();
+        s_hasBackup = true;
+        reply("backup", "ok");
+    } else if(strcmp(cmd, "restore") == 0) {
+        // Wie ein Speichern aus der Weboberfläche: geprüft, gespeichert, betroffener WLAN-Modus neu gestartet
+        if(!s_hasBackup)
+            reply("err", "restore: keine Sicherung (backup fehlt oder Neustart dazwischen)");
+        else if(!queueJsonCommand(STATE_CHANGE_SYSTEM_CONFIG, backupJson()))
+            reply("err", "restore: Warteschlange voll");
+        else
+            reply("restore", "ok");
     } else if(strcmp(cmd, "net") == 0) {
         publishSharedStateNow(); // frischer Stand, nicht bis zu 250 ms alt
         reply("net", netJson());

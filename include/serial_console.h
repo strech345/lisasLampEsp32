@@ -10,6 +10,8 @@
 //   help                 Befehlsliste
 //   get                  Systemeinstellungen als JSON (wie GET /get_system_config, Passwörter maskiert)
 //   set {json}           Teil-Update der Systemeinstellungen (wie POST /set_system_config)
+//   backup | restore     Systemeinstellungen samt Passwörtern im RAM sichern | zurückschreiben (für Tests:
+//                        vorher sichern, Test-Config setzen, am Ende zurück; ein Neustart verwirft die Sicherung)
 //   net                  Kanal/Adresse von Hotspot und Heimnetz (wie /get_net_info, ohne "via")
 //   ap on|off            Hotspot ein (wie langer Druck) bzw. aus
 //   sync                 NTP-Abgleich von Hand (verbindet bei Bedarf das Heimnetz)
