@@ -45,7 +45,7 @@ const defaultSystemSettings = {
   rdsIntervalMin: 1440,
   staRetries: 3,
   // Funkwerte fürs externe WLAN (nur lesbar, gesetzt von der WLAN-Optimierung): 0,25 dBm, Bandbreite 0/20/40
-  staTxPower: 68,
+  txPower: 68,
   staBandwidth: 0,
 };
 

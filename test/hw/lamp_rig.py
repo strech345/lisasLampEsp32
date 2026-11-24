@@ -199,7 +199,7 @@ class LampTest(unittest.TestCase):
         angelöteten Antenne scheitert die Verbindung zum nahen Test-ESP ab 18,5 dBm, gemessen 24.11.2026)."""
         ssid, pw = cls.rig.project.wifi_profile(TESTNET)
         return {"externalSSID": ssid, "externalPW": pw, "externalSSID2": "", "externalPW2": "",
-                "ntpServer": TESTNET_NTP, "staTxPower": 60, "staBandwidth": 0, "staRetries": 3}
+                "ntpServer": TESTNET_NTP, "txPower": 60, "staBandwidth": 0, "staRetries": 3}
 
     @classmethod
     def ensure_clock_synced(cls) -> None:

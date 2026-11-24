@@ -641,7 +641,7 @@
   // --- WLAN-Optimierung (Messhilfe; POST /trigger_wifi_tune, GET /get_wifi_tune, POST /clear_wifi_tune) ---
   // Ein Lauf verbindet jede Kombination aus Sendeleistung und Bandbreite einmal; die Lampe summiert die Ergebnisse
   // über alle Läufe (bis „Tabelle löschen“). Übernommen wird nichts: Der Benutzer wählt die Funkwerte selbst.
-  const RADIO_KEYS = ["staTxPower", "staBandwidth"];
+  const RADIO_KEYS = ["txPower", "staBandwidth"];
   let tuneBusy = false;
   let tune = null;        // letzte Antwort von /get_wifi_tune
   let tuneError = false;
@@ -653,6 +653,19 @@
     return bw === 20 ? "HT20" : bw === 40 ? "HT40" : $t("set.wifi.tuneBwDefault");
   }
 
+  // „Standard“ mit dem, was der WLAN-Treiber dabei wählt (sobald die Lampe das einmal ermittelt hat)
+  function bwDefaultText(n, _t) {
+    const d = n && n.sta.bwDefault;
+    return d ? `${_t("set.wifi.tuneBwDefault")} (HT${d})` : _t("set.wifi.tuneBwDefault");
+  }
+
+  // Zeile unter der Bandbreite: tatsächlich genutzt (verbunden) bzw. zuletzt genutzt
+  function bwInUseText(n, _t) {
+    if (!n.sta.bw) return _t("set.wifi.bwUnknown");
+    const txt = _t("set.wifi.bwInUse", { bw: `HT${n.sta.bw}` });
+    return n.sta.connected ? txt : `${txt} ${_t("set.wifi.netLast")}`;
+  }
+
   // Sendeleistung in 0,25 dBm als dBm-Text
   function txText(q) {
     return (q / 4).toLocaleString(localeFor($lang), { maximumFractionDigits: 2 });
@@ -660,7 +673,7 @@
 
   // Zeile entspricht den gespeicherten Funkwerten?
   function isCurrentRadio(c) {
-    return Math.round(c.tx * 4) === $systemStore.staTxPower && c.bw === $systemStore.staBandwidth && !dirtyRadio;
+    return Math.round(c.tx * 4) === $systemStore.txPower && c.bw === $systemStore.staBandwidth && !dirtyRadio;
   }
 
   // Fragt alle 2 s den Stand ab (höchstens 8 min). Bricht die Verbindung zum Hotspot ab (Kanalwechsel, geringe
@@ -1124,24 +1137,26 @@
           <div class="group">
             <div class="rubric">{$t("set.wifi.tuneTitle")}</div>
             <div class="wrow">
-              <label for="staTxPower">{$t("set.wifi.radioTx")}</label>
-              <select id="staTxPower" value={$systemStore.staTxPower}
-                on:change={(e) => systemStore.updateField("staTxPower", Number(e.target.value))}>
-                {#each $limits.staTxLevels as q}
+              <label for="txPower">{$t("set.wifi.radioTx")}</label>
+              <select id="txPower" value={$systemStore.txPower}
+                on:change={(e) => systemStore.updateField("txPower", Number(e.target.value))}>
+                {#each $limits.txLevels as q}
                   <option value={q}>{txText(q)} dBm{q === 68 ? " (" + $t("set.wifi.tuneBwDefault") + ")" : ""}</option>
                 {/each}
               </select>
               <span></span>
+              <small class="net-info wrow-under">{$t("set.wifi.radioTxHint")}</small>
 
               <label for="staBandwidth">{$t("set.wifi.radioBw")}</label>
               <select id="staBandwidth" value={$systemStore.staBandwidth}
                 on:change={(e) => systemStore.updateField("staBandwidth", Number(e.target.value))}>
-                <option value={0}>{bwText(0)}</option>
+                <option value={0}>{bwDefaultText(net, $t)}</option>
                 <option value={20}>HT20</option>
                 <option value={40}>HT40</option>
               </select>
               <CheckButton title={$t("set.wifi.radioSave")} dirty={dirtyRadio} busy={radioBusy}
                 disabled={radioBusy || !dirtyRadio} on:click={saveRadio} />
+              {#if net}<small class="net-info wrow-under">{bwInUseText(net, $t)}</small>{/if}
             </div>
             <div class="acc-actions">
               <button class="btn-small btn-blue" type="button" disabled={tuneBusy || scanBusy || testBusy || viaHome || !$systemStore.externalSSID}

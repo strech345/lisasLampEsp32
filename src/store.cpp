@@ -221,7 +221,7 @@ SystemSettings getDefaultSystemSettings() {
     strlcpy(defaultSettings.ntpServer, DEFAULT_NTP_SERVER, sizeof(defaultSettings.ntpServer));
     defaultSettings.rdsIntervalMin = DEFAULT_RDS_INTERVAL_MIN;
     defaultSettings.staRetries = DEFAULT_STA_RETRIES;
-    defaultSettings.staTxPower = DEFAULT_STA_TX_POWER;
+    defaultSettings.txPower = DEFAULT_TX_POWER;
     defaultSettings.staBandwidth = DEFAULT_STA_BANDWIDTH;
     return defaultSettings;
 }
@@ -471,8 +471,8 @@ void loadSystemSettingsOrDefault(SystemSettings& settings) {
         settings.rdsIntervalMin = DEFAULT_RDS_INTERVAL_MIN;
     if(settings.staRetries > MAX_STA_RETRIES)
         settings.staRetries = DEFAULT_STA_RETRIES;
-    if(!isStaTxLevel(settings.staTxPower))
-        settings.staTxPower = DEFAULT_STA_TX_POWER;
+    if(!isTxLevel(settings.txPower))
+        settings.txPower = DEFAULT_TX_POWER;
     if(settings.staBandwidth != 0 && settings.staBandwidth != 20 && settings.staBandwidth != 40)
         settings.staBandwidth = DEFAULT_STA_BANDWIDTH;
 }

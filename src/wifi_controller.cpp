@@ -33,9 +33,9 @@
 #include "clock_sync.h"
 
 #define MAX_CLIENTS 4
-// Sendeleistung für Hotspot UND Heimnetz: 17 dBm (aus Messungen). Mit der Standardleistung des
-// C3 Super Mini scheitert die Anmeldung am Router oft mit Grund 2 (Anmeldung abgelaufen).
-#define WIFI_TX_POWER WIFI_POWER_17dBm
+// Sendeleistung: EIN Wert für Hotspot und Heimnetz (SystemSettings::txPower, Standard 17 dBm) — das Funkteil
+// sendet ohnehin nur mit einer Leistung. Mit der Standardleistung des C3 Super Mini (≈ 20 dBm) scheitert die
+// Anmeldung am Router oft mit Grund 2 (Anmeldung abgelaufen).
 #define DNS_INTERVAL 30             // DNS-Anfragen alle 30ms verarbeiten
 #define TIMEZONE "CET-1CEST,M3.5.0,M10.5.0/3" // Mitteleuropäische Zeit mit Sommerzeit
 #define MIN_VALID_EPOCH 1577836800L // 2020-01-01: alles davor gilt als "Uhrzeit unbekannt"
@@ -156,6 +156,21 @@ static uint8_t currentChannel() {
     return primary;
 }
 
+// Bandbreite der STA-Schnittstelle, wie der Treiber sie von sich aus nutzt (beim ersten applyStaRadio gelesen)
+static wifi_bandwidth_t s_staDriverBw = (wifi_bandwidth_t)0;
+
+// Tatsächlich genutzte Bandbreite zum Router (nur verbunden sinnvoll): 40, wenn die Lampe HT40 eingestellt hat
+// UND der Router einen zweiten Kanal nutzt, sonst 20; 0 = nicht verbunden
+static uint8_t staBwInUse() {
+    wifi_ap_record_t ap;
+    if(esp_wifi_sta_get_ap_info(&ap) != ESP_OK)
+        return 0;
+    wifi_bandwidth_t bw;
+    if(esp_wifi_get_bandwidth(WIFI_IF_STA, &bw) != ESP_OK)
+        return 0;
+    return (bw == WIFI_BW_HT40 && ap.second != WIFI_SECOND_CHAN_NONE) ? 40 : 20;
+}
+
 // Merkt sich Kanäle und Heimnetz-Adresse und schreibt sie ins NVS, wenn sie sich geändert haben (nur loop())
 static void rememberNet() {
     NetLast n = s_netLast;
@@ -165,6 +180,9 @@ static void rememberNet() {
         n.staIp = (uint32_t)WiFi.localIP();
         if(ch)
             n.staCh = ch;
+        uint8_t bw = staBwInUse();
+        if(bw)
+            n.staBw = bw;
     }
     if((m == WIFI_MODE_AP || m == WIFI_MODE_APSTA) && ch)
         n.apCh = ch;
@@ -175,8 +193,6 @@ static void rememberNet() {
 }
 
 // Verbindet mit dem externen WLAN an Index idx; fällt auf primäres zurück wenn kein Fallback konfiguriert
-// Bandbreite der STA-Schnittstelle, wie der Treiber sie von sich aus nutzt (beim ersten applyStaRadio gelesen)
-static wifi_bandwidth_t s_staDriverBw = (wifi_bandwidth_t)0;
 
 // Funkparameter fürs Heimnetz setzen (vor WiFi.begin, STA nicht verbunden): Sendeleistung in 0,25 dBm
 // (wirkt aufs ganze Funkteil, also auch auf einen laufenden Hotspot) und Bandbreite (0 = Treiber-Standard,
@@ -190,11 +206,11 @@ static void applyStaRadio(int8_t txPower, uint8_t bandwidth) {
         esp_wifi_set_bandwidth(WIFI_IF_STA, bw);
 }
 
-// Läuft nur noch der Hotspot (Heimnetz aus), wieder dessen Sendeleistung einstellen: applyStaRadio() setzt
-// die Leistung fürs ganze Funkteil, also auch für den Hotspot
+// Nach dem Heimnetz bzw. einem WLAN-Werkzeug (die Optimierung probiert andere Leistungen) wieder die
+// eingestellte Sendeleistung setzen
 static void restoreApTxPower() {
-    if(WiFi.getMode() == WIFI_MODE_AP)
-        WiFi.setTxPower(WIFI_TX_POWER);
+    if(WiFi.getMode() != WIFI_MODE_NULL)
+        WiFi.setTxPower((wifi_power_t)g_systemSettings->txPower);
 }
 
 static void beginSta(uint8_t idx) {
@@ -207,7 +223,7 @@ static void beginSta(uint8_t idx) {
     s_staStartMs = millis();
     logEventf(useFallback ? Ev::STA_CONNECT_FALLBACK : Ev::STA_CONNECT, "STA connect%s: %s",
               useFallback ? " (fallback)" : "", ssid); // SSID nur seriell
-    applyStaRadio(g_systemSettings->staTxPower, g_systemSettings->staBandwidth); // nach WiFi.mode()
+    applyStaRadio(g_systemSettings->txPower, g_systemSettings->staBandwidth); // nach WiFi.mode()
     WiFi.begin(ssid, pw);
 }
 
@@ -217,9 +233,9 @@ static void beginSta(uint8_t idx) {
 static bool startAccessPoint(const char* tag, bool withSta) {
     const SystemSettings* s = g_systemSettings;
     esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW_HT40);
-    WiFi.setTxPower(WIFI_TX_POWER);
+    WiFi.setTxPower((wifi_power_t)s->txPower); // eine Leistung für Hotspot und Heimnetz
     delay(100);
-    serialPrintf("setTxPower=%d target=%d", (int)WiFi.getTxPower(), (int)WIFI_TX_POWER);
+    serialPrintf("setTxPower=%d target=%d", (int)WiFi.getTxPower(), (int)s->txPower);
     WiFi.softAPConfig(localIP, localIP, subnetMask);
     const char* pw = strlen(s->internalPW) > 0 ? s->internalPW : nullptr;
     int ch = s_wifiChannel;
@@ -757,6 +773,9 @@ NetInfo getNetInfo() {
     n.staConnected = n.staOn && WiFi.status() == WL_CONNECTED && (uint32_t)WiFi.localIP() != 0;
     n.staIp = n.staConnected ? (uint32_t)WiFi.localIP() : s_netLast.staIp;
     n.staCh = n.staConnected && ch ? ch : s_netLast.staCh;
+    uint8_t bw = n.staConnected ? staBwInUse() : 0;
+    n.staBw = bw ? bw : s_netLast.staBw;
+    n.staBwDefault = s_staDriverBw == WIFI_BW_HT40 ? 40 : s_staDriverBw == WIFI_BW_HT20 ? 20 : 0;
     return n;
 }
 
@@ -1065,7 +1084,7 @@ static char s_testPw[64];
 static uint8_t s_testSlot = 1;          // 1 = externes WLAN, 2 = Fallback (für die Maske "******")
 static const char* s_testResult = "none"; // ok | wrong_password | not_found | timeout | failed
 
-// WLAN-Optimierung (Messhilfe): je Lauf jede Kombination aus Sendeleistung (STA_TX_LEVELS) und Bandbreite
+// WLAN-Optimierung (Messhilfe): je Lauf jede Kombination aus Sendeleistung (TX_LEVELS) und Bandbreite
 // (HT20, HT40) einmal verbinden; die Ergebnisse werden über alle Läufe summiert und im NVS gesichert, bis der
 // Benutzer sie löscht (z. B. nach einem Standortwechsel). Übernommen wird nichts — die Werte wählt der Benutzer.
 #define TUNE_ATTEMPT_TIMEOUT_MS 10000 // je Versuch bis zur IP-Adresse
@@ -1146,8 +1165,8 @@ String getWifiTuneJson() {
         const WifiTuneStat& c = s_tuneStats.c[i];
         if(c.ok == 0)
             continue;
-        if(best < 0 || tuneBetter(c, STA_TX_LEVELS[i / WIFI_TUNE_BW_COUNT], s_tuneStats.c[best],
-                                  STA_TX_LEVELS[best / WIFI_TUNE_BW_COUNT]))
+        if(best < 0 || tuneBetter(c, TX_LEVELS[i / WIFI_TUNE_BW_COUNT], s_tuneStats.c[best],
+                                  TX_LEVELS[best / WIFI_TUNE_BW_COUNT]))
             best = i;
     }
     JsonArray arr = doc["combos"].to<JsonArray>();
@@ -1156,7 +1175,7 @@ String getWifiTuneJson() {
         if(c.tries == 0)
             continue;
         JsonObject o = arr.add<JsonObject>();
-        o["tx"] = STA_TX_LEVELS[i / WIFI_TUNE_BW_COUNT] / 4.0f;
+        o["tx"] = TX_LEVELS[i / WIFI_TUNE_BW_COUNT] / 4.0f;
         o["bw"] = TUNE_BW[i % WIFI_TUNE_BW_COUNT];
         o["ok"] = c.ok;
         o["tries"] = c.tries;
@@ -1414,7 +1433,7 @@ static void tuneLoop() {
     if(s_tuneState != TOOL_RUNNING)
         return;
 
-    const int8_t tx = STA_TX_LEVELS[s_tuneIdx / WIFI_TUNE_BW_COUNT];
+    const int8_t tx = TX_LEVELS[s_tuneIdx / WIFI_TUNE_BW_COUNT];
     const uint8_t bw = TUNE_BW[s_tuneIdx % WIFI_TUNE_BW_COUNT];
     WifiTuneStat& c = s_tuneStats.c[s_tuneIdx];
     if(!s_tuneConnecting) {
@@ -1496,7 +1515,7 @@ static void wifiToolsLoop() {
             pw = s_testSlot == 2 ? g_systemSettings->externalPW2 : g_systemSettings->externalPW;
         WiFi.disconnect(false);
         s_lastDisconnectReason = 0;
-        applyStaRadio(g_systemSettings->staTxPower, g_systemSettings->staBandwidth);
+        applyStaRadio(g_systemSettings->txPower, g_systemSettings->staBandwidth);
         WiFi.begin(s_testSsid, pw[0] ? pw : nullptr);
         s_toolStartMs = millis();
         xSemaphoreTake(s_toolMutex, portMAX_DELAY);

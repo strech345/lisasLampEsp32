@@ -58,7 +58,7 @@ export const mockSystemSettings = {
   ntpServer: "pool.ntp.org",
   rdsIntervalMin: 1440,
   staRetries: 3,
-  staTxPower: 68,
+  txPower: 68,
   staBandwidth: 0,
 };
 
@@ -97,7 +97,7 @@ export const mockFetch = (url, options) => {
         resolve({ ok: true, json: () => Promise.resolve({
           via: mockParam("home") ? "home" : "hotspot", loginRequired: true,
           ap: { on: true, ip: "4.3.2.1", ch: 6 },
-          sta: { on: true, connected: true, ip: "192.168.178.42", ch: 6 },
+          sta: { on: true, connected: true, ip: "192.168.178.42", ch: 6, bw: 20, bwDefault: 40 },
         }) });
       } else if (url.includes("/get_config")) {
         resolve({

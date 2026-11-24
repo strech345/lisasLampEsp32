@@ -49,6 +49,8 @@ struct NetInfo {
     bool staConnected; // verbunden mit IP-Adresse
     uint32_t staIp;
     uint8_t staCh;
+    uint8_t staBw;        // genutzte Bandbreite zum Router 20/40 (verbunden: aktuell, sonst zuletzt; 0 = unbekannt)
+    uint8_t staBwDefault; // was „Standard“ beim Treiber bedeutet: 20/40 (0 = noch nicht ermittelt)
 };
 NetInfo getNetInfo(); // nur aus loop()
 uint8_t wifiStatusBlinkCount(); // Status-LED: 0 = WLAN aus, 1 = Heimnetz, 2 = Hotspot, 3 = beides
@@ -68,7 +70,7 @@ bool requestWifiTest(uint8_t slot, const char* ssid, const char* password); // "
 String getWifiScanJson(); // {"status":"idle|running|done|failed","networks":[{ssid,rssi,secure}]}
 String getWifiTestJson(); // {"status":"idle|running|done","result":"ok|wrong_password|not_found|timeout|failed"}
 // WLAN-Optimierung (Messhilfe): alle Sendeleistungen × HT20/HT40 je einmal verbinden, Ergebnisse über alle Läufe
-// summiert im NVS; übernommen wird nichts (der Benutzer wählt staTxPower/staBandwidth selbst)
+// summiert im NVS; übernommen wird nichts (der Benutzer wählt txPower/staBandwidth selbst)
 bool requestWifiTune();
 bool requestWifiTuneClear(); // Messwerte löschen (neuer Standort); false = Lauf aktiv
 String getWifiTuneJson();    // {"status","result":"none|done|no_network","step","total","runs","combos":[…]}

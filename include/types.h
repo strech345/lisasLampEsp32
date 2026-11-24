@@ -48,15 +48,15 @@ static_assert(MAX_ALARMS * 80 + MAX_LIGHT_SETS * 70 + 200 <= MAX_BODY_SIZE,
 #define MAX_STA_RETRIES 10
 // Heimnetz-Verbindung (vom Benutzer gewählt, Messhilfe: „Verbindung optimieren“): Sendeleistung in 0,25 dBm
 // (wifi_power_t) und Bandbreite (0 = Treiber-Standard, 20 = HT20, 40 = HT40)
-#define DEFAULT_STA_TX_POWER 68 // 17 dBm: am ersten Standort gemessen (höher störte den eigenen Empfang)
+#define DEFAULT_TX_POWER 68 // 17 dBm: am ersten Standort gemessen (höher störte den eigenen Empfang)
 #define DEFAULT_STA_BANDWIDTH 0
 // Alle Sendeleistungen des Treibers ab 2 dBm (wifi_power_t, 0,25 dBm), aufsteigend: 2 · 5 · 7 · 8,5 · 11 · 13 · 15 ·
-// 17 · 18,5 · 19 · 19,5 · 20 · 20,5 · 21 dBm. Messraster der Optimierung und erlaubte Werte für staTxPower.
-#define STA_TX_LEVEL_COUNT 14
-static const int8_t STA_TX_LEVELS[STA_TX_LEVEL_COUNT] = {8, 20, 28, 34, 44, 52, 60, 68, 74, 76, 78, 80, 82, 84};
-// true, wenn q eine der Stufen aus STA_TX_LEVELS ist
-inline bool isStaTxLevel(int q) {
-    for(int8_t l : STA_TX_LEVELS)
+// 17 · 18,5 · 19 · 19,5 · 20 · 20,5 · 21 dBm. Messraster der Optimierung und erlaubte Werte für txPower.
+#define TX_LEVEL_COUNT 14
+static const int8_t TX_LEVELS[TX_LEVEL_COUNT] = {8, 20, 28, 34, 44, 52, 60, 68, 74, 76, 78, 80, 82, 84};
+// true, wenn q eine der Stufen aus TX_LEVELS ist
+inline bool isTxLevel(int q) {
+    for(int8_t l : TX_LEVELS)
         if(l == q)
             return true;
     return false;
@@ -109,15 +109,15 @@ struct SystemSettings {
     char ntpServer[NTP_SERVER_MAX_LEN + 1]; // NTP-Server (Rechnername oder IP)
     uint16_t rdsIntervalMin;                // RDS: neuer Abgleich so lange nach einem Erfolg
     uint8_t staRetries;                     // Wiederholungen je WLAN bei einem Abgleich (0–10)
-    // --- Heimnetz-Funkparameter (nur intern gesetzt: WLAN-Optimierung, siehe wifi_controller.cpp) ---
-    int8_t staTxPower;     // Sendeleistung beim Verbinden mit dem Heimnetz, 0,25 dBm (z. B. 68 = 17 dBm)
+    // --- Funkparameter: Sendeleistung (Hotspot und Heimnetz), Bandbreite (nur Heimnetz) ---
+    int8_t txPower;        // Sendeleistung für Hotspot UND Heimnetz (ein Funkteil), 0,25 dBm (z. B. 68 = 17 dBm)
     uint8_t staBandwidth;  // 0 = Treiber-Standard, 20 = HT20, 40 = HT40
 };
 
-// Messwerte der WLAN-Optimierung je Kombination aus Sendeleistung (STA_TX_LEVELS) und Bandbreite (HT20, HT40),
+// Messwerte der WLAN-Optimierung je Kombination aus Sendeleistung (TX_LEVELS) und Bandbreite (HT20, HT40),
 // summiert über alle Läufe bis zum Löschen (liegt binär im NVS, Schlüssel "wifiTune1")
 #define WIFI_TUNE_BW_COUNT 2 // 0 = HT20, 1 = HT40
-#define WIFI_TUNE_COMBOS (STA_TX_LEVEL_COUNT * WIFI_TUNE_BW_COUNT)
+#define WIFI_TUNE_COMBOS (TX_LEVEL_COUNT * WIFI_TUNE_BW_COUNT)
 struct WifiTuneStat {
     uint16_t ok;       // Versuche mit IP-Adresse
     uint16_t tries;    // Versuche insgesamt
@@ -221,6 +221,7 @@ struct NetLast {
     uint32_t staIp;  // IPv4 im Heimnetz (wie IPAddress, 0 = noch nie verbunden)
     uint8_t staCh;   // Kanal des Routers (0 = unbekannt)
     uint8_t apCh;    // Kanal, auf dem der Hotspot zuletzt lief (0 = unbekannt)
+    uint8_t staBw;   // tatsächlich genutzte Bandbreite zum Router: 20 / 40 MHz (0 = unbekannt)
 };
 
 #endif // TYPES_H

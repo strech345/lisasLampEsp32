@@ -147,7 +147,7 @@ static void applySystemJson(const char* body) {
     cur.syncRetryMin = neu.syncRetryMin;
     cur.rdsIntervalMin = neu.rdsIntervalMin; // gilt ab dem nächsten RDS-Erfolg
     cur.staRetries = neu.staRetries;         // gilt ab dem nächsten Verbindungsabbruch
-    cur.staTxPower = neu.staTxPower;         // Funkwerte fürs Heimnetz: gelten ab dem nächsten Verbinden
+    cur.txPower = neu.txPower;         // Sendeleistung (Hotspot und Heimnetz): ab dem nächsten Hotspot-Start bzw. Verbinden
     cur.staBandwidth = neu.staBandwidth;
     if(strcmp(cur.ntpServer, neu.ntpServer) != 0) {
         memcpy(cur.ntpServer, neu.ntpServer, sizeof(cur.ntpServer));

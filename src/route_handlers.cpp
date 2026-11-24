@@ -474,6 +474,8 @@ static void handleGetNetInfo(AsyncWebServerRequest* request, const String&) {
     sta["connected"] = n.staConnected;
     sta["ip"] = n.staIp ? IPAddress(n.staIp).toString() : String("");
     sta["ch"] = n.staCh;
+    sta["bw"] = n.staBw;               // genutzte Bandbreite 20/40 (aktuell bzw. zuletzt, 0 = unbekannt)
+    sta["bwDefault"] = n.staBwDefault; // „Standard“ des Treibers 20/40 (0 = noch nicht ermittelt)
     String out;
     serializeJson(doc, out);
     request->send(200, "application/json", out);

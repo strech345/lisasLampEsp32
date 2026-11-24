@@ -84,7 +84,7 @@ geänderter Hotspot-Name/-Passwort → `restartAccessPoint()` (nur wenn er läuf
 |---|---|
 | Hotspot-IP | `4.3.2.1` (öffentlicher Bereich, Samsung-Geräte akzeptieren sonst das Captive Portal nicht) |
 | Max. Geräte im Hotspot | 4 |
-| Sendeleistung / Bandbreite | Hotspot: 17 dBm (`WIFI_TX_POWER`, `startAccessPoint()`) / HT40. Heimnetz: aus den Einstellungen (`staTxPower`, `staBandwidth`, Standard 17 dBm / Treiber-Standard, gesetzt in `applyStaRadio()` vor jedem Verbinden); vom Benutzer gewählt, Messhilfe **WLAN-Optimierung** (siehe unten). Die Sendeleistung gilt fürs ganze Funkteil, beim Verbinden also auch für einen laufenden Hotspot. WLAN-Schlafmodus aus (aus Messungen ermittelt). Mit der Standardleistung scheitert die Anmeldung am Router mit Grund 2 (Anmeldung abgelaufen). CPU-Takt fest 160 MHz: mit 80 MHz war die Weboberfläche nach jeder Einwahl in den Hotspot erst nach 10–20 s erreichbar (Paketverlust; Begründung und Entscheidung in [hardware.md](hardware.md#cpu-takt-fest-160-mhz)) |
+| Sendeleistung / Bandbreite | **Eine** Sendeleistung für Hotspot und Heimnetz (`txPower` in den Einstellungen, Standard 17 dBm — das Funkteil sendet ohnehin nur mit einer Leistung), gesetzt beim Hotspot-Start (`startAccessPoint()`), vor jedem Verbinden (`applyStaRadio()`) und danach wieder (`restoreApTxPower()`; die Optimierung probiert vorübergehend andere). Bandbreite: Hotspot HT40, Heimnetz `staBandwidth` (Standard = Treiber-Voreinstellung). Vom Benutzer gewählt, Messhilfe **WLAN-Optimierung** (siehe unten). WLAN-Schlafmodus aus (aus Messungen ermittelt). Mit der Standardleistung scheitert die Anmeldung am Router mit Grund 2 (Anmeldung abgelaufen). CPU-Takt fest 160 MHz: mit 80 MHz war die Weboberfläche nach jeder Einwahl in den Hotspot erst nach 10–20 s erreichbar (Paketverlust; Begründung und Entscheidung in [hardware.md](hardware.md#cpu-takt-fest-160-mhz)) |
 | Kanal | Hotspot allein: beim Einschalten der beste aus 1/6/11 per Scan, im RTC-Speicher gemerkt → nach Deep Sleep kein Scan. Mit Heimnetz: der Kanal des Routers (zuletzt bekannter aus NVS `netLast1`) |
 | Standard-Zugangsdaten | aus `include/secrets.h` (siehe [README](../README.md)) |
 
@@ -220,9 +220,9 @@ Eine ausgeschaltete Lampe wird durch Warnungen nie eingeschaltet.
 Nach einem Standortwechsel kann die Verbindung zum Heimnetz mit den bisherigen Funkwerten scheitern (z. B.
 Grund 2 „Anmeldung abgelaufen“ oder 34 „Router hört die Lampe schlecht“ bei schwachem Signal).
 
-- **Funkwerte wählen:** Sendeleistung (alle Stufen des Treibers, 2–21 dBm, `STA_TX_LEVELS` in `types.h`) und
+- **Funkwerte wählen:** Sendeleistung (alle Stufen des Treibers, 2–21 dBm, `TX_LEVELS` in `types.h`) und
   Bandbreite (Standard des Treibers, HT20, HT40) als Auswahlfelder; gespeichert über `/set_system_config`
-  (`staTxPower` in 0,25 dBm, `staBandwidth` 0/20/40) in den Systemeinstellungen. Sie gelten ab dem nächsten
+  (`txPower` in 0,25 dBm, `staBandwidth` 0/20/40) in den Systemeinstellungen. Sie gelten ab dem nächsten
   Verbinden mit dem Heimnetz und für den WLAN-Test (`applyStaRadio()`).
 - **Messlauf als Entscheidungshilfe** (`requestWifiTune()` → `tuneLoop()` in `wifi_controller.cpp`, über den
   Ablauf der WLAN-Werkzeuge wie Suche und Test): jede Kombination aus 14 Leistungsstufen × HT20/HT40 einmal —
