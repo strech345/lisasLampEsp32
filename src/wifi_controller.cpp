@@ -660,6 +660,8 @@ void requestTimeSync() {
 // von selbst. Ausgeschaltet: ein bestehendes Heimnetz neben dem Hotspot trennen — außer ein Abgleich läuft (der
 // trennt danach selbst), sonst über dropStaAfterSync() (wartet auf TSF-Erfassung/Werkzeug).
 void homeWithHotspotChanged() {
+    s_homeRetryMs = 0; // eingeschaltet: gleich verbinden, nicht die gestaffelte Wartezeit abwarten
+    s_homeFails = 0;
     if(g_systemSettings->homeWithHotspot || WiFi.getMode() != WIFI_MODE_APSTA)
         return;
     if(s_syncInProgress || s_syncFailPending || s_dropStaPending)

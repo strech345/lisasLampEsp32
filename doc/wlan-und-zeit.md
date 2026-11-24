@@ -26,7 +26,7 @@ Start aus.
 
 Einstellbar unter **WLAN → Hotspot → Heimnetz mit dem Hotspot verbinden** (`homeWithHotspot`, Standard an;
 darunter der Hinweis auf den gemeinsamen Kanal). Ausschalten trennt ein bestehendes Heimnetz neben dem Hotspot
-sofort (`homeWithHotspotChanged()`, ein laufender Abgleich darf fertig werden); Einschalten verbindet bei
+sofort (`homeWithHotspotChanged()`, ein laufender Abgleich darf fertig werden); Einschalten verbindet sofort bei
 laufendem Hotspot von selbst (`homeRetryLoop()`).
 Ist es an, bleibt die Lampe mit dem Heimnetz verbunden, solange der Hotspot läuft. Die Weboberfläche ist dann auch unter
 ihrer Heimnetz-Adresse erreichbar (Einstellungen → WLAN zeigt sie unter dem SSID-Feld als Link). Geht der
