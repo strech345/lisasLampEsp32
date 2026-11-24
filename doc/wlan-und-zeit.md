@@ -38,7 +38,8 @@ Hotspot aus (Laufzeit, „kein Gerät“, Drehknopf), geht das Heimnetz mit aus 
   nicht, zählt der Abgleich als gescheitert (TSF-Fallback), die Verbindung bleibt trotzdem.
 - **Verbindung weg oder Aufbau gescheitert:** `homeRetryLoop()` versucht es erneut, solange der Hotspot läuft:
   nach einem Verlust nach 1 min, nach gescheiterten Versuchen in Folge nach 1, 2, 5, dann alle 10 min
-  (`HOME_RETRY_MIN`). Hängt ein Gerät am Hotspot, gibt es keinen neuen Versuch — jeder sucht einige Sekunden
+  (`HOME_RETRY_MIN`). Hängt ein Gerät am Hotspot oder hing es in den letzten 30 s (`HOME_IDLE_MS`, z. B. Handy
+  wählt sich gerade neu ein), gibt es keinen neuen Versuch — jeder sucht einige Sekunden
   auf allen Kanälen, der Hotspot ist dann kaum erreichbar (auch direkt nach dem Hotspot-Start, solange das
   Heimnetz unerreichbar ist). Ein Verlust nach erfolgreichem Abgleich zählt nicht als gescheiterter
   Abgleich (Ereignis „Heimnetz verloren, neuer Versuch folgt“).

@@ -126,6 +126,10 @@ static unsigned long s_homeRetryMs = 0; // Heimnetz-Zugang: Zeitpunkt des letzte
 // nicht jede Minute passieren.
 static const uint8_t HOME_RETRY_MIN[] = {1, 2, 5, 10};
 static uint8_t s_homeFails = 0; // gescheiterte Heimnetz-Versuche in Folge seit dem Hotspot-Start
+// Ein Gerät, das sich gerade neu einwählt (Handy kurz weg), soll nicht in einen Versuch laufen: neu versucht wird
+// erst, wenn seit HOME_IDLE_MS kein Gerät mehr am Hotspot hing
+#define HOME_IDLE_MS 30000
+static unsigned long s_lastApClientMs = 0;
 static Ev s_dropEv = Ev::STA_OFF_AFTER_NTP; // Ereignistyp für dropStaAfterSync (nach NTP oder mit dem Hotspot)
 // Letzte Anfrage über das Heimnetz (auch automatische Abfragen): Wer die Lampe über das Heimnetz bedient,
 // hängt nicht am Hotspot — die Regel „1 min ohne Gerät → Hotspot aus“ zählt ihn trotzdem als Gerät.
@@ -451,8 +455,9 @@ void checkWifiStop() {
 }
 
 // Heimnetz-Zugang: Solange der Hotspot läuft, das Heimnetz (wieder) verbinden — nach einem Fehlschlag oder
-// Verbindungsverlust gestaffelt (HOME_RETRY_MIN). Hängt ein Gerät am Hotspot, wird nicht neu versucht: Der
-// Versuch würde es durch die Kanalsuche stören, und wer den Hotspot nutzt, braucht das Heimnetz nicht. Läuft der
+// Verbindungsverlust gestaffelt (HOME_RETRY_MIN). Hängt ein Gerät am Hotspot (oder hing es in den letzten
+// HOME_IDLE_MS), wird nicht neu versucht: Der Versuch würde es durch die Kanalsuche stören, und wer den Hotspot
+// nutzt, braucht das Heimnetz nicht. Läuft der
 // Hotspot allein (z. B. nach einem WLAN-Werkzeug oder Einschalten des Schalters), wird das Heimnetz dazugeschaltet.
 static void homeRetryLoop() {
     if(!holdSta() || s_toolActive || s_syncInProgress || s_syncFailPending || s_dropStaPending || isTsfCaptureBusy())
@@ -461,7 +466,11 @@ static void homeRetryLoop() {
     if(m == WIFI_MODE_APSTA && WiFi.status() == WL_CONNECTED)
         return;
     if(s_homeRetryMs != 0) {
-        if(hasWifiClients())
+        if(hasWifiClients()) {
+            s_lastApClientMs = millis();
+            return;
+        }
+        if(s_lastApClientMs != 0 && millis() - s_lastApClientMs < HOME_IDLE_MS)
             return;
         const uint8_t steps = sizeof(HOME_RETRY_MIN) / sizeof(HOME_RETRY_MIN[0]);
         uint8_t idx = s_homeFails == 0 ? 0 : s_homeFails - 1;
