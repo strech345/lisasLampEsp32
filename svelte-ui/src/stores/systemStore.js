@@ -38,7 +38,7 @@ const defaultSystemSettings = {
   // Minuten: Hotspot-Laufzeit ohne Bedienung (0 = unbegrenzt), Zeitabgleich nach Erfolg / Fehlschlag
   apTimeoutMin: 10,
   // Heimnetz mit dem Hotspot verbinden (Oberfläche auch über die Heimnetz-Adresse)
-  homeWithHotspot: true,
+  homeWithHotspot: false,
   syncIntervalMin: 300,
   syncRetryMin: 300,
   ntpServer: "",

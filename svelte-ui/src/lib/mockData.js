@@ -52,7 +52,7 @@ export const mockSystemSettings = {
   eventLogEnabled: true,
   logToUsb: false,
   apTimeoutMin: 10,
-  homeWithHotspot: true,
+  homeWithHotspot: false,
   syncIntervalMin: 300,
   syncRetryMin: 300,
   ntpServer: "pool.ntp.org",

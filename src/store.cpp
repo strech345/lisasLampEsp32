@@ -215,7 +215,7 @@ SystemSettings getDefaultSystemSettings() {
     defaultSettings.eventLogEnabled = true;
     defaultSettings.logToUsb = false;
     defaultSettings.apTimeoutMin = DEFAULT_AP_TIMEOUT_MIN;
-    defaultSettings.homeWithHotspot = true;
+    defaultSettings.homeWithHotspot = false; // Standard aus: Hotspot allein, wie vor dem Heimnetz-Zugang
     defaultSettings.syncIntervalMin = DEFAULT_SYNC_INTERVAL_MIN;
     defaultSettings.syncRetryMin = DEFAULT_SYNC_RETRY_MIN;
     strlcpy(defaultSettings.ntpServer, DEFAULT_NTP_SERVER, sizeof(defaultSettings.ntpServer));

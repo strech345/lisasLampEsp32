@@ -52,7 +52,7 @@ Die Wirkung hängt vom aktuellen Zustand ab (Details: [zustaende.md](zustaende.m
 - Hotspot einschalten (Weboberfläche erreichbar); er startet noch während des Haltens nach 2 s.
   Das ist der **einzige** Weg zum Hotspot — beim
   Start verbindet sich die Lampe nur mit dem Heim-WLAN.
-- Mit eingetragenem Heim-WLAN (und eingeschaltetem **Heimnetz mit dem Hotspot verbinden**, Standard)
+- Mit eingetragenem Heim-WLAN und eingeschaltetem **Heimnetz mit dem Hotspot verbinden** (Standard: aus)
   verbindet sich die Lampe gleichzeitig mit dem Heimnetz und bleibt es, solange
   der Hotspot läuft: Die Weboberfläche ist dann auch unter ihrer Heimnetz-Adresse erreichbar (steht unter
   **Einstellungen → WLAN → Externes WLAN**). Hat der Hotspot ein Passwort, fragt die Seite im Heimnetz einmal

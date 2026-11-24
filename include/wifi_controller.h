@@ -37,6 +37,7 @@ void checkWifiStop();         // Hotspot und Heimnetz getrennt nach ihren Regeln
 bool isWiFiActive();
 void noteWebActivity();       // echte Bedienung der Weboberfläche: Hotspot-Laufzeit (apTimeoutMin) neu starten
 void noteHomeRequest();       // Anfrage über das Heimnetz (auch Polling): zählt für „1 min ohne Gerät“ als Gerät
+bool homeAccessAllowed();     // Bedienung übers Heimnetz erlaubt: Schalter homeWithHotspot an und Hotspot läuft
 
 // Kanal und Adresse von Hotspot und Heimnetz (für /get_net_info). Ist ein Netz aus, stehen die zuletzt
 // bekannten Werte drin (0 = unbekannt). IPs als uint32_t wie IPAddress.

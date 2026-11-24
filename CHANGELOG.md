@@ -27,8 +27,9 @@
   geht es ohne Anmeldung. Bedienung über das Heimnetz hält den Hotspot wie am Hotspot selbst am Laufen.
   Einstellungen → WLAN zeigt Adresse und Kanal von Hotspot und Heimnetz (sonst die zuletzt bekannten) und
   weist darauf hin, dass beide denselben Kanal nutzen; der Hotspot startet gleich auf dem Kanal des Routers.
-  WLAN-Suche, -Test und -Optimierung gehen nur über den Hotspot. Abschaltbar unter WLAN → Hotspot → „Heimnetz
-  mit dem Hotspot verbinden“; das Update setzt die Systemeinstellungen einmalig zurück (neues Feld).
+  WLAN-Suche, -Test und -Optimierung gehen nur über den Hotspot. Einzuschalten unter WLAN → Hotspot →
+  „Heimnetz mit dem Hotspot verbinden“ (**Standard aus**: dann verhält sich die Lampe wie vorher); das Update
+  setzt die Systemeinstellungen einmalig zurück (neues Feld).
 - **Einstellungen → WLAN → Funkwerte und Verbindung optimieren:** Sendeleistung (2–21 dBm) und Bandbreite fürs
   externe WLAN selbst wählbar. Ein Messlauf probiert alle Kombinationen durch; die Tabelle summiert alle Läufe,
   markiert eine Empfehlung und lässt sich nach einem Standortwechsel löschen. Übernommen wird nichts

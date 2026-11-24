@@ -7,7 +7,8 @@
 // Header "X-Lamp-Token" mitschickt (/events: Parameter ?token=, EventSource kann keine Header setzen).
 // Das Token ist unbegrenzt gültig; ändert sich das Hotspot-Passwort, entsteht ein neues (alle Geräte
 // abgemeldet). Ohne Hotspot-Passwort ist die Oberfläche auch im Heimnetz ohne Anmeldung erreichbar.
-// Läuft der Hotspot nicht (Heimnetz nur zum Zeitabgleich), antwortet die Lampe im Heimnetz gar nicht (403).
+// Ist der Schalter „Heimnetz mit dem Hotspot verbinden“ aus (Standard) oder läuft der Hotspot nicht, antwortet
+// die Lampe im Heimnetz gar nicht (403) — wie vor der Einführung des Heimnetz-Zugangs.
 // Reine Logik (Vergleich, Sperre nach Fehlversuchen): lib/lamp_logic/src/auth_logic.h
 
 #include <Arduino.h>
@@ -20,8 +21,9 @@ void initAuth(const char* apPassword);
 // Aus loop() nach dem Speichern der Einstellungen: bei geändertem Hotspot-Passwort neues Token
 void authPasswordChanged(const char* apPassword);
 
-// Über das Heimnetz ist die Lampe nur bedienbar, solange der Hotspot läuft (sonst ist sie dort nur kurz für
-// den Zeitabgleich verbunden). true = Anfrage kam über den Hotspot oder der Hotspot läuft.
+// Über das Heimnetz ist die Lampe nur bedienbar, wenn „Heimnetz mit dem Hotspot verbinden“ an ist und der
+// Hotspot läuft (sonst ist sie dort nur kurz für den Zeitabgleich verbunden → 403, wie früher).
+// true = Anfrage kam über den Hotspot oder Bedienung übers Heimnetz ist erlaubt.
 bool homeAccessOpen(AsyncWebServerRequest* request);
 // true, wenn die Anfrage über den Hotspot kam, oder — solange der Hotspot läuft — der Hotspot kein Passwort hat
 // oder ein gültiges Token dabei ist

@@ -383,7 +383,7 @@ static void apOff(Ev ev, const char* text, bool keepSta = false) {
     logEventf(ev, "%s", text); // Typ ins Ereignisprotokoll, Text seriell
     dnsServer.stop();
     WiFi.mode(mode == WIFI_MODE_APSTA ? WIFI_MODE_STA : WIFI_MODE_NULL);
-    if(mode != WIFI_MODE_APSTA || keepSta || s_syncInProgress || s_syncFailPending)
+    if(mode != WIFI_MODE_APSTA || keepSta || s_syncInProgress || s_syncFailPending || !g_systemSettings->homeWithHotspot)
         return;
     s_dropEv = Ev::STA_OFF_WITH_HOTSPOT;
     s_dropStaPending = true; // dropStaAfterSync() trennt, sobald TSF-Erfassung/Werkzeug fertig sind
@@ -400,6 +400,15 @@ static void staOff(Ev ev, const char* text) {
     s_syncInProgress = false;
     WiFi.mode(mode == WIFI_MODE_APSTA ? WIFI_MODE_AP : WIFI_MODE_NULL);
     restoreApTxPower();
+}
+
+// Darf die Lampe über das Heimnetz bedient werden? Nur mit eingeschaltetem „Heimnetz mit dem Hotspot“ und
+// solange der Hotspot läuft (aus jedem Task erlaubt: esp_wifi_get_mode, ein bool der Einstellungen)
+bool homeAccessAllowed() {
+    if(g_systemSettings == nullptr || !g_systemSettings->homeWithHotspot)
+        return false;
+    wifi_mode_t m = WIFI_MODE_NULL;
+    return esp_wifi_get_mode(&m) == ESP_OK && (m == WIFI_MODE_AP || m == WIFI_MODE_APSTA);
 }
 
 // Merkt sich eine Anfrage über das Heimnetz (auch automatische Abfragen der offenen Seite)
@@ -602,12 +611,16 @@ void startWifi(bool withAP) {
             logEventf(Ev::HOTSPOT_STARTED_WITH_STA, "Hotspot + STA started");
         else
             logEventf(Ev::HOTSPOT_STARTED, "Hotspot started");
-        s_dropStaPending = false; // ein Abgleich, der gerade trennen wollte: Heimnetz-Zugang übernimmt
+        // Nur mit eingeschaltetem „Heimnetz mit dem Hotspot“ — aus: genau das Verhalten von vorher (ein laufender
+        // Abgleich trennt wie geplant, der Hotspot startet auf dem gescannten Kanal)
+        const bool homeAccess = s->homeWithHotspot && s->externalSSID[0] != '\0';
+        if(homeAccess)
+            s_dropStaPending = false; // ein Abgleich, der gerade trennen wollte: Heimnetz-Zugang übernimmt
         s_homeRetryMs = 0;
         s_homeFails = 0;
         s_homeRequestSeen = false;
         WiFi.mode((staOn || addSta) ? WIFI_MODE_APSTA : WIFI_MODE_AP);
-        startAccessPoint((staOn || addSta) ? "APSTA" : "AP", staOn || addSta);
+        startAccessPoint((staOn || addSta) ? "APSTA" : "AP", homeAccess && (staOn || addSta));
         startCaptivePortal();
         serialPrintf("AP aktiv — SSID: '%s'  IP: %s  mode=%d  ch=%u", s->internalSSID, WiFi.softAPIP().toString().c_str(),
                      (int)WiFi.getMode(), (unsigned)currentChannel());
@@ -825,7 +838,7 @@ static void handleStaDisconnected(uint8_t reason) {
         return;
     // Heimnetz-Zugang nach fertigem Abgleich: Verbindung weg (z. B. Router neu gestartet) → kein neuer
     // Fehlschlag fürs Zeitabgleich-Intervall, homeRetryLoop() verbindet nach 1 min neu
-    if(!s_syncInProgress) {
+    if(!s_syncInProgress && holdSta()) {
         if(g_wifiTracker->staConfigValid)
             logEventf(Ev::STA_HOME_LOST, "STA lost, retry later (reason %u)", (unsigned)reason);
         g_wifiTracker->staConfigValid = false;

@@ -4,7 +4,7 @@
 #include "auth.h"
 #include <ESPAsyncWebServer.h>
 #include <esp_random.h>
-#include <esp_wifi.h>
+#include "wifi_controller.h" // homeAccessAllowed
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <mbedtls/sha256.h>
@@ -72,21 +72,15 @@ bool authLoginRequired() {
     return required;
 }
 
-// Hotspot läuft? (esp_wifi_get_mode ist aus jedem Task erlaubt)
-static bool hotspotRunning() {
-    wifi_mode_t m = WIFI_MODE_NULL;
-    return esp_wifi_get_mode(&m) == ESP_OK && (m == WIFI_MODE_AP || m == WIFI_MODE_APSTA);
-}
-
 bool homeAccessOpen(AsyncWebServerRequest* request) {
-    return requestFromHotspot(request) || hotspotRunning();
+    return requestFromHotspot(request) || homeAccessAllowed();
 }
 
 bool requestAuthorized(AsyncWebServerRequest* request) {
     if(requestFromHotspot(request))
         return true;
-    if(!hotspotRunning())
-        return false; // Heimnetz nur zum Zeitabgleich verbunden: keine Bedienung
+    if(!homeAccessAllowed())
+        return false; // Schalter aus oder Heimnetz nur zum Zeitabgleich verbunden: keine Bedienung (wie früher)
     String given;
     if(request->hasHeader(AUTH_HEADER))
         given = request->header(AUTH_HEADER);
