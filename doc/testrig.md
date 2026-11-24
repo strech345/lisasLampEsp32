@@ -160,7 +160,7 @@ rig test -f                     # beim ersten Fehler abbrechen
 | `test_api_config` | Szene wechseln (Log + Push `lamp`), Szene am Drehknopf → Push `log` und Eintrag per `?since=lastSeq`, eigene Farbe (Log zeigt genau diese Farbe), 1…6 Szenen, Helligkeit nicht per API, Dauern/Geschwindigkeit (Push `config`), Wecker speichern, 13 ungültige Eingaben → 400 und unverändert | wird wiederhergestellt |
 | `test_api_system` | Name der Lampe, Party-Tage, Hotspot-Laufzeit und Abgleich-Intervalle mit Grenzen, maskiertes Passwort startet den Hotspot nicht neu, LED-Anzahl, Status-LED per Option aus (der Adapter misst: kein Blinken) und wieder an, unbekannte Option | wird wiederhergestellt |
 | `test_wecker` | Wecker für die nächste Minute per API → löst aus (Log, Push Zustand „Wecker“) → kurzer Druck stoppt ihn (~70 s) | wird wiederhergestellt |
-| `test_heimnetz` | Lampe im **Testnetz** des Adapters (Hotspot + Heimnetz auf einem Kanal); über die Heimnetz-Adresse: Seite offen, API 401, Login falsch/richtig, Token (auch falsch), `/get_net_info` mit `via: home`, `/events?token=`, Werkzeuge 409, 404; WLAN-Test der Lampe (richtig → ok, falsches Passwort, unbekanntes Netz); Testnetz kurz weg → Lampe verbindet neu; Schalter „Heimnetz mit dem Hotspot“ aus/ein; Hotspot aus → Heimnetz aus (~4 min) | Test-Config über die Befehlszeile, danach `restore` |
+| `test_heimnetz` | Lampe im **Testnetz** des Adapters (Hotspot + Heimnetz auf einem Kanal); **NTP vom Adapter** stellt die Uhr (±2 s zum PC, Bezug `ntp`), eine um 10 min verstellte Uhr wird korrigiert (gemessene Abweichung +10 min); über die Heimnetz-Adresse: Seite offen, API 401, Login falsch/richtig, Token (auch falsch), `/get_net_info` mit `via: home`, `/events?token=`, Werkzeuge 409, 404; WLAN-Test der Lampe (richtig → ok, falsches Passwort, unbekanntes Netz); Testnetz kurz weg → Lampe verbindet neu; Schalter „Heimnetz mit dem Hotspot“ aus/ein; Hotspot aus → Heimnetz aus (~4 min) | Test-Config über die Befehlszeile, danach `restore` |
 | `test_neustart` | Werte ändern, `POST /restart`, Hotspot neu öffnen: Werte erhalten, Neustartgrund `software`, Protokoll übersteht den Neustart, danach „Neustart: Software“ und „Start“ | Neustart; Werte werden wiederhergestellt |
 
 - Schläft die Lampe, weckt die Basisklasse sie mit einem kurzen Druck (wird beim Aufwachen ignoriert).
@@ -171,9 +171,13 @@ rig test -f                     # beim ersten Fehler abbrechen
 - **Heimnetz-Tests** erben von `HeimnetzTest`: Die Lampe läuft mit dem normalen Image; die Basisklasse sichert
   ihre Einstellungen über die Befehlszeile (`backup`), spannt das Testnetz auf (Profil `testnetz` in
   `rig.toml`, eigener Name `Lampe-Testnetz`, damit es kein echtes Netz verdeckt; Kanal `TESTNET_CHANNEL`),
-  setzt die Test-Config (Testnetz als externes WLAN, **15 dBm** — mit der angelöteten Antenne scheitert die
+  startet seinen **NTP-Server** (`rig ntp on`, Uhrzeit dieses PCs), setzt die Test-Config (Testnetz als
+  externes WLAN, NTP-Server `192.168.4.1` = Adapter, **15 dBm** — mit der angelöteten Antenne scheitert die
   Verbindung zum nahen Test-ESP ab 18,5 dBm —, kein Deep Sleep, Hotspot bleibt an) und schaltet den Hotspot
-  ein. Am Ende: Hotspot aus, `restore`, Testnetz aus. Hilfen: `console()`, `net()`, `home()`, `login()`.
+  ein. Am Ende: Hotspot aus, `restore`, NTP und Testnetz aus. Hilfen: `console()`, `net()`, `home()`, `login()`.
+- **Uhrzeit ohne Internet:** Ist die Uhr der Lampe nicht synchron, stellt `HotspotTest` sie vor der Einwahl
+  per NTP über das Testnetz (`ensure_clock_synced()`: backup → Testnetz + NTP → `sync` → restore). So laufen
+  auch die Uhr- und Wecker-Tests im Testaufbau, statt übersprungen zu werden.
 - Nach dem Hotspot-Start sucht die Lampe einige Sekunden das Heimnetz (alle Kanäle); eine Einwahl in den
   Hotspot scheitert so lange. `wait_home_attempt()` wartet das ab (`HotspotTest.connect`, `test_wlan`).
 - Nach einem Neustart erst `wait_boot_done()`: Ein Druck während des Starts zählt als Aufweck-Druck und

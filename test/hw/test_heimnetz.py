@@ -1,7 +1,8 @@
 """Heimnetz-Tests: Lampe mit dem Testnetz des Adapters verbunden, Zugriff über ihre Heimnetz-Adresse.
 
-Läuft gegen das normale Image: Die Test-Config (Testnetz als externes WLAN, 15 dBm, kein Deep Sleep,
-Hotspot bleibt an) setzt HeimnetzTest über die serielle Befehlszeile und stellt am Ende alles zurück.
+Läuft gegen das normale Image: Die Test-Config (Testnetz als externes WLAN, NTP-Server = Adapter, 15 dBm,
+kein Deep Sleep, Hotspot bleibt an) setzt HeimnetzTest über die serielle Befehlszeile und stellt am Ende
+alles zurück. Die Uhrzeit kommt vom NTP-Server des Adapters (rig ntp) — kein Internet nötig.
 Voraussetzung: Adapter-RX der Lampe verdrahtet (C6 GPIO19 → C3 GPIO20, doc/testrig.md).
 
 Start:  rig test test_heimnetz
@@ -10,6 +11,7 @@ Heimnetz und verbinden es wieder.
 """
 
 import json
+import re
 import time
 import unittest
 
@@ -44,6 +46,41 @@ class HeimnetzZugangTest(HeimnetzTest):
         self.assertTrue(n["sta"]["ip"].startswith("192.168.4."), n)
         self.assertEqual(n["sta"]["ch"], TESTNET_CHANNEL, n)
         self.assertEqual(n["ap"]["ch"], TESTNET_CHANNEL, n)
+
+    # -- Uhrzeit per NTP vom Adapter (ohne Internet) ------------------------------
+
+    def _clock(self) -> dict:
+        status, body = self.home("GET", "/get_system_info", token=self._token())
+        self.assertEqual(status, 200)
+        return json.loads(body)["clock"]
+
+    def test_01a_ntp_vom_adapter_stellt_uhr(self):
+        """Mit dem Testnetz verbunden fragt die Lampe den NTP-Server des Adapters; die Uhr geht danach auf
+        ±2 s wie dieser PC, Bezug „ntp“."""
+        seq = self.rig.mark("NTP von Hand")
+        self.console("sync")
+        self.rig.wait(r"NTP sync", after=seq, timeout=20, src=["uart0"])
+        self.assertGreaterEqual(self.rig.ntp_status()["requests"], 1)
+        c = self._clock()
+        self.assertEqual(c["ref"], "ntp", c)
+        self.assertLessEqual(abs(c["now"] - time.time()), 2, c)
+
+    def test_01b_ntp_korrigiert_falsche_uhr(self):
+        """Uhr der Lampe um 10 min zurückstellen (Uhrzeit „vom Gerät“), dann NTP: die gemessene Abweichung
+        liegt bei +10 min und die Uhr stimmt wieder."""
+        wrong_ms = int((time.time() - 600) * 1000)
+        status, _ = self.home("POST", "/set_time", json.dumps({"unixMs": wrong_ms}), token=self._token())
+        self.assertEqual(status, 200)
+        t0 = time.monotonic()
+        while abs(self._clock()["now"] - (time.time() - 600)) > 3:
+            self.assertLess(time.monotonic() - t0, 5, "Uhr wurde nicht zurückgestellt")
+            time.sleep(0.3)
+        seq = self.rig.mark("NTP nach falscher Uhr")
+        self.console("sync")
+        drift = self.rig.wait(r"NTP sync: drift [+-]?\d+ms", after=seq, timeout=20, src=["uart0"])
+        drift_ms = int(re.search(r"drift ([+-]?\d+)ms", drift.text).group(1))
+        self.assertAlmostEqual(drift_ms, 600_000, delta=5_000)
+        self.assertLessEqual(abs(self._clock()["now"] - time.time()), 2)
 
     # -- Zugriff und Anmeldung ----------------------------------------------------
 

@@ -21,6 +21,7 @@ LED = "status_led"  # Signalname der blauen Status-LED in rig.toml
 PROFILE = "lamp"    # WLAN-Profil des Hotspots in rig.toml
 TESTNET = "testnetz"  # WLAN-Profil des Test-Heimnetzes, das der Adapter selbst aufspannt (rig.toml)
 TESTNET_CHANNEL = 11  # Kanal des Testnetzes; der Hotspot der Lampe muss ihm folgen
+TESTNET_NTP = "192.168.4.1"  # Adresse des Adapters im Testnetz = NTP-Server (rig ntp)
 
 # Felder, die die API-Tests ändern und am Ende wiederherstellen
 CONFIG_FIELDS = ["sets", "activeSet", "goodNightDuration", "alarmDuration", "animationSpeed", "alarms"]
@@ -80,6 +81,91 @@ class LampTest(unittest.TestCase):
                 pass
         time.sleep(1.0)
 
+    # -- Befehlszeile der Lampe -------------------------------------------------
+
+    @classmethod
+    def console(cls, line: str, timeout: float = 8.0) -> str:
+        """Befehl an die serielle Befehlszeile → Antworttext (Stücke "@tag~" zusammengesetzt).
+        "@err …" löst AssertionError aus."""
+        tag = line.split(" ", 1)[0]
+        seq = cls.rig.mark(f"lampe {tag}")
+        cls.rig.uart_send(line + "\n", "lamp")
+        cls.rig.wait(rf"^@({re.escape(tag)}|err) ", after=seq, timeout=timeout, src=["uart0"])
+        buf = ""
+        for e in cls.rig.log(after=seq, src=["uart0"]):
+            m = re.match(r"^@(\S+) ?(.*)$", e.text)
+            if not m:
+                continue
+            if m.group(1) == "err":
+                raise AssertionError(f"Lampe: {line.split(' ', 1)[0]}: {m.group(2)}")
+            if m.group(1) == tag + "~":
+                buf += m.group(2)
+            elif m.group(1) == tag:
+                return buf + m.group(2)
+        raise AssertionError(f"Lampe: keine Antwort auf {tag}")
+
+    @classmethod
+    def net(cls) -> dict:
+        return json.loads(cls.console("net"))
+
+    @classmethod
+    def wait_home_connected(cls, timeout: float = 45.0) -> dict:
+        """Wartet, bis die Lampe mit dem Testnetz verbunden ist → net-Daten."""
+        t0 = time.monotonic()
+        while True:
+            n = cls.net()
+            if n["sta"]["connected"]:
+                return n
+            if time.monotonic() - t0 > timeout:
+                raise AssertionError(f"Lampe nach {timeout:g} s nicht mit dem Testnetz verbunden: {n}")
+            time.sleep(1.0)
+
+    # -- Testnetz (AP des Adapters) ---------------------------------------------
+
+    @classmethod
+    def net_on(cls) -> None:
+        ssid, pw = cls.rig.project.wifi_profile(TESTNET)
+        cls.rig.cmd(build("wifi", "ap", ssid, pw, TESTNET_CHANNEL), 15, log_as=f"wifi ap {ssid} *** {TESTNET_CHANNEL}")
+
+    @classmethod
+    def net_off(cls) -> None:
+        cls.rig.cmd("wifi ap off")
+
+    @classmethod
+    def heimnetz_settings(cls) -> dict:
+        """Lampe ins Testnetz: Testnetz als externes WLAN (ohne Fallback), NTP-Server = Adapter, 15 dBm (mit der
+        angelöteten Antenne scheitert die Verbindung zum nahen Test-ESP ab 18,5 dBm, gemessen 24.11.2026)."""
+        ssid, pw = cls.rig.project.wifi_profile(TESTNET)
+        return {"externalSSID": ssid, "externalPW": pw, "externalSSID2": "", "externalPW2": "",
+                "ntpServer": TESTNET_NTP, "staTxPower": 60, "staBandwidth": 0, "staRetries": 3}
+
+    @classmethod
+    def ensure_clock_synced(cls) -> None:
+        """Stellt die Uhr der Lampe per NTP über das Testnetz, falls sie nicht synchron ist — ohne Internet:
+        Der Adapter spannt das Testnetz auf und beantwortet NTP mit der Uhrzeit dieses PCs. Danach werden die
+        Einstellungen zurückgesetzt (Befehlszeile backup/restore) und Testnetz und NTP abgeschaltet."""
+        if json.loads(cls.console("time"))["synced"]:
+            return
+        cls.console("backup")
+        cls.net_on()
+        cls.rig.ntp_on()
+        try:
+            seq = cls.rig.mark("Uhr per NTP stellen")
+            cls.console("set " + json.dumps(cls.heimnetz_settings(), separators=(",", ":")))
+            cls.console("sync")
+            cls.rig.wait(r"NTP sync successful|NTP sync: drift", after=seq, timeout=45, src=["uart0"])
+        finally:
+            seq = cls.rig.mark("Einstellungen zurück")
+            cls.console("restore")
+            cls.rig.ntp_off()
+            cls.net_off()
+            try:  # restore startet einen Abgleich mit dem eigentlichen Heimnetz; abwarten, bis er vorbei ist
+                cls.rig.wait(r"STA off|STA failed", after=seq, timeout=70, src=["uart0"])
+            except TimeoutError:
+                pass
+        if not json.loads(cls.console("time"))["synced"]:
+            raise AssertionError("Uhr der Lampe per NTP über das Testnetz nicht gestellt")
+
     @classmethod
     def wait_home_attempt(cls, after: int, timeout: float = 70.0) -> None:
         """Nach dem Hotspot-Start: Verbindet die Lampe dazu das Heimnetz, sucht sie dafür einige Sekunden auf
@@ -118,6 +204,7 @@ class HotspotTest(LampTest):
         super().setUpClass()
         cls.ssid, _ = cls.rig.project.wifi_profile(PROFILE)
         cls("run").ensure_awake()  # Hilfsinstanz: ensure_awake ist eine Instanzmethode
+        cls.ensure_clock_synced()  # vor der Einwahl: Uhr ohne Internet per NTP vom Adapter
         cls.connect()
         cls.saved_config = cls.get_json("/get_config")
         cls.saved_system = cls.get_json("/get_system_config")
@@ -259,6 +346,7 @@ class HeimnetzTest(LampTest):
         cls.saved = json.loads(cls.console("get"))
         cls.console("backup")
         cls.net_on()  # vor dem Umstellen, damit die Lampe gleich verbinden kann
+        cls.rig.ntp_on()
         cls.console("set " + json.dumps(cls.settings_for_tests(), separators=(",", ":")))
         cls.console("ap on")
         cls.ip = cls.wait_home_connected()["sta"]["ip"]
@@ -275,66 +363,15 @@ class HeimnetzTest(LampTest):
                 time.sleep(0.3)
         finally:
             try:
+                cls.rig.ntp_off()
                 cls.net_off()
             finally:
                 super().tearDownClass()
 
     @classmethod
     def settings_for_tests(cls) -> dict:
-        """Test-Config: Testnetz als externes WLAN, kein Fallback, 15 dBm, kein Deep Sleep, Hotspot bleibt an."""
-        return {"externalSSID": cls.net_ssid, "externalPW": cls.net_pw, "externalSSID2": "", "externalPW2": "",
-                "staTxPower": 60, "staBandwidth": 0, "staRetries": 3, "deepSleepEnabled": False,
-                "apTimeoutMin": 0, "homeWithHotspot": True}
-
-    # -- Befehlszeile der Lampe -------------------------------------------------
-
-    @classmethod
-    def console(cls, line: str, timeout: float = 8.0) -> str:
-        """Befehl an die serielle Befehlszeile → Antworttext (Stücke "@tag~" zusammengesetzt).
-        "@err …" löst AssertionError aus."""
-        tag = line.split(" ", 1)[0]
-        seq = cls.rig.mark(f"lampe {tag}")
-        cls.rig.uart_send(line + "\n", "lamp")
-        cls.rig.wait(rf"^@({re.escape(tag)}|err) ", after=seq, timeout=timeout, src=["uart0"])
-        buf = ""
-        for e in cls.rig.log(after=seq, src=["uart0"]):
-            m = re.match(r"^@(\S+) ?(.*)$", e.text)
-            if not m:
-                continue
-            if m.group(1) == "err":
-                raise AssertionError(f"Lampe: {line.split(' ', 1)[0]}: {m.group(2)}")
-            if m.group(1) == tag + "~":
-                buf += m.group(2)
-            elif m.group(1) == tag:
-                return buf + m.group(2)
-        raise AssertionError(f"Lampe: keine Antwort auf {tag}")
-
-    @classmethod
-    def net(cls) -> dict:
-        return json.loads(cls.console("net"))
-
-    @classmethod
-    def wait_home_connected(cls, timeout: float = 45.0) -> dict:
-        """Wartet, bis die Lampe mit dem Testnetz verbunden ist → net-Daten."""
-        t0 = time.monotonic()
-        while True:
-            n = cls.net()
-            if n["sta"]["connected"]:
-                return n
-            if time.monotonic() - t0 > timeout:
-                raise AssertionError(f"Lampe nach {timeout:g} s nicht mit dem Testnetz verbunden: {n}")
-            time.sleep(1.0)
-
-    # -- Testnetz (AP des Adapters) ---------------------------------------------
-
-    @classmethod
-    def net_on(cls) -> None:
-        cls.rig.cmd(build("wifi", "ap", cls.net_ssid, cls.net_pw, TESTNET_CHANNEL), 15,
-                    log_as=f"wifi ap {cls.net_ssid} *** {TESTNET_CHANNEL}")
-
-    @classmethod
-    def net_off(cls) -> None:
-        cls.rig.cmd("wifi ap off")
+        """Test-Config: Testnetz mit NTP vom Adapter (heimnetz_settings), kein Deep Sleep, Hotspot bleibt an."""
+        return {**cls.heimnetz_settings(), "deepSleepEnabled": False, "apTimeoutMin": 0, "homeWithHotspot": True}
 
     # -- Anfragen über das Heimnetz ---------------------------------------------
 

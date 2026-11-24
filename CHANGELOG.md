@@ -7,6 +7,9 @@
   Weboberfläche nicht erreichbar ist. Vom Rechner aus über den Test-Adapter: `scripts/lampe-cmd`.
   `backup`/`restore` sichern die Einstellungen für Tests. Neue Hardware-Tests `test_heimnetz`: Der Adapter
   spannt ein eigenes Testnetz auf, die Lampe läuft mit dem normalen Image und einer Test-Config.
+- **Tests ohne Internet:** Der Test-Adapter (esp-testrig) beantwortet NTP im Testnetz mit der Uhrzeit des PCs;
+  die Heimnetz-Tests prüfen damit den NTP-Abgleich (auch eine falsch gehende Uhr), und die Uhr-/Wecker-Tests
+  stellen die Uhr vorher selbst, statt übersprungen zu werden. Befehlszeile: `time`.
 - **Heimnetz-Zugang:** Neuversuche gestaffelt (1, 2, 5, dann alle 10 min) und nie, solange ein Gerät am
   Hotspot hängt — jeder Versuch stört den Hotspot einige Sekunden.
 - **WLAN-Test:** Ein unbekanntes Netz meldet wieder „nicht gefunden“ statt „fehlgeschlagen“ (der Grund des
