@@ -120,7 +120,12 @@ static void syncFailed(Ev ev, const char* text);
 // Heimnetz senden dann auf demselben Kanal, dem des Routers.
 static bool s_syncInProgress = false;   // Verbindungsversuch mit NTP-Abgleich läuft (beginSta bis Erfolg/Fehlschlag)
 static unsigned long s_homeRetryMs = 0; // Heimnetz-Zugang: Zeitpunkt des letzten Fehlschlags/Verlusts
-#define HOME_RETRY_MS 60000              // danach neuer Verbindungsversuch, solange der Hotspot läuft
+// Wartezeit bis zum nächsten Versuch, solange der Hotspot läuft (Minuten): nach einem Verlust 1 min, nach
+// gescheiterten Versuchen in Folge 1, 2, 5, dann alle 10 min. Jeder Versuch sucht einige Sekunden auf allen
+// Kanälen — der Hotspot ist dann kaum erreichbar; bei unerreichbarem Heimnetz (z. B. Lampe woanders) soll das
+// nicht jede Minute passieren.
+static const uint8_t HOME_RETRY_MIN[] = {1, 2, 5, 10};
+static uint8_t s_homeFails = 0; // gescheiterte Heimnetz-Versuche in Folge seit dem Hotspot-Start
 static Ev s_dropEv = Ev::STA_OFF_AFTER_NTP; // Ereignistyp für dropStaAfterSync (nach NTP oder mit dem Hotspot)
 // Letzte Anfrage über das Heimnetz (auch automatische Abfragen): Wer die Lampe über das Heimnetz bedient,
 // hängt nicht am Hotspot — die Regel „1 min ohne Gerät → Hotspot aus“ zählt ihn trotzdem als Gerät.
@@ -446,16 +451,25 @@ void checkWifiStop() {
 }
 
 // Heimnetz-Zugang: Solange der Hotspot läuft, das Heimnetz (wieder) verbinden — nach einem Fehlschlag oder
-// Verbindungsverlust frühestens nach HOME_RETRY_MS. Läuft der Hotspot allein (z. B. nach einem WLAN-Werkzeug),
-// wird das Heimnetz dazugeschaltet.
+// Verbindungsverlust gestaffelt (HOME_RETRY_MIN). Hängt ein Gerät am Hotspot, wird nicht neu versucht: Der
+// Versuch würde es durch die Kanalsuche stören, und wer den Hotspot nutzt, braucht das Heimnetz nicht. Läuft der
+// Hotspot allein (z. B. nach einem WLAN-Werkzeug oder Einschalten des Schalters), wird das Heimnetz dazugeschaltet.
 static void homeRetryLoop() {
     if(!holdSta() || s_toolActive || s_syncInProgress || s_syncFailPending || s_dropStaPending || isTsfCaptureBusy())
         return;
     wifi_mode_t m = WiFi.getMode();
     if(m == WIFI_MODE_APSTA && WiFi.status() == WL_CONNECTED)
         return;
-    if(s_homeRetryMs != 0 && millis() - s_homeRetryMs < HOME_RETRY_MS)
-        return;
+    if(s_homeRetryMs != 0) {
+        if(hasWifiClients())
+            return;
+        const uint8_t steps = sizeof(HOME_RETRY_MIN) / sizeof(HOME_RETRY_MIN[0]);
+        uint8_t idx = s_homeFails == 0 ? 0 : s_homeFails - 1;
+        if(idx >= steps)
+            idx = steps - 1;
+        if(millis() - s_homeRetryMs < (unsigned long)HOME_RETRY_MIN[idx] * 60000UL)
+            return;
+    }
     s_homeRetryMs = millis();
     if(m == WIFI_MODE_AP) {
         startWifi(false); // Heimnetz dazuschalten (APSTA)
@@ -581,6 +595,7 @@ void startWifi(bool withAP) {
             logEventf(Ev::HOTSPOT_STARTED, "Hotspot started");
         s_dropStaPending = false; // ein Abgleich, der gerade trennen wollte: Heimnetz-Zugang übernimmt
         s_homeRetryMs = 0;
+        s_homeFails = 0;
         s_homeRequestSeen = false;
         WiFi.mode((staOn || addSta) ? WIFI_MODE_APSTA : WIFI_MODE_AP);
         startAccessPoint((staOn || addSta) ? "APSTA" : "AP", staOn || addSta);
@@ -798,7 +813,7 @@ static void handleStaDisconnected(uint8_t reason) {
     if(curMode != WIFI_MODE_APSTA && curMode != WIFI_MODE_STA)
         return;
     // Heimnetz-Zugang nach fertigem Abgleich: Verbindung weg (z. B. Router neu gestartet) → kein neuer
-    // Fehlschlag fürs Zeitabgleich-Intervall, homeRetryLoop() verbindet nach HOME_RETRY_MS neu
+    // Fehlschlag fürs Zeitabgleich-Intervall, homeRetryLoop() verbindet nach 1 min neu
     if(!s_syncInProgress) {
         if(g_wifiTracker->staConfigValid)
             logEventf(Ev::STA_HOME_LOST, "STA lost, retry later (reason %u)", (unsigned)reason);
@@ -853,13 +868,15 @@ static void syncFailed(Ev ev, const char* text) {
 }
 
 // Schaltet nach gescheitertem Versuch das Heimnetz ab, sobald der TSF-Fallback fertig ist. Läuft der Hotspot
-// (Heimnetz-Zugang), bleibt die STA-Schnittstelle an und homeRetryLoop() versucht es nach HOME_RETRY_MS erneut.
+// (Heimnetz-Zugang), bleibt die STA-Schnittstelle an und homeRetryLoop() versucht es gestaffelt erneut.
 static void dropStaAfterFail() {
     if(!s_syncFailPending || isTsfCaptureBusy())
         return;
     s_syncFailPending = false;
     if(holdSta()) {
         s_homeRetryMs = millis();
+        if(s_homeFails < 255)
+            s_homeFails++;
         return;
     }
     staOff(Ev::STA_OFF_AFTER_FAILED_SYNC, "STA off after failed sync");
@@ -912,6 +929,7 @@ static void processWifiEvents() {
             logEventf(Ev::STA_CONNECTED, "STA connected, NTP sync");
             g_wifiTracker->staConfigValid = true;
             g_wifiTracker->lastStaConnectionTime = millis();
+            s_homeFails = 0;
             rememberNet(); // Adresse und Kanal für die Anzeige (Hotspot folgt jetzt dem Kanal des Routers)
             syncTimeWithNTP();
             break;
@@ -972,7 +990,12 @@ void WiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
         break;
     case ARDUINO_EVENT_WIFI_STA_DISCONNECTED:
         serialPrint("STA Disconnected");
-        s_lastDisconnectReason = info.wifi_sta_disconnected.reason;
+        // Selbst ausgelöstes Trennen (8 = ASSOC_LEAVE, 36 = STA_LEAVING: die Arduino-Bibliothek trennt vor jedem
+        // Neuversuch) überschreibt nicht den eigentlichen Grund — sonst meldete der WLAN-Test bei unbekanntem
+        // Netz „failed“ statt „not_found“ (201 kommt immer zusammen mit 36)
+        if(info.wifi_sta_disconnected.reason != WIFI_REASON_ASSOC_LEAVE
+           && info.wifi_sta_disconnected.reason != WIFI_REASON_STA_LEAVING)
+            s_lastDisconnectReason = info.wifi_sta_disconnected.reason;
         postMsg(MSG_DISCONNECTED, false, info.wifi_sta_disconnected.reason);
         break;
     default:
