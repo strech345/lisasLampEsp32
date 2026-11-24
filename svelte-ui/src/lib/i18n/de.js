@@ -181,6 +181,7 @@ export default {
   "ev.118": "Anmeldung über das Heimnetz: Passwort falsch",
   "ev.119": "Anmeldung über das Heimnetz kurz gesperrt (zu viele Fehlversuche)",
   "ev.120": "Neues Anmelde-Token (Hotspot-Passwort geändert), alle Geräte abgemeldet",
+  "ev.121": "Heimnetz aus: „Heimnetz mit dem Hotspot verbinden“ ausgeschaltet",
   "ev.130": "NTP veraltet",
   "ev.131": "NTP-Abgleich über Web ausgelöst",
   "ev.132": "NTP-Abgleich erfolgreich",

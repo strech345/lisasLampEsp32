@@ -181,6 +181,7 @@ export default {
   "ev.118": "Login via home WiFi: wrong password",
   "ev.119": "Login via home WiFi locked briefly (too many attempts)",
   "ev.120": "New login token (hotspot password changed), all devices logged out",
+  "ev.121": "Home WiFi off: “connect home WiFi with the hotspot” switched off",
   "ev.130": "NTP stale",
   "ev.131": "NTP sync triggered via web",
   "ev.132": "NTP sync successful",

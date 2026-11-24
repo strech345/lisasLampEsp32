@@ -94,6 +94,7 @@ bool evKnown(uint8_t type) {
     case Ev::LOGIN_FAILED:
     case Ev::LOGIN_LOCKED:
     case Ev::AUTH_TOKEN_NEW:
+    case Ev::STA_OFF_SETTING:
     case Ev::NTP_STALE:
     case Ev::NTP_SYNC_TRIGGERED_WEB:
     case Ev::NTP_SYNC_OK:

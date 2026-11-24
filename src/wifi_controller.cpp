@@ -649,7 +649,7 @@ void homeWithHotspotChanged() {
         return;
     if(s_syncInProgress || s_syncFailPending || s_dropStaPending)
         return;
-    s_dropEv = Ev::STA_OFF_AFTER_NTP_HOTSPOT_STAYS;
+    s_dropEv = Ev::STA_OFF_SETTING;
     s_dropStaPending = true;
 }
 
@@ -880,6 +880,8 @@ static void dropStaAfterSync() {
         return;
     if(ev == Ev::STA_OFF_WITH_HOTSPOT)
         staOff(ev, "STA off with hotspot");
+    else if(ev == Ev::STA_OFF_SETTING)
+        staOff(ev, "STA off (setting)");
     else if(WiFi.getMode() == WIFI_MODE_APSTA)
         staOff(Ev::STA_OFF_AFTER_NTP_HOTSPOT_STAYS, "STA off after NTP, hotspot stays");
     else

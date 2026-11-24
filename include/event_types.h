@@ -113,6 +113,7 @@ enum class Ev : uint8_t {
     LOGIN_FAILED = 118, // "Login failed" — Anmeldung über das Heimnetz: Passwort falsch
     LOGIN_LOCKED = 119, // "Login locked" — Anmeldung über das Heimnetz kurz gesperrt (zu viele Fehlversuche)
     AUTH_TOKEN_NEW = 120, // "Auth token new" — Neues Anmelde-Token (Hotspot-Passwort neu/geändert), alle Geräte abgemeldet
+    STA_OFF_SETTING = 121, // "STA off (setting)" — Heimnetz aus: „Heimnetz mit dem Hotspot verbinden“ ausgeschaltet
 
     // --- 130-179 Uhr (NTP / TSF / RDS / RTC-Quarz / Browser) ---
     NTP_STALE = 130, // "NTP stale" — NTP-Abgleich seit 24 h nicht mehr erfolgt, Status zurückgenommen
