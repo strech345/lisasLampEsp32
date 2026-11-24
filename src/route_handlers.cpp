@@ -426,7 +426,7 @@ static void handleGetWifiTest(AsyncWebServerRequest* request, const String&) {
     request->send(200, "application/json", getWifiTestJson());
 }
 
-// POST /trigger_wifi_tune: Messlauf der WLAN-Optimierung mit dem gespeicherten Heimnetz starten (≈ 2–5 min);
+// POST /trigger_wifi_tune: Messlauf der WLAN-Optimierung mit dem gespeicherten Heimnetz starten (≈ 2–6 min);
 // Ergebnis über GET /get_wifi_tune. 409 = Suche/Test/Optimierung läuft schon
 static void handleTriggerWifiTune(AsyncWebServerRequest* request, const String&) {
     if(!wifiToolAllowed(request))
@@ -440,6 +440,33 @@ static void handleTriggerWifiTune(AsyncWebServerRequest* request, const String&)
 
 static void handleGetWifiTune(AsyncWebServerRequest* request, const String&) {
     request->send(200, "application/json", getWifiTuneJson());
+}
+
+// GET /wifi_speedtest?n=<Byte>: Testdaten für die Handy-Phase der WLAN-Optimierung (Standard 32 KB, 1 KB–256 KB).
+// Die Weboberfläche fragt während eines Messlaufs ununterbrochen an. Testdaten gibt es nur in der Handy-Phase
+// (die Lampe zählt beim Füllen des Sendepuffers mit, noteTuneApBytes, und pingt das Gerät an); sonst sofort
+// 204 ohne Inhalt — sonst belegte der Download den Funkkanal, während die Lampe den Router anpingt (gemessen:
+// 10–80 % Verlust). Inhalt ist ein festes Muster, nie gecacht.
+static void handleWifiSpeedtest(AsyncWebServerRequest* request, const String&) {
+    const uint32_t ip = (uint32_t)request->client()->remoteIP(); // das Handy (wird in der Handy-Phase gepingt)
+    if(!tuneApPhaseActive()) {
+        noteTuneApBytes(0, ip); // Adresse schon vor der Handy-Phase merken
+        request->send(204);
+        return;
+    }
+    size_t n = 32768;
+    if(request->hasParam("n"))
+        n = (size_t)strtoul(request->getParam("n")->value().c_str(), nullptr, 10);
+    n = n < 1024 ? 1024 : n > 262144 ? 262144 : n;
+    AsyncWebServerResponse* response = request->beginResponse(
+        "application/octet-stream", n, [n, ip](uint8_t* buf, size_t maxLen, size_t index) -> size_t {
+            const size_t len = index >= n ? 0 : (n - index < maxLen ? n - index : maxLen);
+            memset(buf, 'L', len);
+            noteTuneApBytes(len, ip);
+            return len;
+        });
+    response->addHeader("Cache-Control", "no-store");
+    request->send(response);
 }
 
 // POST /clear_wifi_tune: gesammelte Messwerte der Optimierung löschen (neuer Standort); 409 = Lauf aktiv
@@ -543,5 +570,6 @@ std::vector<Route> initRouteHandlers(GenericStateUpdateCallback stateCallback) {
             {"/trigger_wifi_tune", HTTP_POST, handleTriggerWifiTune},
             {"/get_wifi_tune", HTTP_GET, handleGetWifiTune},
             {"/clear_wifi_tune", HTTP_POST, handleClearWifiTune},
+            {"/wifi_speedtest", HTTP_GET, handleWifiSpeedtest},
             {"/factory_reset", HTTP_POST, handleFactoryReset}};
 }

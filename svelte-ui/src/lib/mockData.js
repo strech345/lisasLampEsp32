@@ -126,10 +126,15 @@ export const mockFetch = (url, options) => {
                 { id: "c4:e9:84", gen: 0, ch: 11, hist: [] }] }) });
       } else if (url.includes("/get_wifi_tune")) {
         resolve({ ok: true, json: () => Promise.resolve({ status: "done", result: "done", step: 28, total: 28, runs: 2,
-          combos: [{ tx: 11, bw: 20, ok: 0, tries: 2, ms: 0, rssi: 0, reason: 201, best: false },
-                   { tx: 17, bw: 20, ok: 1, tries: 2, ms: 4100, rssi: -78, reason: 2, best: false },
-                   { tx: 17, bw: 40, ok: 2, tries: 2, ms: 1150, rssi: -74, reason: 0, best: true },
-                   { tx: 19.5, bw: 20, ok: 2, tries: 2, ms: 2300, rssi: -76, reason: 0, best: false }] }) });
+          phone: true,
+          combos: [{ tx: 2, bw: 20, ok: 1, tries: 1, ms: 2315, rssi: -53, reason: 0, loss: 0, ping: 4, best: false },
+                   { tx: 2, bw: 40, ok: 1, tries: 1, ms: 1075, rssi: -53, reason: 0, loss: 0, ping: 3, best: false, apOk: 1, apTries: 1, apLoss: 0, apPing: 3, apKbps: 138 },
+                   { tx: 11, bw: 20, ok: 1, tries: 1, ms: 1062, rssi: -51, reason: 0, loss: 0, ping: 4, best: false },
+                   { tx: 11, bw: 40, ok: 1, tries: 1, ms: 1066, rssi: -53, reason: 0, loss: 0, ping: 3, best: true, apOk: 1, apTries: 1, apLoss: 0, apPing: 2, apKbps: 143 },
+                   { tx: 17, bw: 20, ok: 1, tries: 1, ms: 1120, rssi: -51, reason: 0, loss: 10, ping: 8, best: false },
+                   { tx: 17, bw: 40, ok: 1, tries: 1, ms: 1199, rssi: -55, reason: 0, loss: 10, ping: 7, best: false, apOk: 1, apTries: 1, apLoss: 10, apPing: 7, apKbps: 55 },
+                   { tx: 19, bw: 20, ok: 0, tries: 1, ms: 0, rssi: 0, reason: 2, loss: -1, ping: 0, best: false },
+                   { tx: 19, bw: 40, ok: 0, tries: 1, ms: 0, rssi: 0, reason: 202, loss: -1, ping: 0, best: false, apOk: 0, apTries: 1, apLoss: 100, apPing: 0, apKbps: 0 }] }) });
       } else if (url.includes("/get_wifi_test")) {
         resolve({ ok: true, json: () => Promise.resolve({ status: "done", result: "wrong_password", slot: 1 }) });
       } else if (url.includes("/set_config") && options && options.method === "POST") {

@@ -2,6 +2,17 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **WLAN-Optimierung misst auch die Strecke zum Handy:** Ist man beim Start über den Hotspot verbunden, lädt die
+  Seite während des Messlaufs Testdaten, und die Lampe misst nach dem HT40-Versuch jeder Sendeleistung 3 s lang
+  Durchsatz und Ping zum Handy. Zum Router misst sie nach jedem Verbinden ebenfalls Ping und Verlust. Neue
+  Tabelle mit den Gruppen „Router (STA)“ und „Handy (AP, HT40)“ (je Erfolg, Verlust, Ping, beim Handy KB/s);
+  die Empfehlung ist hinterlegt und fett und berücksichtigt beide Seiten. Die gesammelten Messwerte werden
+  dabei einmal zurückgesetzt (neues Format).
+  An-/Abmeldungen am Hotspot stehen mit Grund und Sendeleistung im seriellen Log.
+
+- **Eine Sendeleistung für Hotspot und Heimnetz:** Die Einstellung „Sendeleistung“ (WLAN → Funkwerte, Standard
+  17 dBm) gilt jetzt auch für den Hotspot; vorher sendete er fest mit 17 dBm und nur während einer
+  Heimnetz-Verbindung mit dem eingestellten Wert. JSON-Feld `staTxPower` heißt jetzt `txPower`.
 - **Serielle Befehlszeile** über UART0 (RX/TX) zum Debuggen und für Hardware-Tests: Einstellungen lesen und
   setzen, Hotspot ein/aus, WLAN-Suche, -Test und -Optimierung starten und Ergebnisse holen — auch wenn die
   Weboberfläche nicht erreichbar ist. Vom Rechner aus über den Test-Adapter: `scripts/lampe-cmd`.

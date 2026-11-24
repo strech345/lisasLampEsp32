@@ -124,6 +124,20 @@ struct WifiTuneStat {
     uint32_t msSum;    // Summe der Zeiten bis zur IP (nur erfolgreiche)
     int32_t rssiSum;   // Summe des Router-Signals (dBm, nur erfolgreiche)
     uint8_t lastReason; // Trennungsgrund des letzten Fehlversuchs (0 = keiner)
+    // Ping an den Router nach erfolgreichem Verbinden → Verlust = 1 − pingRecv / pingSent, Ping = pingRttSum / pingRecv
+    uint16_t pingSent;
+    uint16_t pingRecv;
+    uint32_t pingRttSum; // ms, Summe der Antwortzeiten
+    // Handy-Phase (nur HT40-Kombinationen und nur Läufe, bei deren Start ein Gerät am Hotspot war): gleich nach
+    // dem Heimnetz-Versuch lädt die Weboberfläche bei derselben Sendeleistung Testdaten (GET /wifi_speedtest),
+    // die Lampe zählt mit und pingt das Handy an
+    uint16_t apTries;  // Handy-Phasen insgesamt
+    uint16_t apOk;     // davon Phasen mit Gerät am Hotspot, in denen Testdaten ankamen (≥ TUNE_AP_MIN_BYTES)
+    uint32_t apBytes;  // gesendete Testdaten, Summe aller Phasen (Byte)
+    uint32_t apMs;     // Dauer aller Phasen (ms) → Durchsatz = apBytes / apMs
+    uint16_t apPingSent; // Pings ans Handy (0 = Adresse unbekannt, nicht gepingt)
+    uint16_t apPingRecv;
+    uint32_t apPingRttSum; // ms
 };
 struct WifiTuneStats {
     uint16_t runs; // Anzahl abgeschlossener Läufe

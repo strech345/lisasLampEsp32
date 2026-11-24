@@ -81,6 +81,24 @@ export async function getJson(url, { background = false } = {}) {
   return res.json();
 }
 
+// Lädt url vollständig (z. B. Testdaten von /wifi_speedtest) und gibt die Anzahl empfangener Bytes zurück (0 bei
+// 204 ohne Inhalt); bricht nach timeoutMs ab (wirft dann). Zählt als automatische Abfrage (keine Bedienung), nie aus dem Cache.
+export async function downloadBytes(url, timeoutMs) {
+  if (isMockEnabled()) {
+    await new Promise((r) => setTimeout(r, 200));
+    return 32768;
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { headers: { ...BACKGROUND_HEADERS, ...authHeaders() }, cache: "no-store", signal: ctrl.signal });
+    if (!res.ok) throw new ApiError(`HTTP ${res.status}`, res.status);
+    return (await res.arrayBuffer()).byteLength;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // POST mit JSON-Body (Standard "{}"); gibt die Antwort als Text zurück
 export async function postJson(url, body = {}) {
   const res = await request(url, {

@@ -4,7 +4,7 @@
   import { messageStore } from "./stores/messageStore.js";
   import CheckButton from "./components/CheckButton.svelte";
   import { WIFI_KEYS, systemStore, lampName, celebrations } from "./stores/systemStore.js";
-  import { getJson, postJson, authHeaders } from "./lib/api.js";
+  import { getJson, postJson, authHeaders, downloadBytes } from "./lib/api.js";
   import { isMockEnabled } from "./lib/mockData.js";
   import { limits, applyLimits } from "./stores/limitsStore.js";
   import SystemMonitor from "./components/SystemMonitor.svelte";
@@ -671,16 +671,40 @@
     return (q / 4).toLocaleString(localeFor($lang), { maximumFractionDigits: 2 });
   }
 
+  // Ping-Verlust in % als Text; -1 = nicht gepingt
+  function pctText(p) {
+    return p >= 0 ? p + " %" : "–";
+  }
+
   // Zeile entspricht den gespeicherten Funkwerten?
   function isCurrentRadio(c) {
     return Math.round(c.tx * 4) === $systemStore.txPower && c.bw === $systemStore.staBandwidth && !dirtyRadio;
   }
 
-  // Fragt alle 2 s den Stand ab (höchstens 8 min). Bricht die Verbindung zum Hotspot ab (Kanalwechsel, geringe
-  // Sendeleistung), wird einfach weiter gefragt — die Lampe arbeitet allein weiter.
+  // Handy-Messung: Solange der Lauf läuft, ununterbrochen Testdaten über den Hotspot anfragen. Die Lampe liefert
+  // sie nur in ihren Handy-Phasen (je 3 s nach dem HT40-Versuch einer Sendeleistung) und zählt mit, wie viel
+  // ankommt; sonst antwortet sie leer (204) → kurz warten. Fehler (Verbindung weg) werden still übergangen: Die
+  // Lampe wertet sie als Ausfall.
+  async function speedLoop() {
+    while (tuneBusy) {
+      try {
+        if ((await downloadBytes("/wifi_speedtest?n=32768", 4000)) === 0) await sleep(250);
+      } catch (e) {
+        await sleep(300);
+      }
+    }
+  }
+
+  // Bei mindestens einer Kombination auch das Handy gemessen? → Spaltengruppe „Handy (AP, HT40)“ zeigen
+  $: tunePhoneCols = !!(tune && tune.combos && tune.combos.some((c) => c.apTries));
+
+  // Fragt alle 2 s den Stand ab (höchstens 10 min) und lädt nebenher Testdaten (speedLoop, nur über den Hotspot).
+  // Bricht die Verbindung zum Hotspot ab (geringe oder zu hohe Sendeleistung), wird einfach weiter gefragt — die
+  // Lampe arbeitet allein weiter und zählt die Handy-Phasen ohne Daten als Ausfall.
   async function pollTune() {
     tuneBusy = true;
-    const end = Date.now() + 480000;
+    if (!viaHome) speedLoop();
+    const end = Date.now() + 600000;
     while (Date.now() < end) {
       await sleep(2000);
       try {
@@ -1176,28 +1200,55 @@
               <details class="tsf-aps" open>
                 <summary>{$t("set.wifi.tuneTable", { n: tune.combos.length, runs: tune.runs })}</summary>
                 <div class="tsf-aps-scroll">
-                  <table>
+                  <table class="tune-table">
                     <thead>
+                      <!-- Zwei Kopfzeilen: Überkategorie je Gerät (Router = Heimnetz/STA, Handy = Hotspot/AP, immer
+                           HT40), darunter kurze Spaltennamen; Erklärung im title (Tooltip) -->
                       <tr>
-                        <th class="num">{$t("set.wifi.tuneTx")}</th><th>{$t("set.wifi.tuneBw")}</th>
-                        <th class="num">{$t("set.wifi.tuneOk")}</th><th class="num">{$t("set.wifi.tuneMs")}</th>
-                        <th class="num">{$t("set.wifi.tuneRssi")}</th><th></th>
+                        <th class="num" rowspan="2">{$t("set.wifi.tuneTx")}</th>
+                        <th class="tune-grp" colspan="4">{$t("set.wifi.tuneGrpSta")}</th>
+                        {#if tunePhoneCols}<th class="tune-grp tune-sep" colspan="4">{$t("set.wifi.tuneGrpAp")}</th>{/if}
+                      </tr>
+                      <tr>
+                        <th>{$t("set.wifi.tuneBw")}</th>
+                        <th class="num" title={$t("set.wifi.tuneOkTitle")}>{$t("set.wifi.tuneOk")}</th>
+                        <th class="num" title={$t("set.wifi.tuneLossTitle")}>{$t("set.wifi.tuneLoss")}</th>
+                        <th class="num" title={$t("set.wifi.tunePingTitle")}>{$t("set.wifi.tunePing")}</th>
+                        {#if tunePhoneCols}
+                          <th class="num tune-sep" title={$t("set.wifi.tuneApOkTitle")}>{$t("set.wifi.tuneOk")}</th>
+                          <th class="num" title={$t("set.wifi.tuneLossTitle")}>{$t("set.wifi.tuneLoss")}</th>
+                          <th class="num" title={$t("set.wifi.tunePingTitle")}>{$t("set.wifi.tunePing")}</th>
+                          <th class="num" title={$t("set.wifi.tuneKbpsTitle")}>{$t("set.wifi.tuneKbps")}</th>
+                        {/if}
                       </tr>
                     </thead>
                     <tbody>
                       {#each tune.combos as c}
-                        <tr class:tune-best={c.best}>
-                          <td class="num">{txText(c.tx * 4)}</td>
+                        <!-- HT20-Zeile beginnt ein Paar (dünne Linie darüber); fett hinterlegt = Empfehlung,
+                             ausgegraut = Router nie erreicht; Handy-Spalten nur in der HT40-Zeile -->
+                        <tr class:tune-best={c.best} class:tune-pair={c.bw === 20} class:tune-bad={!c.ok}>
+                          <td class="num">{txText(c.tx * 4)}{#if isCurrentRadio(c)}<span class="tune-saved" title={$t("set.wifi.tuneSaved")}>●</span>{/if}</td>
                           <td>{bwText(c.bw)}</td>
-                          <td class="num">{c.ok}/{c.tries}</td>
-                          <td class="num">{c.ok ? c.ms + " ms" : c.reason ? "#" + c.reason : "–"}</td>
-                          <td class="num">{c.rssi ? c.rssi + " dBm" : "–"}</td>
-                          <td>{[c.best ? $t("set.wifi.tuneBest") : "", isCurrentRadio(c) ? $t("set.wifi.tuneRef") : ""].filter(Boolean).join(", ")}</td>
+                          <td class="num" title={c.ok ? $t("set.wifi.tuneMsCell", { ms: c.ms }) : ""}>{c.ok}/{c.tries}</td>
+                          <td class="num">{c.ok ? pctText(c.loss) : c.reason ? "#" + c.reason : "–"}</td>
+                          <td class="num">{c.ok && c.ping ? c.ping + " ms" : "–"}</td>
+                          {#if tunePhoneCols}
+                            {#if c.apTries}
+                              <td class="num tune-sep">{c.apOk}/{c.apTries}</td>
+                              <td class="num">{pctText(c.apLoss)}</td>
+                              <td class="num">{c.apPing ? c.apPing + " ms" : "–"}</td>
+                              <td class="num">{c.apKbps}</td>
+                            {:else}
+                              <td class="num tune-sep tune-na">–</td><td class="num tune-na">–</td>
+                              <td class="num tune-na">–</td><td class="num tune-na">–</td>
+                            {/if}
+                          {/if}
                         </tr>
                       {/each}
                     </tbody>
                   </table>
                 </div>
+                <small class="tune-legend">{$t("set.wifi.tuneLegend")}</small>
               </details>
             {/if}
             <small class="nrow-hint">{$t("set.wifi.tuneHint")}</small>
@@ -1643,6 +1694,55 @@
 
   .tune-best td {
     font-weight: 600;
+  }
+
+  /* Messwerte-Tabelle: Überkategorie (Router / Handy) über ihren Spalten, Trennlinie vor den Handy-Spalten,
+     dünne Linie vor jedem Paar (HT20/HT40 einer Sendeleistung) */
+  .tsf-aps th.tune-grp {
+    text-align: center;
+    color: var(--pico-color);
+    border-bottom: 1px solid var(--pico-muted-border-color);
+  }
+
+  .tsf-aps .tune-sep {
+    border-left: 1px solid var(--pico-muted-border-color);
+  }
+
+  .tune-table tr.tune-pair td {
+    border-top: 1px solid var(--pico-muted-border-color);
+  }
+
+  /* Empfehlung: kräftig fett, blau hinterlegt, Balken links */
+  .tsf-aps .tune-table tr.tune-best td {
+    font-weight: 700;
+    font-size: 0.75rem;
+    color: var(--pico-primary);
+    background: color-mix(in srgb, var(--pico-primary) 14%, transparent);
+  }
+
+  .tsf-aps .tune-table tr.tune-best td:first-child {
+    box-shadow: inset 3px 0 0 var(--pico-primary);
+    padding-left: 0.35rem;
+  }
+
+  /* Router nie erreicht bzw. nichts gemessen: blasser */
+  .tune-table tr.tune-bad td,
+  .tune-table td.tune-na {
+    opacity: 0.55;
+  }
+
+  /* Punkt hinter der Sendeleistung = gespeicherte Funkwerte */
+  .tune-saved {
+    margin-left: 0.15rem;
+    font-size: 0.55rem;
+    vertical-align: 0.1rem;
+    color: var(--pico-primary);
+  }
+
+  .tune-legend {
+    display: block;
+    margin-top: 0.3rem;
+    font-size: 0.7rem;
   }
 
   .warnings-section {

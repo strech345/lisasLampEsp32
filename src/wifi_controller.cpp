@@ -31,6 +31,7 @@
 #include "esp_sntp.h"
 #include "tsf_clock.h"
 #include "clock_sync.h"
+#include "ping/ping_sock.h" // Ping für die WLAN-Optimierung (Router und Handy)
 
 #define MAX_CLIENTS 4
 // Sendeleistung: EIN Wert für Hotspot und Heimnetz (SystemSettings::txPower, Standard 17 dBm) — das Funkteil
@@ -1103,14 +1104,40 @@ static const char* s_testResult = "none"; // ok | wrong_password | not_found | t
 #define TUNE_PAUSE_MS 500             // Pause nach dem Trennen, bevor der nächste Versuch beginnt
 static const uint8_t TUNE_BW[WIFI_TUNE_BW_COUNT] = {20, 40};
 
+// Ping (Router nach dem Verbinden, Handy in der Handy-Phase): TUNE_PING_COUNT Pings im Abstand von
+// TUNE_PING_INTERVAL_MS, je höchstens TUNE_PING_TIMEOUT_MS auf die Antwort warten (also ≈ 1–3 s je Messung).
+// Davor ein Ping, der nicht zählt (löst die Adresse des Ziels auf, ARP — direkt nach dem Verbinden).
+// Gemessen (Gastnetz des Routers): Der Router beantwortet auch so meist nur 9 von 10, bei jeder
+// Sendeleistung gleich — liegt also am Router, der Vergleich zwischen den Stufen bleibt aussagekräftig.
+#define TUNE_PING_COUNT 10
+#define TUNE_PING_INTERVAL_MS 100
+#define TUNE_PING_TIMEOUT_MS 300
+
+// Handy-Phase: Nach dem HT40-Versuch jeder Sendeleistung (der Hotspot sendet immer mit HT40, die Bandbreite
+// der Einstellung gilt nur fürs Heimnetz) wird das Heimnetz getrennt, die Sendeleistung bleibt; TUNE_AP_PHASE_MS
+// lang zählt die Lampe, wie viele Testdaten die Weboberfläche über den Hotspot abholt (GET /wifi_speedtest, die
+// Seite lädt während des Laufs ununterbrochen), und pingt das Handy an (Adresse = wer die Testdaten abholt).
+// Gezählt wird beim Füllen des TCP-Sendepuffers, nicht beim Empfang — ohne Empfang bleibt höchstens ein Puffer
+// (≈ 6 KB) hängen, deshalb gilt eine Phase erst ab TUNE_AP_MIN_BYTES und mit Gerät am Hotspot als Erfolg.
+// Nur wenn beim Start des Laufs ein Gerät am Hotspot war.
+#define TUNE_AP_PHASE_MS 3000
+#define TUNE_AP_MIN_BYTES 16384
+
+// Ablauf je Kombination: Pause → Verbinden → (bei Erfolg) Router-Ping → (HT40 mit Handy) Handy-Phase → nächste
+enum TunePhase : uint8_t { TP_PAUSE, TP_CONNECT, TP_PING, TP_AP };
+
 static ToolState s_tuneState = TOOL_IDLE;
 static WifiTuneStats s_tuneStats;         // summierte Messwerte (geladen beim ersten Zugriff)
 static bool s_tuneLoaded = false;
 static volatile bool s_tuneClearRequested = false; // Auftrag „Tabelle löschen“ (aus dem Webserver-Task)
 static uint8_t s_tuneIdx = 0, s_tuneStep = 0;
-static bool s_tuneConnecting = false;     // false = Pause vor dem Versuch, true = Versuch läuft
+static TunePhase s_tunePhase = TP_PAUSE;
 static unsigned long s_tunePhaseMs = 0;
 static const char* s_tuneResult = "none"; // done | no_network
+static bool s_tunePhone = false;           // dieser Lauf misst auch das Handy (Gerät am Hotspot beim Start)
+static volatile bool s_tuneApCounting = false; // Webserver-Task darf Testdaten zählen
+static volatile uint32_t s_tuneApBytes = 0;    // in der laufenden Handy-Phase gesendet (atomar addiert)
+static volatile uint32_t s_tuneApIp = 0;       // Adresse des Geräts, das zuletzt Testdaten abholte (= Handy)
 
 static unsigned long s_toolStartMs = 0;
 static wifi_mode_t s_modeBeforeTool = WIFI_MODE_NULL;
@@ -1164,23 +1191,54 @@ bool requestWifiTuneClear() {
     return !busy;
 }
 
-// Kennzahl einer Kombination fürs Sortieren: Erfolgsquote, dann Zeit bis zur IP, dann weniger Leistung
-static bool tuneBetter(const WifiTuneStat& a, int txA, const WifiTuneStat& b, int txB) {
-    // Quote a.ok/a.tries gegen b.ok/b.tries ohne Division vergleichen
-    const uint32_t qa = (uint32_t)a.ok * b.tries, qb = (uint32_t)b.ok * a.tries;
-    if(qa != qb)
-        return qa > qb;
-    if(a.ok == 0)
-        return false;
-    const uint32_t ma = a.msSum / a.ok, mb = b.msSum / b.ok;
-    if(ma != mb)
-        return ma < mb;
-    return txA < txB;
+// Handy-Werte einer Kombination: Der Hotspot sendet immer mit HT40, gemessen wird deshalb nur in der
+// HT40-Kombination jeder Sendeleistung; die HT20-Kombination teilt sie sich (für die Empfehlung)
+static const WifiTuneStat& tuneApOf(int i) {
+    return s_tuneStats.c[(i / WIFI_TUNE_BW_COUNT) * WIFI_TUNE_BW_COUNT + 1];
 }
 
-// {"status":"idle|running|done","result":"none|done|no_network","step","total","runs",
-//  "combos":[{"tx" (dBm),"bw" (20|40),"ok","tries","ms" (Mittel bis zur IP, 0 = nie),"rssi" (Mittel, 0 = nie),
-//  "reason" (letzter Fehlergrund),"best" (Empfehlung: beste Quote, dann schnellste, dann wenigste Leistung)}]}
+// Quote x1/n1 besser (größer) als x2/n2? Ohne Division; 0 = gleich bzw. nicht vergleichbar
+static int tuneCmpRate(uint32_t x1, uint32_t n1, uint32_t x2, uint32_t n2) {
+    if(n1 == 0 || n2 == 0)
+        return 0;
+    const uint32_t a = x1 * n2, b = x2 * n1;
+    return a > b ? 1 : a < b ? -1 : 0;
+}
+
+// Kennzahl fürs Sortieren (Kombination i besser als j?): Erfolgsquote Router, dann Erfolgsquote Handy, dann
+// weniger Verlust Router, dann weniger Verlust Handy, dann Zeit bis zur IP, dann weniger Leistung.
+// Vergleiche ohne Messwerte auf einer Seite (z. B. kein Handy) werden übersprungen.
+static bool tuneBetter(int i, int j) {
+    const WifiTuneStat &a = s_tuneStats.c[i], &b = s_tuneStats.c[j];
+    const WifiTuneStat &pa = tuneApOf(i), &pb = tuneApOf(j);
+    int r = tuneCmpRate(a.ok, a.tries, b.ok, b.tries);
+    if(r == 0)
+        r = tuneCmpRate(pa.apOk, pa.apTries, pb.apOk, pb.apTries);
+    if(r == 0)
+        r = tuneCmpRate(a.pingRecv, a.pingSent, b.pingRecv, b.pingSent);
+    if(r == 0)
+        r = tuneCmpRate(pa.apPingRecv, pa.apPingSent, pb.apPingRecv, pb.apPingSent);
+    if(r != 0)
+        return r > 0;
+    if(a.ok && b.ok) {
+        const uint32_t ma = a.msSum / a.ok, mb = b.msSum / b.ok;
+        if(ma != mb)
+            return ma < mb;
+    }
+    return TX_LEVELS[i / WIFI_TUNE_BW_COUNT] < TX_LEVELS[j / WIFI_TUNE_BW_COUNT];
+}
+
+// Verlust in Prozent (gerundet) aus gesendeten/beantworteten Pings; -1 = nicht gepingt
+static int tuneLossPct(uint16_t sent, uint16_t recv) {
+    return sent ? (int)(((uint32_t)(sent - recv) * 100 + sent / 2) / sent) : -1;
+}
+
+// {"status":"idle|running|done","result":"none|done|no_network","step","total","runs","phone" (laufender bzw.
+//  letzter Lauf misst auch das Handy),
+//  "combos":[{"tx" (dBm),"bw" (20|40),"ok","tries","ms" (Mittel bis zur IP, 0 = nie),"rssi" (Router, Mittel,
+//  0 = nie),"reason" (letzter Fehlergrund),"loss" (Ping-Verlust Router in %, -1 = nie gepingt),"ping" (Mittel ms,
+//  0 = keine Antwort),"best" (Empfehlung, siehe tuneBetter), nur HT40 mit Handy-Phasen: "apOk","apTries",
+//  "apLoss" (%, -1 = nie gepingt),"apPing" (ms),"apKbps" (Durchsatz Lampe → Handy, KB/s)}]}
 // Nur Kombinationen mit mindestens einem Versuch. Messwerte werden erst im Hauptthread geladen (initWifiTune…).
 String getWifiTuneJson() {
     JsonDocument doc;
@@ -1190,13 +1248,12 @@ String getWifiTuneJson() {
     doc["step"] = s_tuneStep;
     doc["total"] = WIFI_TUNE_COMBOS;
     doc["runs"] = s_tuneStats.runs;
+    doc["phone"] = s_tunePhone;
     int best = -1;
     for(int i = 0; i < WIFI_TUNE_COMBOS; i++) {
-        const WifiTuneStat& c = s_tuneStats.c[i];
-        if(c.ok == 0)
+        if(s_tuneStats.c[i].ok == 0)
             continue;
-        if(best < 0 || tuneBetter(c, TX_LEVELS[i / WIFI_TUNE_BW_COUNT], s_tuneStats.c[best],
-                                  TX_LEVELS[best / WIFI_TUNE_BW_COUNT]))
+        if(best < 0 || tuneBetter(i, best))
             best = i;
     }
     JsonArray arr = doc["combos"].to<JsonArray>();
@@ -1212,7 +1269,16 @@ String getWifiTuneJson() {
         o["ms"] = c.ok ? c.msSum / c.ok : 0;
         o["rssi"] = c.ok ? (int)(c.rssiSum / (int32_t)c.ok) : 0;
         o["reason"] = c.lastReason;
+        o["loss"] = tuneLossPct(c.pingSent, c.pingRecv);
+        o["ping"] = c.pingRecv ? c.pingRttSum / c.pingRecv : 0;
         o["best"] = i == best;
+        if(c.apTries) {
+            o["apOk"] = c.apOk;
+            o["apTries"] = c.apTries;
+            o["apLoss"] = tuneLossPct(c.apPingSent, c.apPingRecv);
+            o["apPing"] = c.apPingRecv ? c.apPingRttSum / c.apPingRecv : 0;
+            o["apKbps"] = c.apMs ? (uint32_t)((uint64_t)c.apBytes * 1000 / 1024 / c.apMs) : 0;
+        }
     }
     xSemaphoreGive(s_toolMutex);
     String out;
@@ -1386,6 +1452,78 @@ static void finishTest(const char* result) {
     logEventf(ev, "WiFi test: %s", result);
 }
 
+// --- Ping für die WLAN-Optimierung (ESP-IDF ping_sock: eigener Task, Ergebnisse per Rückruf) ---------------
+// Immer höchstens eine Sitzung; der Hauptthread startet sie, fragt tunePingDone() ab und räumt mit
+// tunePingTake() auf (löschen darf man die Sitzung nicht im Rückruf).
+static esp_ping_handle_t s_pingHdl = nullptr;
+static volatile uint16_t s_pingRecv = 0;
+static volatile uint32_t s_pingRttSum = 0;
+static volatile bool s_pingDone = false;
+
+static void onPingSuccess(esp_ping_handle_t hdl, void*) {
+    uint16_t seq = 0;
+    esp_ping_get_profile(hdl, ESP_PING_PROF_SEQNO, &seq, sizeof(seq));
+    if(seq <= 1)
+        return; // Vorweg-Ping zählt nicht
+    uint32_t gap = 0;
+    esp_ping_get_profile(hdl, ESP_PING_PROF_TIMEGAP, &gap, sizeof(gap));
+    s_pingRecv = s_pingRecv + 1;
+    s_pingRttSum = s_pingRttSum + gap;
+}
+
+static void onPingEnd(esp_ping_handle_t, void*) {
+    s_pingDone = true;
+}
+
+// Ping an ip (IPv4 wie IPAddress, Netzwerk-Byte-Reihenfolge) starten; false = keine Adresse bzw. Fehler
+static bool tunePingStart(uint32_t ip) {
+    s_pingRecv = 0;
+    s_pingRttSum = 0;
+    s_pingDone = false;
+    if(ip == 0)
+        return false;
+    esp_ping_config_t cfg = ESP_PING_DEFAULT_CONFIG();
+    cfg.count = TUNE_PING_COUNT + 1; // + Vorweg-Ping
+    cfg.interval_ms = TUNE_PING_INTERVAL_MS;
+    cfg.timeout_ms = TUNE_PING_TIMEOUT_MS;
+    cfg.target_addr.type = IPADDR_TYPE_V4;
+    cfg.target_addr.u_addr.ip4.addr = ip;
+    esp_ping_callbacks_t cbs = {};
+    cbs.on_ping_success = onPingSuccess;
+    cbs.on_ping_end = onPingEnd;
+    if(esp_ping_new_session(&cfg, &cbs, &s_pingHdl) != ESP_OK) {
+        s_pingHdl = nullptr;
+        return false;
+    }
+    if(esp_ping_start(s_pingHdl) != ESP_OK) {
+        esp_ping_delete_session(s_pingHdl);
+        s_pingHdl = nullptr;
+        return false;
+    }
+    return true;
+}
+
+// Läuft keine Sitzung (mehr)?
+static bool tunePingDone() {
+    return s_pingHdl == nullptr || s_pingDone;
+}
+
+// Sitzung beenden und Ergebnis abholen: gesendete Pings (0 = keine Sitzung), Antworten, Summe der Antwortzeiten
+static void tunePingTake(uint16_t& sent, uint16_t& recv, uint32_t& rttSum) {
+    sent = recv = 0;
+    rttSum = 0;
+    if(s_pingHdl == nullptr)
+        return;
+    esp_ping_stop(s_pingHdl);
+    uint32_t req = 0;
+    esp_ping_get_profile(s_pingHdl, ESP_PING_PROF_REQUEST, &req, sizeof(req));
+    esp_ping_delete_session(s_pingHdl);
+    s_pingHdl = nullptr;
+    sent = req > 1 ? (uint16_t)(req - 1) : 0; // ohne Vorweg-Ping
+    recv = s_pingRecv;
+    rttSum = s_pingRttSum;
+}
+
 // Lauf beenden: Messwerte sichern, Heimnetz-Zustand wiederherstellen. Übernommen wird nichts.
 static void finishTune() {
     WiFi.disconnect(false);
@@ -1404,7 +1542,7 @@ static void finishTune() {
 // Nächster Versuch: jede Kombination einmal je Lauf
 static void tuneNext() {
     WiFi.disconnect(false);
-    s_tuneConnecting = false;
+    s_tunePhase = TP_PAUSE;
     s_tunePhaseMs = millis();
     xSemaphoreTake(s_toolMutex, portMAX_DELAY);
     s_tuneStep++;
@@ -1413,9 +1551,68 @@ static void tuneNext() {
         finishTune();
 }
 
-// WLAN-Optimierung schrittweise (blockiert nie): je Versuch Funkparameter setzen, verbinden, auf die IP-Adresse
-// warten (höchstens TUNE_ATTEMPT_TIMEOUT_MS), Zeit und Signal aufsummieren, trennen. Anmeldefehler (202/15) brechen
-// nicht ab: bei schwachem Funk kommen sie trotz richtigem Passwort vor (gemessen).
+// Webserver-Task: gesendete Testdaten der Handy-Phase mitzählen und merken, wer sie abholt (das Handy, das
+// gepingt wird). Außerhalb eines Laufs ohne Wirkung.
+void noteTuneApBytes(size_t n, uint32_t clientIp) {
+    if(s_tuneState != TOOL_RUNNING)
+        return;
+    if(clientIp)
+        s_tuneApIp = clientIp;
+    if(s_tuneApCounting)
+        __atomic_fetch_add(&s_tuneApBytes, (uint32_t)n, __ATOMIC_RELAXED);
+}
+
+// Läuft gerade eine Handy-Phase? (Webserver-Task: nur dann gibt es Testdaten)
+bool tuneApPhaseActive() {
+    return s_tuneApCounting;
+}
+
+// Nach dem Router-Versuch (und ggf. -Ping): beim HT40-Versuch mit Handy Heimnetz trennen und die Handy-Phase
+// beginnen (Sendeleistung bleibt, Handy anpingen), sonst gleich zur nächsten Kombination
+static void tuneAfterRouter() {
+    if(!s_tunePhone || TUNE_BW[s_tuneIdx % WIFI_TUNE_BW_COUNT] != 40) {
+        tuneNext();
+        return;
+    }
+    WiFi.disconnect(false);
+    __atomic_store_n(&s_tuneApBytes, 0, __ATOMIC_RELAXED);
+    s_tuneApCounting = true;
+    tunePingStart(s_tuneApIp);
+    s_tunePhase = TP_AP;
+    s_tunePhaseMs = millis();
+}
+
+// Ende der Handy-Phase: Testdaten, Gerät am Hotspot und Ping übernehmen
+static void tuneFinishApPhase(int8_t tx, WifiTuneStat& c) {
+    s_tuneApCounting = false;
+    const uint32_t ms = millis() - s_tunePhaseMs;
+    const uint32_t bytes = __atomic_exchange_n(&s_tuneApBytes, 0, __ATOMIC_RELAXED);
+    uint16_t sent, recv;
+    uint32_t rtt;
+    tunePingTake(sent, recv, rtt);
+    const int stations = WiFi.softAPgetStationNum();
+    const bool ok = stations > 0 && bytes >= TUNE_AP_MIN_BYTES;
+    xSemaphoreTake(s_toolMutex, portMAX_DELAY);
+    c.apTries++;
+    if(ok)
+        c.apOk++;
+    c.apBytes += bytes;
+    c.apMs += ms;
+    c.apPingSent += sent;
+    c.apPingRecv += recv;
+    c.apPingRttSum += rtt;
+    xSemaphoreGive(s_toolMutex);
+    serialPrintf("WiFi tune: %.2f dBm Handy %s %lu B in %lu ms (%lu KB/s), ping %u/%u %lu ms, %d am Hotspot",
+                 tx / 4.0, ok ? "ok" : "failed", (unsigned long)bytes, (unsigned long)ms,
+                 (unsigned long)(ms ? (uint64_t)bytes * 1000 / 1024 / ms : 0), (unsigned)recv, (unsigned)sent,
+                 (unsigned long)(recv ? rtt / recv : 0), stations);
+    tuneNext();
+}
+
+// WLAN-Optimierung schrittweise (blockiert nie). Je Kombination: Funkparameter setzen, verbinden, auf die
+// IP-Adresse warten (höchstens TUNE_ATTEMPT_TIMEOUT_MS), Zeit und Signal aufsummieren; bei Erfolg den Router
+// (Gateway) anpingen; beim HT40-Versuch mit Handy die Handy-Phase (TUNE_AP_PHASE_MS, siehe tuneAfterRouter).
+// Anmeldefehler (202/15) brechen nicht ab: bei schwachem Funk kommen sie trotz richtigem Passwort vor (gemessen).
 static void tuneLoop() {
     if(!s_tuneLoaded) {
         WifiTuneStats st;
@@ -1451,13 +1648,17 @@ static void tuneLoop() {
         beginTool();
         WiFi.disconnect(false);
         s_tuneIdx = 0;
-        s_tuneConnecting = false;
+        s_tunePhase = TP_PAUSE;
         s_tunePhaseMs = millis();
+        s_tuneApCounting = false;
+        s_tuneApIp = 0;
+        s_tunePhone = WiFi.softAPgetStationNum() > 0; // Handy-Phasen nur, wenn jemand am Hotspot misst
         xSemaphoreTake(s_toolMutex, portMAX_DELAY);
         s_tuneStep = 0;
         s_tuneState = TOOL_RUNNING;
         xSemaphoreGive(s_toolMutex);
-        logEventf(Ev::WIFI_TUNE_STARTED, "WiFi tune started: %u combos", (unsigned)WIFI_TUNE_COMBOS);
+        logEventf(Ev::WIFI_TUNE_STARTED, "WiFi tune started: %u combos%s", (unsigned)WIFI_TUNE_COMBOS,
+                  s_tunePhone ? ", with hotspot client" : "");
         return;
     }
     if(s_tuneState != TOOL_RUNNING)
@@ -1466,36 +1667,69 @@ static void tuneLoop() {
     const int8_t tx = TX_LEVELS[s_tuneIdx / WIFI_TUNE_BW_COUNT];
     const uint8_t bw = TUNE_BW[s_tuneIdx % WIFI_TUNE_BW_COUNT];
     WifiTuneStat& c = s_tuneStats.c[s_tuneIdx];
-    if(!s_tuneConnecting) {
-        if(millis() - s_tunePhaseMs < TUNE_PAUSE_MS)
+    const unsigned long elapsed = millis() - s_tunePhaseMs;
+
+    switch(s_tunePhase) {
+    case TP_PAUSE:
+        if(elapsed < TUNE_PAUSE_MS)
             return;
         applyStaRadio(tx, bw);
+        serialPrintf("WiFi tune: Schritt %u, %.2f dBm bw %u", (unsigned)s_tuneIdx, tx / 4.0, (unsigned)bw);
         s_lastDisconnectReason = 0;
         WiFi.begin(g_systemSettings->externalSSID, g_systemSettings->externalPW[0] ? g_systemSettings->externalPW : nullptr);
-        s_tuneConnecting = true;
+        s_tunePhase = TP_CONNECT;
         s_tunePhaseMs = millis();
+        return;
+
+    case TP_CONNECT:
+        if(WiFi.status() == WL_CONNECTED && (uint32_t)WiFi.localIP() != 0) {
+            const int rssi = WiFi.RSSI();
+            xSemaphoreTake(s_toolMutex, portMAX_DELAY);
+            c.ok++;
+            c.tries++;
+            c.msSum += elapsed;
+            c.rssiSum += rssi;
+            xSemaphoreGive(s_toolMutex);
+            serialPrintf("WiFi tune: %.2f dBm bw %u ok %lu ms rssi %d, ch %u, %d am Hotspot", tx / 4.0, (unsigned)bw,
+                         elapsed, rssi, (unsigned)currentChannel(), (int)WiFi.softAPgetStationNum());
+            tunePingStart((uint32_t)WiFi.gatewayIP()); // Router anpingen, solange verbunden
+            s_tunePhase = TP_PING;
+            s_tunePhaseMs = millis();
+        } else if(elapsed >= TUNE_ATTEMPT_TIMEOUT_MS) {
+            xSemaphoreTake(s_toolMutex, portMAX_DELAY);
+            c.tries++;
+            c.lastReason = s_lastDisconnectReason;
+            xSemaphoreGive(s_toolMutex);
+            serialPrintf("WiFi tune: %.2f dBm bw %u failed reason %u, %d am Hotspot", tx / 4.0, (unsigned)bw,
+                         (unsigned)c.lastReason, (int)WiFi.softAPgetStationNum());
+            tuneAfterRouter();
+        }
+        return;
+
+    case TP_PING: {
+        // Fertig, sobald alle Pings beantwortet bzw. abgelaufen sind (Sicherheitsgrenze 5 s)
+        if(!tunePingDone() && elapsed < 5000)
+            return;
+        uint16_t sent, recv;
+        uint32_t rtt;
+        tunePingTake(sent, recv, rtt);
+        xSemaphoreTake(s_toolMutex, portMAX_DELAY);
+        c.pingSent += sent;
+        c.pingRecv += recv;
+        c.pingRttSum += rtt;
+        xSemaphoreGive(s_toolMutex);
+        serialPrintf("WiFi tune: %.2f dBm bw %u Router-Ping %u/%u %lu ms", tx / 4.0, (unsigned)bw, (unsigned)recv,
+                     (unsigned)sent, (unsigned long)(recv ? rtt / recv : 0));
+        tuneAfterRouter();
         return;
     }
 
-    const unsigned long elapsed = millis() - s_tunePhaseMs;
-    const uint8_t reason = s_lastDisconnectReason;
-    if(WiFi.status() == WL_CONNECTED && (uint32_t)WiFi.localIP() != 0) {
-        const int rssi = WiFi.RSSI();
-        xSemaphoreTake(s_toolMutex, portMAX_DELAY);
-        c.ok++;
-        c.tries++;
-        c.msSum += elapsed;
-        c.rssiSum += rssi;
-        xSemaphoreGive(s_toolMutex);
-        serialPrintf("WiFi tune: %.2f dBm bw %u ok %lu ms rssi %d", tx / 4.0, (unsigned)bw, elapsed, rssi);
-        tuneNext();
-    } else if(elapsed >= TUNE_ATTEMPT_TIMEOUT_MS) {
-        xSemaphoreTake(s_toolMutex, portMAX_DELAY);
-        c.tries++;
-        c.lastReason = reason;
-        xSemaphoreGive(s_toolMutex);
-        serialPrintf("WiFi tune: %.2f dBm bw %u failed reason %u", tx / 4.0, (unsigned)bw, (unsigned)reason);
-        tuneNext();
+    case TP_AP:
+        // Mindestens TUNE_AP_PHASE_MS, und bis der Ping ans Handy fertig ist (Sicherheitsgrenze + 3 s)
+        if(elapsed < TUNE_AP_PHASE_MS || (!tunePingDone() && elapsed < TUNE_AP_PHASE_MS + 3000))
+            return;
+        tuneFinishApPhase(tx, c);
+        return;
     }
 }
 

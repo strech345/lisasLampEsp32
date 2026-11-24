@@ -220,8 +220,9 @@ POSTs ohne Nutzdaten senden `{}`.
 | `/test_wifi` | POST | `{"slot":1\|2,"ssid":…,"password":…}` Verbindungstest; `******` = gespeichertes Passwort des Feldes |
 | `/get_wifi_test` | GET | `{"status":"idle\|running\|done","result":"ok\|wrong_password\|not_found\|timeout\|failed"}` |
 | `/trigger_wifi_tune` | POST | Messlauf der WLAN-Optimierung mit dem gespeicherten externen WLAN starten (14 Sendeleistungen × HT20/HT40, je 1 Versuch); 409 = Suche/Test/Optimierung läuft |
-| `/get_wifi_tune` | GET | `{"status":"idle\|running\|done","result":"none\|done\|no_network","step","total","runs","combos":[{tx (dBm), bw (20\|40), ok, tries, ms (Mittel bis zur IP), rssi (Mittel), reason (letzter Fehlergrund), best (Empfehlung)}]}`, summiert über alle Läufe (NVS `wifiTune1`), nur Kombinationen mit Versuchen |
+| `/get_wifi_tune` | GET | `{"status":"idle\|running\|done","result":"none\|done\|no_network","step","total","runs","combos":[{tx (dBm), bw (20\|40), ok, tries, ms (Mittel bis zur IP), rssi (Mittel), reason (letzter Fehlergrund), loss (Ping-Verlust Router %, -1 = nie gepingt), ping (ms), best (Empfehlung), HT40 mit Handy-Phasen zusätzlich apOk, apTries, apLoss, apPing, apKbps}], phone}`, summiert über alle Läufe (NVS `wifiTune1`), nur Kombinationen mit Versuchen |
 | `/clear_wifi_tune` | POST | gesammelte Messwerte löschen (neuer Standort); 409 = Lauf aktiv |
+| `/wifi_speedtest?n=<Byte>` | GET | Testdaten (Standard 32 KB, 1–256 KB, nie gecacht) für die Handy-Phase der Optimierung; die Lampe zählt während eines Laufs mit und pingt den Abrufer an, sonst ohne Wirkung |
 | `/update` | POST (multipart) | OTA: ohne Parameter das Update-Paket (`lisas-lamp-update.bin`, Firmware + Oberfläche, MD5-geprüft); zum Debuggen einzeln `?target=firmware` (firmware.bin) oder `?target=fs` (littlefs.bin). Über den Hotspot oder angemeldet (Header `X-Lamp-Token`), Origin muss passen; danach Neustart, Hotspot bleibt an (siehe [build-und-deploy.md](build-und-deploy.md)) |
 | `/restart`, `/factory_reset` | POST | Neustart bzw. Werksreset (verzögert) |
 

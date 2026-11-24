@@ -226,27 +226,60 @@ Grund 2 „Anmeldung abgelaufen“ oder 34 „Router hört die Lampe schlecht“
   Verbinden mit dem Heimnetz und für den WLAN-Test (`applyStaRadio()`).
 - **Messlauf als Entscheidungshilfe** (`requestWifiTune()` → `tuneLoop()` in `wifi_controller.cpp`, über den
   Ablauf der WLAN-Werkzeuge wie Suche und Test): jede Kombination aus 14 Leistungsstufen × HT20/HT40 einmal —
-  Werte setzen, verbinden, bis zu 10 s auf die IP-Adresse warten, Zeit und Signal notieren, trennen,
-  0,5 s Pause. 28 Versuche, ein Lauf dauert 2–5 min. Anmeldefehler (202/15) brechen nicht ab: bei schwachem
-  Funk kommen sie trotz richtigem Passwort vor (gemessen).
-- **Messwerte summiert:** Erfolge, Versuche, Zeit bis zur IP und Signal je Kombination werden über alle Läufe
-  addiert und im NVS gesichert (Schlüssel `wifiTune1`, `WifiTuneStats` ≈ 450 Byte, überstehen Neustart und
-  Stromausfall). Mehrere Läufe machen die Tabelle aussagekräftiger. **Tabelle löschen** (`/clear_wifi_tune`)
-  setzt sie auf null — nach einem Standortwechsel.
-- **Übernommen wird nichts automatisch.** Die Tabelle markiert eine **Empfehlung**: höchste Erfolgsquote,
-  dann kürzeste Zeit bis zur IP, dann geringste Leistung; und die gespeicherten Werte.
+  Werte setzen, verbinden, bis zu 10 s auf die IP-Adresse warten, Zeit und Signal notieren, bei Erfolg den
+  Router (Gateway) anpingen (10 Pings im Abstand von 100 ms, je bis 300 ms Wartezeit, `TUNE_PING_*`), trennen,
+  0,5 s Pause. 28 Versuche. Anmeldefehler (202/15) brechen nicht ab: bei schwachem Funk kommen sie trotz
+  richtigem Passwort vor (gemessen). Ping über `esp_ping` (ESP-IDF `ping_sock`, eigener Task, Ergebnis per
+  Rückruf), der Hauptthread fragt nur ab (`tunePingStart/Done/Take`). Ein Ping vorweg zählt nicht (ARP).
+  Gemessen am Gastnetz des Routers: Der Router beantwortet meist nur 9 von 10 Pings, bei jeder Stufe gleich
+  — liegt am Router; der Vergleich zwischen den Stufen bleibt aussagekräftig.
+- **Handy-Phase (Strecke Lampe → Handy):** War beim Start ein Gerät am Hotspot, folgt dem **HT40-Versuch** jeder
+  Sendeleistung (Erfolg oder nicht) eine Phase von 3 s (`TUNE_AP_PHASE_MS`): Heimnetz trennen, Sendeleistung
+  bleiben lassen, Testdaten zählen und das Handy anpingen. Testdaten gibt `/wifi_speedtest` **nur in der
+  Handy-Phase** heraus, sonst sofort 204 (die Seite fragt nach 250 ms wieder): Lief der Download die ganze Zeit,
+  belegte er den Kanal, während die Lampe den Router anpingt (gemessen 10–80 % Verlust ohne Muster). Nur HT40, weil der Hotspot immer mit HT40 sendet —
+  die Bandbreite der Einstellung gilt nur fürs Heimnetz; die HT20-Zeile hat deshalb keine Handy-Werte. Die
+  Seite lädt während des ganzen Laufs ununterbrochen `GET /wifi_speedtest` (32 KB, `speedLoop()` in
+  `Settings.svelte`); der Webserver zählt beim Füllen des TCP-Sendepuffers mit und merkt sich, wer die Daten
+  abholt (`noteTuneApBytes()`) — diese Adresse wird gepingt. Weil das Zählen vor dem Empfang geschieht, bleibt
+  ohne Verbindung höchstens ein Puffer (≈ 6 KB) hängen — eine Phase gilt erst mit Gerät am Hotspot und ab
+  16 KB (`TUNE_AP_MIN_BYTES`) als Erfolg. Der Ping ans Handy läuft unter Last (die Seite lädt gleichzeitig),
+  liegt also etwas höher als im Leerlauf. Ein Lauf dauert 3–5 min (≈ 2 min ohne Fehlschläge; jeder
+  gescheiterte Versuch kostet 10 s). Gemessen wird nur die Richtung Lampe → Handy — genau die, die die eigene
+  Sendeleistung beeinflusst.
+  **Messung mit dem Test-Adapter (Standort: Router auf Kanal 6, Adapter neben der Lampe):** bis 17 dBm blieb
+  der Adapter durchgehend verbunden, ab 18,5–19 dBm scheiterten Heimnetz-Versuch **und** Hotspot-Verbindung,
+  bis der Lauf vorbei war; zum Adapter fiel der Durchsatz ab 15 dBm von ≈ 125 auf ≈ 40 KB/s und der Ping stieg
+  von ≈ 10 auf ≈ 60 ms (`scripts/hotspot_tune_messung.py`).
+  Deshalb verbindet sich ein Handy bei diesen Stufen erst nach dem Lauf wieder; die Lampe misst allein weiter
+  und zählt die Phasen ohne Daten als Ausfall.
+- **Tabelle (Einstellungen → WLAN):** zwei Spaltengruppen — „Router (STA)“: Breite, Erfolg (Verbindungen mit
+  IP / Versuche, Tooltip: Zeit bis zur IP), Verlust (Pings ohne Antwort, bei Fehlschlag `#Grund`), Ping;
+  „Handy (AP, HT40)“: Erfolg (Phasen mit Daten / alle), Verlust, Ping, KB/s (in HT20-Zeilen „–“). Je
+  Sendeleistung ein Zeilenpaar, gescheiterte Zeilen blass, ● = gespeicherte Werte.
+- **Messwerte summiert:** Erfolge, Versuche, Zeit bis zur IP, Signal, Pings und Handy-Werte je Kombination werden
+  über alle Läufe addiert und im NVS gesichert (Schlüssel `wifiTune1`, `WifiTuneStats` ≈ 1,2 KB, überstehen
+  Neustart und Stromausfall). Mehrere Läufe machen die Tabelle aussagekräftiger. **Tabelle löschen**
+  (`/clear_wifi_tune`) setzt sie auf null — nach einem Standortwechsel. Ändert sich das Format, wird die
+  Tabelle beim Laden verworfen (Größe passt nicht).
+- **Übernommen wird nichts automatisch.** Die **Empfehlung** (`tuneBetter()`; Zeile hinterlegt und fett):
+  höchste Erfolgsquote Router, dann Handy (HT20 zählt mit den Handy-Werten der HT40-Zeile derselben Leistung),
+  dann weniger Verlust Router, dann Handy, dann kürzeste Zeit bis zur IP, dann geringste Leistung.
 - **Gerät am Hotspot (das den Lauf gestartet hat):** Beim ersten Versuch wechselt der Hotspot auf den
   Kanal des Heimnetzes — das Gerät wird meist kurz getrennt und verbindet sich neu. Die Sendeleistung gilt
   fürs ganze Funkteil: Bei den Versuchen mit geringer Leistung sendet auch der Hotspot schwach. Beides stört
-  den Lauf nicht: Er läuft allein in der Lampe, die Oberfläche fragt nur alle 2 s nach (bis 8 min) und
+  den Lauf nicht: Er läuft allein in der Lampe, die Oberfläche fragt nur alle 2 s nach (bis 10 min) und
   übersteht Aussetzer; beim Öffnen der Seite zeigt sie die gespeicherten Messwerte und verfolgt einen
   laufenden Lauf weiter (`resumeTune()`). Während Suche/Test/Messlauf schaltet sich der Hotspot nicht ab
   („kein Gerät“ bzw. Laufzeit). Danach bekommt der Hotspot wieder 17 dBm (`restoreApTxPower()`, auch nach
   jedem Abgleich übers Heimnetz).
 - Ein TSF-Snapshot oder NTP während des Laufs wird nicht ausgelöst.
 - Ereignisprotokoll: „WLAN-Optimierung gestartet / Messlauf fertig / Messwerte gelöscht / fehlgeschlagen“
-  (kein externes WLAN); je Versuch eine serielle Zeile `WiFi tune: <dBm> dBm bw <20|40> ok <ms> ms rssi <dBm>`
-  bzw. `failed reason <n>`.
+  (kein externes WLAN); je Versuch serielle Zeilen `WiFi tune: Schritt <n>, <dBm> dBm bw <20|40>`, dann
+  `WiFi tune: … ok <ms> ms rssi <dBm>, ch <n>, <n> am Hotspot` bzw. `failed reason <n>`,
+  `WiFi tune: … Router-Ping <Antworten>/<gesendet> <ms> ms` und mit Handy (HT40)
+  `WiFi tune: … Handy ok|failed <B> B in <ms> ms (<KB/s> KB/s), ping <Antworten>/<gesendet> <ms> ms`. Jede An-/Abmeldung am Hotspot:
+  `AP: Geraet verbunden|getrennt, Grund <n>, <n> am Hotspot, tx <dBm>, ch <n>[, tune Schritt <n>]`.
 
 ## TSF-Fallback (`src/tsf_clock.cpp`)
 

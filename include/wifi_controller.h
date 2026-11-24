@@ -73,6 +73,11 @@ String getWifiTestJson(); // {"status":"idle|running|done","result":"ok|wrong_pa
 // summiert im NVS; übernommen wird nichts (der Benutzer wählt txPower/staBandwidth selbst)
 bool requestWifiTune();
 bool requestWifiTuneClear(); // Messwerte löschen (neuer Standort); false = Lauf aktiv
+// Webserver-Task (GET /wifi_speedtest): n Byte Testdaten wurden an clientIp (IPv4 wie IPAddress) gesendet.
+// Merkt sich das Gerät (es wird in der Handy-Phase gepingt) und zählt während einer Handy-Phase der
+// WLAN-Optimierung mit; außerhalb eines Laufs ohne Wirkung.
+void noteTuneApBytes(size_t n, uint32_t clientIp);
+bool tuneApPhaseActive(); // läuft gerade eine Handy-Phase (nur dann liefert /wifi_speedtest Testdaten)?
 String getWifiTuneJson();    // {"status","result":"none|done|no_network","step","total","runs","combos":[…]}
 
 #endif // WIFI_CONTROLLER_H
