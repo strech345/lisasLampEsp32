@@ -13,6 +13,7 @@
 //   backup | restore     Systemeinstellungen samt Passwörtern im RAM sichern | zurückschreiben (für Tests:
 //                        vorher sichern, Test-Config setzen, am Ende zurück; ein Neustart verwirft die Sicherung)
 //   net                  Kanal/Adresse von Hotspot und Heimnetz (wie /get_net_info, ohne "via")
+//   time                 Uhr: {"now" (Unix-s), "synced" (NTP < 24 h), "ntpAt" (letzter NTP-Abgleich, 0 = nie)}
 //   ap on|off            Hotspot ein (wie langer Druck) bzw. aus
 //   sync                 NTP-Abgleich von Hand (verbindet bei Bedarf das Heimnetz)
 //   scan | scan?         WLAN-Suche starten | Ergebnis

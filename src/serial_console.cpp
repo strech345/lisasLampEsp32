@@ -85,7 +85,7 @@ static void runLine(char* line) {
     const char* cmd = line;
 
     if(strcmp(cmd, "help") == 0) {
-        reply("help", "get | set {json} | backup | restore | net | ap on|off | sync | scan | scan? | test <ssid> [pw] | test? | "
+        reply("help", "get | set {json} | backup | restore | net | time | ap on|off | sync | scan | scan? | test <ssid> [pw] | test? | "
                       "tune | tune? | tune clear | restart");
     } else if(strcmp(cmd, "get") == 0) {
         reply("get", createSystemConfigJson(readSystemSettingsSnapshot()));
@@ -124,6 +124,16 @@ static void runLine(char* line) {
         } else {
             reply("err", "ap on|off");
         }
+    } else if(strcmp(cmd, "time") == 0) {
+        // Uhr der Lampe: Unix-Zeit, per NTP synchron (< 24 h), Bezug laut Systemmonitor
+        const StatusSnapshot st = readStatusSnapshot();
+        JsonDocument doc;
+        doc["now"] = (long long)time(nullptr);
+        doc["synced"] = st.tracker.clockSynced;
+        doc["ntpAt"] = (long long)st.ntpAt;
+        String out;
+        serializeJson(doc, out);
+        reply("time", out);
     } else if(strcmp(cmd, "sync") == 0) {
         requestTimeSync();
         reply("sync", "ok");
