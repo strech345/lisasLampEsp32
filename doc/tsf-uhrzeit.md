@@ -146,8 +146,11 @@ Router bleibt der gespeicherte Eintrag (dessen BSSID); weitere gespeicherte Eint
 entfernt. Für jeden gehörten Router, in dieser Reihenfolge:
 
 1. **Genauigkeitstest** — nur für schon gespeicherte APs mit Generation 0 und ohne Neustart:
-   `Abweichung = berechnete TSF-Zeit − NTP-Zeit`. Angezeigt wird die **größte** Abweichung, wie lange
-   der Bezug zurücklag und wie viele APs verglichen wurden.
+   `Abweichung = berechnete TSF-Zeit − NTP-Zeit`. Ausgewertet wie im Fallback: Ausreißer (> 30 s vom
+   Median) fallen weg, Ergebnis ist der **Median** der übrigen — so weit hätte die TSF-Uhrzeit
+   danebengelegen —, dazu das mittlere Alter der Bezüge und die Zahl der APs (mindestens 3, sonst bleibt der
+   vorige Test stehen). Ein einzelner Router mit springendem Zähler verdirbt den Wert so nicht
+   (`tsfCheckError()`).
 2. **Gang messen** — liegt der Messpunkt (der NTP-Snapshot, ab dem gemessen wird) mindestens 2 h echte
    Zeit zurück und hat der Router seitdem nicht neu gestartet. Deep Sleep oder Stromausfall dazwischen
    stören nicht: Beide Endpunkte sind NTP-Zeiten, der Messpunkt liegt im Flash.
@@ -230,7 +233,7 @@ Gang noch **unbekannt**. Kein Genauigkeitstest (nichts zum Vergleichen).
 | D | +360 ms |
 | E | −270 ms |
 
-→ Anzeige „Genauigkeit beim letzten Snapshot: max. Abweichung ±360 ms nach 5 h (5 APs)“.
+→ Median der fünf: **+54 ms nach 5 h** (5 APs) — so weit hätte der Fallback danebengelegen.
 
 **2. Gang messen:** Die Messpunkte sind 5 h alt (≥ 2 h). Beispiel A: Zähler lief 5 h + 216 ms, also
 216 ms / 18 000 s = **+12 ppm**. Ebenso B −8, C +3, D +20, E −15.
@@ -308,7 +311,7 @@ größte Abweichung ±1 156 ms.
 ### Schritt 5 — Di 12:00, Internet wieder da → Snapshot
 
 1. **Genauigkeitstest** (nur Generation 0: A, B, D; Bezüge 23 h alt, mit Gangkorrektur):
-   A +33 ms, B −25 ms, D −41 ms → „max. Abweichung ±41 ms nach 23 h (3 APs)“.
+   A +33 ms, B −25 ms, D −41 ms → Median **−25 ms nach 23 h** (3 APs)
 2. **Gang nachmessen** (Messpunkt Mo 13:00, 23 h ≥ 2 h): A misst +12,4 → neu (12 + 12,4)/2 = **+12,2**;
    B −8,3 → **−8,15**; D +19,5 → **+19,75**. C und E haben keinen gültigen Messpunkt → Gang bleibt
    (C +3, E unbekannt), Messpunkt startet jetzt.
@@ -381,9 +384,9 @@ seit dem letzten NTP, nicht mit der Zahl der Berechnungen. Die Rechenfunktionen 
   nennen den Hersteller; zwei Router mit gleichen letzten 3 Bytes in Reichweite sind sehr unwahrscheinlich,
   ein Fehlgriff fiele als Ausreißer > 30 s heraus).
 - **Eignung ohne NTP** (Einstellungen, in der Zusammenfassung oben, eine Angabe für alle Router, dahinter der Genauigkeitstest umgerechnet pro Tag, z. B. „±181 ms/Tag“): hochgerechnet aus dem
-  Genauigkeitstest beim letzten Snapshot (größte Abweichung eines Routers nach `checkSpanS`), wie lange es
-  dauert, bis die Uhr um 15 s danebenliegen kann. Eher vorsichtig: Die feste NTP-Unschärfe wird mit
-  hochgerechnet, und der Fallback nimmt den Median statt des schlechtesten Routers. Router-Neustarts
+  Genauigkeitstest beim letzten Snapshot (`checkErrMs` = Median wie im Fallback, nach `checkSpanS` = mittleres
+  Alter der Bezüge), wie lange es dauert, bis die Uhr um 15 s danebenliegen kann. Grob und eher vorsichtig:
+  Die feste NTP-Unschärfe wird mit hochgerechnet. Router-Neustarts
   begrenzen das nicht direkt (sie werden neu bezogen, solange genug andere weiterlaufen).
 - **Springende Router-Zähler:** Normalerweise läuft der TSF-Zähler eines Routers frei (nur seine
   Systemuhr gleicht er per NTP ab). Mesh-Repeater oder Treiber können ihn aber verstellen; dann wird der

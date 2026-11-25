@@ -16,6 +16,7 @@
 #define TSF_SAME_ROUTER_US 100000
 #define TSF_SAME_SNAPSHOT_US 60000000ULL // Bezüge mit höchstens 60 s Abstand stammen aus derselben Erfassung
 #define TSF_MAX_CHANNEL 14
+#define TSF_CHECK_OUTLIER_US 30000000 // Genauigkeitstest wie der Fallback: > 30 s vom Median zählt nicht
 
 // Kennung eines Routers aus seiner BSSID (6 Byte): die letzten 3 Bytes als Zahl (wie TsfEntry::bssid_id)
 uint32_t tsfBssidId(const uint8_t* bssid);
@@ -74,5 +75,12 @@ uint8_t tsfBeaconChannel(const uint8_t* frame, uint16_t len);
 // davon aus den gespeicherten Routern stammen.
 uint8_t tsfFallbackChannels(const TsfEntry* entries, uint8_t count, uint8_t first, uint8_t last, uint8_t* out,
                             uint8_t* known);
+
+// Genauigkeitstest beim Snapshot, gerechnet wie der Fallback: offUs[i] = Abweichung der TSF-Uhrzeit eines Routers
+// von der NTP-Zeit (µs, mit Vorzeichen), spanS[i] = Alter seines Bezugs (s). Ausreißer (> TSF_CHECK_OUTLIER_US
+// vom Median) fallen weg; *errMs = Betrag des Medians der übrigen (so weit hätte der Fallback danebengelegen),
+// *spanOut = Median ihrer Bezugsalter. Ändert die Reihenfolge in offUs und spanS. n höchstens MAX_TSF_ENTRIES.
+// Rückgabe: Anzahl verwendeter Router; unter 3 (so wenige nimmt der Fallback nicht) bleiben errMs/spanOut leer.
+uint8_t tsfCheckError(int32_t* offUs, uint32_t* spanS, uint8_t n, uint32_t* errMs, uint32_t* spanOut);
 
 #endif // TSF_MATH_H

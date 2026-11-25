@@ -119,7 +119,7 @@ export const mockFetch = (url, options) => {
       } else if (url.includes("/get_tsf_fallback")) {
         resolve({ ok: true, json: () => Promise.resolve({ enabled: true, storedAps: 16, lastSnapshotMs: 3600000,
           lastCalcResult: "success", lastCalcAps: 5, lastCalcDeviationMs: 4, lastCalcMaxDevMs: 12,
-          checkAps: 7, checkMaxDevMs: 38, checkSpanS: 18120,
+          checkAps: 7, checkErrMs: 38, checkSpanS: 18120,
           storedNtpAps: 12, storedDriftAps: 9, lastCalcGen: 0,
           aps: [{ id: "3a:4f:c1", gen: 0, ch: 1, up: 13140000, drift: 12200, hist: [12400, 12100, 13000] },
                 { id: "9e:02:7b", gen: 0, ch: 6, up: 1045000, drift: -8150, hist: [-8300, -8000] },

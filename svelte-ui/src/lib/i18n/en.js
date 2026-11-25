@@ -516,7 +516,7 @@ export default {
   "set.clock.tsfFit": "Suitability without NTP:",
   "set.clock.tsfFitCheck": "(±{dev}/day)",
   "set.clock.tsfFitNone": "not yet known",
-  "set.clock.tsfFitTitle": "Until the clock may be off by {err} s, extrapolated from the accuracy check at the last snapshot (largest deviation of a router against NTP)",
+  "set.clock.tsfFitTitle": "Until the clock may be off by {err} s, extrapolated from the accuracy check at the last snapshot (median of the routers against NTP, as in the fallback)",
   "set.clock.tsfReachHours": "~{n} h",
   "set.clock.tsfReachDays": "~{n} days",
   "set.clock.tsfReachWeeks": "~{n} weeks",

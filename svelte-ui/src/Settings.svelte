@@ -417,22 +417,22 @@
   }
 
   // Grobe Reichweite des TSF-Fallbacks ohne NTP: Wie lange, bis die Uhr um TSF_OK_ERR_S danebenliegen kann?
-  // Grundlage ist der Genauigkeitstest beim letzten Snapshot (größte Abweichung eines APs nach checkSpanS).
-  // Die Abweichung wird als gleichmäßig wachsend angenommen — vorsichtig, denn ein Teil davon ist die feste
-  // NTP-Unschärfe, und der Fallback nimmt den Median vieler APs statt des schlechtesten.
+  // Grundlage ist der Genauigkeitstest beim letzten Snapshot: so weit hätte der Fallback (Median der Router,
+  // ohne Ausreißer) nach checkSpanS (mittleres Alter der Bezüge) danebengelegen. Die Abweichung wird als
+  // gleichmäßig wachsend angenommen — grob und eher vorsichtig, denn ein Teil davon ist die feste NTP-Unschärfe.
   const TSF_OK_ERR_S = 15;
   // Liefert nur den Wert (fett hinter „Eignung ohne NTP:“), dahinter der Genauigkeitstest umgerechnet auf einen
   // Tag: "~2 Monate (±181 ms/Tag)" (38 ms nach 5 h 2 min → × 24 h).
   function tsfReachText(st, _t) {
     let check = "";
     if (st && st.checkAps > 0 && st.checkSpanS > 0) {
-      const perDayMs = (st.checkMaxDevMs * 86400) / st.checkSpanS;
+      const perDayMs = (st.checkErrMs * 86400) / st.checkSpanS;
       const dev = perDayMs < 1000 ? `${Math.round(perDayMs)} ms`
         : `${(perDayMs / 1000).toLocaleString(localeFor($lang), { maximumFractionDigits: 1 })} s`;
       check = " " + _t("set.clock.tsfFitCheck", { dev });
     }
     if (!st || !(st.checkAps > 0) || !(st.checkSpanS >= 3600)) return _t("set.clock.tsfFitNone") + check;
-    const perS = st.checkMaxDevMs / 1000 / st.checkSpanS; // Sekunden Fehler je Sekunde
+    const perS = st.checkErrMs / 1000 / st.checkSpanS; // Sekunden Fehler je Sekunde
     const days = perS > 0 ? TSF_OK_ERR_S / perS / 86400 : Infinity;
     let txt;
     if (days >= 365) txt = _t("set.clock.tsfReachYear");

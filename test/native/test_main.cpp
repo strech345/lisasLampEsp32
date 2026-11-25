@@ -387,6 +387,27 @@ static void tsf_fallback_channel_order() {
     CHECK_EQ(out[12], 13);
 }
 
+static void tsf_check_error_uses_median() {
+    // Ein Router mit springendem Zähler (16 s) bestimmt nicht das Ergebnis: Median der übrigen
+    int32_t off[5] = {40000, -20000, 16000000, 30000, 25000};
+    uint32_t span[5] = {24000, 24000, 24400, 18000, 24000};
+    uint32_t err = 0, sp = 0;
+    CHECK_EQ(tsfCheckError(off, span, 5, &err, &sp), 5); // 16 s liegt noch innerhalb von 30 s
+    CHECK_EQ(err, 30u);
+    CHECK_EQ(sp, 24000u);
+    // Weit daneben (> 30 s vom Median) fällt ganz heraus
+    int32_t off2[4] = {-50000, 31000000, -10000, -30000};
+    uint32_t span2[4] = {3600, 3600, 3600, 3600};
+    CHECK_EQ(tsfCheckError(off2, span2, 4, &err, &sp), 3);
+    CHECK_EQ(err, 30u);
+    // Zu wenige Router: kein Ergebnis
+    int32_t off3[2] = {1000, 2000};
+    uint32_t span3[2] = {10, 10};
+    err = 7;
+    CHECK_EQ(tsfCheckError(off3, span3, 2, &err, &sp), 2);
+    CHECK_EQ(err, 7u);
+}
+
 // --- Ereignis-Ringpuffer ---
 
 static bool ringKnown(uint8_t t) { return t >= 1 && t <= 20; }
@@ -565,6 +586,7 @@ int main() {
     RUN(tsf_remove_stored_duplicates);
     RUN(tsf_beacon_channel_from_ds_element);
     RUN(tsf_fallback_channel_order);
+    RUN(tsf_check_error_uses_median);
     RUN(ring_gap_is_counter_minutes);
     RUN(ring_overflow_keeps_newest);
     RUN(ring_time_jump_for_long_gap);

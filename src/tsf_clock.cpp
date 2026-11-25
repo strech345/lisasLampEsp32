@@ -98,9 +98,9 @@ static uint8_t g_lastCalcGen = 0;          // Generation der verwendeten Bezüge
 
 // Genauigkeitstest beim Snapshot: TSF-Zeit aus den bisherigen Bezugspunkten gegen die (per NTP gestellte)
 // Systemzeit. Zeigt, wie weit TSF seit dem vorigen Snapshot höchstens danebengelegen hätte.
-static uint8_t g_checkAps = 0;         // Anzahl verglichener APs (0 = noch kein Test)
-static uint32_t g_checkMaxDevMs = 0;   // größte Abweichung eines APs
-static uint32_t g_checkSpanS = 0;      // längster Abstand zum vorigen Bezugspunkt (s)
+static uint8_t g_checkAps = 0;       // Anzahl verwendeter APs (0 = noch kein Test)
+static uint32_t g_checkErrMs = 0;    // so weit hätte der Fallback danebengelegen (Median, ohne Ausreißer)
+static uint32_t g_checkSpanS = 0;    // mittleres Alter der verglichenen Bezugspunkte (s)
 
 // Läuft im WiFi-Task (nicht in einer ISR) für jedes empfangene Management-Frame; filtert auf
 // Beacon-Frames und speichert pro AP (BSSID) genau einen TSF-Wert, RSSI und Empfangszeitpunkt
@@ -306,44 +306,52 @@ static int calcScore(int8_t rssi, uint64_t tsf_us) {
     return rssi_score + (int)days;
 }
 
+// Index des gespeicherten Eintrags mit dieser BSSID (verglichen werden die letzten 3 Bytes), -1 = keiner
+static int findStored(const uint8_t* bssid) {
+    const uint32_t id = tsfBssidId(bssid);
+    for(uint8_t s = 0; s < g_storedCount; s++)
+        if(g_storedEntries[s].bssid_id == id)
+            return s;
+    return -1;
+}
+
 // Genauigkeitstest (vor dem Überschreiben der Bezugspunkte aufrufen): Für jeden gescannten, bereits
 // gespeicherten AP die Uhrzeit so ausrechnen, wie der Fallback es täte, und mit der Systemzeit zum
-// Empfangszeitpunkt vergleichen. APs mit zurückgesetztem Zähler oder > 30 s daneben (Neustart) zählen
-// nicht. Ergebnis: größte Abweichung, Anzahl APs und längster Abstand zum vorigen Bezugspunkt.
+// Empfangszeitpunkt vergleichen. APs mit zurückgesetztem Zähler zählen nicht. Ergebnis wie im Fallback: Median
+// der Abweichungen ohne Ausreißer (tsfCheckError) — so weit hätte die TSF-Uhrzeit danebengelegen — und das
+// mittlere Alter der Bezüge. Ein einzelner Router mit springendem Zähler verdirbt den Wert so nicht.
 static void checkAgainstSystemTime(uint8_t count) {
-    uint8_t aps = 0;
-    uint64_t maxDevUs = 0;
-    uint64_t maxSpanUs = 0;
-    for(uint8_t n = 0; n < count; n++) {
-        const CapturedBeacon& b = g_capturedBeacons[n];
-        for(uint8_t s = 0; s < g_storedCount; s++) {
-            const TsfEntry& e = g_storedEntries[s];
-            if(e.bssid_id != tsfBssidId(b.bssid))
-                continue;
-            // Nur NTP-Anker (Generation 0) zählen: abgeleitete Bezüge tragen schon einen Fehler in sich
-            if(e.gen == 0 && b.tsf_us >= e.tsf_us) {
-                const uint64_t actualUs = g_captureUnixUs + (uint64_t)(b.monoUs - g_captureMonoUs);
-                const uint64_t estUs = tsfEstimateUnixUs(e, b.tsf_us); // wie der Fallback, mit Gangkorrektur
-                const uint64_t devUs = estUs > actualUs ? estUs - actualUs : actualUs - estUs;
-                if(devUs <= MAX_DEVIATION_US) {
-                    aps++;
-                    if(devUs > maxDevUs)
-                        maxDevUs = devUs;
-                    const uint64_t refUs = tsfUnixUs(e);
-                    if(actualUs > refUs && actualUs - refUs > maxSpanUs)
-                        maxSpanUs = actualUs - refUs;
-                }
-            }
-            break;
-        }
+    int32_t offUs[MAX_TSF_ENTRIES];
+    uint32_t spanS[MAX_TSF_ENTRIES];
+    uint8_t n = 0;
+    for(uint8_t c = 0; c < count && n < MAX_TSF_ENTRIES; c++) {
+        const CapturedBeacon& b = g_capturedBeacons[c];
+        const int s = findStored(b.bssid);
+        if(s < 0)
+            continue;
+        const TsfEntry& e = g_storedEntries[s];
+        // Nur NTP-Anker (Generation 0) zählen: abgeleitete Bezüge tragen schon einen Fehler in sich
+        if(e.gen != 0 || b.tsf_us < e.tsf_us)
+            continue;
+        const int64_t actualUs = (int64_t)(g_captureUnixUs + (uint64_t)(b.monoUs - g_captureMonoUs));
+        const int64_t devUs = (int64_t)tsfEstimateUnixUs(e, b.tsf_us) - actualUs; // wie der Fallback, mit Gang
+        if(devUs > 2 * TSF_CHECK_OUTLIER_US || devUs < -2 * TSF_CHECK_OUTLIER_US)
+            continue; // weit daneben (Neustart mit größerem Zähler): passt nicht in int32, fiele ohnehin heraus
+        const int64_t ageUs = actualUs - (int64_t)tsfUnixUs(e);
+        offUs[n] = (int32_t)devUs;
+        spanS[n] = ageUs > 0 ? (uint32_t)(ageUs / 1000000LL) : 0;
+        n++;
     }
-    if(aps == 0)
-        return; // nichts vergleichbar (z. B. erster Snapshot) → vorigen Test stehen lassen
+    uint32_t errMs = 0, span = 0;
+    const uint8_t aps = tsfCheckError(offUs, spanS, n, &errMs, &span);
+    if(aps < 3)
+        return; // zu wenig vergleichbar (z. B. erster Snapshot) → vorigen Test stehen lassen
     g_checkAps = aps;
-    g_checkMaxDevMs = (uint32_t)(maxDevUs / 1000ULL);
-    g_checkSpanS = (uint32_t)(maxSpanUs / 1000000ULL);
+    g_checkErrMs = errMs;
+    g_checkSpanS = span;
     char msg[52];
-    snprintf(msg, sizeof(msg), "TSF: check %u APs max +-%lums", (unsigned)aps, (unsigned long)g_checkMaxDevMs);
+    snprintf(msg, sizeof(msg), "TSF: check %u APs +-%lums %lus", (unsigned)aps, (unsigned long)errMs,
+             (unsigned long)span);
     logEvent(Ev::TSF_CHECK); // Werte nur seriell
     serialPrint(msg);
 }
@@ -376,15 +384,6 @@ static void updateDrift(const TsfEntry& old, TsfEntry& neu) {
     uint64_t spanUs;
     if(tsfUpdateDrift(old, neu, &measured, &spanUs))
         logDrift(neu.bssid_id, measured, spanUs, tsfDriftPpb(neu));
-}
-
-// Index des gespeicherten Eintrags mit dieser BSSID (verglichen werden die letzten 3 Bytes), -1 = keiner
-static int findStored(const uint8_t* bssid) {
-    const uint32_t id = tsfBssidId(bssid);
-    for(uint8_t s = 0; s < g_storedCount; s++)
-        if(g_storedEntries[s].bssid_id == id)
-            return s;
-    return -1;
 }
 
 // Router-Gruppen der Erfassung: group[n] = Index des ersten Beacons desselben Routers (gleicher TSF-Zähler)
@@ -816,7 +815,7 @@ void tsfClockLoop() {
 
 // Gibt TSF-Modul-Status als JSON zurück: aktiviert, gespeicherte APs, letzter Snapshot (ms her),
 // Ergebnis der letzten Berechnung mit Anzahl APs, mittlerer und größter Abweichung (ms),
-// Genauigkeitstest beim letzten Snapshot (APs, größte Abweichung in ms, Abstand zum vorigen Bezugspunkt in s)
+// Genauigkeitstest beim letzten Snapshot (APs, Fehler des Fallbacks in ms als Median, mittleres Alter der Bezüge in s)
 String getTsfStatusJson() {
     // Bezugspunkte nur aus der veröffentlichten Kopie (hier läuft der Webserver-Task, nicht loop())
     TsfEntry entries[MAX_TSF_ENTRIES];
@@ -866,7 +865,7 @@ String getTsfStatusJson() {
     }
     // Genauigkeitstest beim letzten Snapshot (checkAps = 0: noch keiner)
     doc["checkAps"] = g_checkAps;
-    doc["checkMaxDevMs"] = g_checkMaxDevMs;
+    doc["checkErrMs"] = g_checkErrMs;
     doc["checkSpanS"] = g_checkSpanS;
 
     String out;

@@ -516,7 +516,7 @@ export default {
   "set.clock.tsfFit": "Eignung ohne NTP:",
   "set.clock.tsfFitCheck": "(±{dev}/Tag)",
   "set.clock.tsfFitNone": "noch offen",
-  "set.clock.tsfFitTitle": "Bis die Uhr um {err} s danebenliegen kann, hochgerechnet aus dem Genauigkeitstest beim letzten Snapshot (größte Abweichung eines Routers gegen NTP)",
+  "set.clock.tsfFitTitle": "Bis die Uhr um {err} s danebenliegen kann, hochgerechnet aus dem Genauigkeitstest beim letzten Snapshot (Median der Router gegen NTP, wie im Fallback)",
   "set.clock.tsfReachHours": "~{n} h",
   "set.clock.tsfReachDays": "~{n} Tage",
   "set.clock.tsfReachWeeks": "~{n} Wochen",

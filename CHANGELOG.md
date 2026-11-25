@@ -2,6 +2,11 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **TSF-Eignung realistisch:** Der Genauigkeitstest beim Snapshot rechnet jetzt wie der Fallback (Median der
+  Router ohne Ausreißer) statt mit dem schlechtesten Router. Ein einzelner Router mit springendem Zähler
+  (gemessen: 16 s nach 6,8 h) drückte die „Eignung ohne NTP“ vorher auf ~6 h. JSON-Feld `checkMaxDevMs` heißt
+  jetzt `checkErrMs`, `checkSpanS` ist das mittlere Alter der Bezüge.
+
 - **WLAN-Optimierung misst auch die Strecke zum Handy:** Ist man beim Start über den Hotspot verbunden, lädt die
   Seite während des Messlaufs Testdaten, und die Lampe misst nach dem HT40-Versuch jeder Sendeleistung 3 s lang
   Durchsatz und Ping zum Handy. Zum Router misst sie nach jedem Verbinden ebenfalls Ping und Verlust. Neue

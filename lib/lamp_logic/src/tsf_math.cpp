@@ -1,6 +1,7 @@
 // Reine Rechenlogik des TSF-Uhrzeit-Fallbacks — Implementierung (siehe tsf_math.h)
 #include "tsf_math.h"
 #include <string.h>
+#include <algorithm>
 
 uint32_t tsfBssidId(const uint8_t* bssid) {
     return ((uint32_t)bssid[3] << 16) | ((uint32_t)bssid[4] << 8) | bssid[5];
@@ -212,4 +213,31 @@ uint8_t tsfFallbackChannels(const TsfEntry* entries, uint8_t count, uint8_t firs
             out[n++] = ch;
     }
     return n;
+}
+
+uint8_t tsfCheckError(int32_t* offUs, uint32_t* spanS, uint8_t n, uint32_t* errMs, uint32_t* spanOut) {
+    if(n == 0 || n > MAX_TSF_ENTRIES)
+        return 0;
+    int32_t sorted[MAX_TSF_ENTRIES];
+    memcpy(sorted, offUs, n * sizeof(int32_t));
+    std::sort(sorted, sorted + n);
+    const int64_t first = sorted[n / 2];
+    // Ausreißer wie im Fallback aussortieren (Router mit springendem Zähler): offUs/spanS zusammenschieben
+    uint8_t k = 0;
+    for(uint8_t i = 0; i < n; i++) {
+        const int64_t d = (int64_t)offUs[i] - first;
+        if(d > TSF_CHECK_OUTLIER_US || d < -TSF_CHECK_OUTLIER_US)
+            continue;
+        offUs[k] = offUs[i];
+        spanS[k] = spanS[i];
+        k++;
+    }
+    if(k < 3)
+        return k;
+    std::sort(offUs, offUs + k);
+    std::sort(spanS, spanS + k);
+    const int32_t med = offUs[k / 2];
+    *errMs = (uint32_t)((med < 0 ? -(int64_t)med : (int64_t)med) / 1000);
+    *spanOut = spanS[k / 2];
+    return k;
 }
