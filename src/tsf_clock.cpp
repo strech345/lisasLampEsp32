@@ -131,6 +131,8 @@ static void IRAM_ATTR beaconRxCallback(void* buf, wifi_promiscuous_pkt_type_t ty
 
     uint64_t tsf;
     memcpy(&tsf, payload + 24, 8);
+    if(tsf > TSF_MAX_US)
+        return; // passt nicht in den Speicher (48 Bit ≈ 8,9 Jahre): unplausibler Zähler, Router auslassen
     const int64_t monoUs = esp_timer_get_time();
     // Kanal aus dem Beacon: auf dem Nachbarkanal empfangene Router stehen dort richtig drin
     uint8_t ch = tsfBeaconChannel(payload, len > 4 ? len - 4 : len); // ohne Prüfsumme
@@ -284,7 +286,7 @@ static uint8_t heardStoredCount() {
     uint8_t heard = 0;
     for(uint8_t s = 0; s < g_storedCount; s++)
         for(uint8_t n = 0; n < count; n++)
-            if(memcmp(g_storedEntries[s].bssid, g_capturedBeacons[n].bssid, 6) == 0) {
+            if(g_storedEntries[s].bssid_id == tsfBssidId(g_capturedBeacons[n].bssid)) {
                 heard++;
                 break;
             }
@@ -316,7 +318,7 @@ static void checkAgainstSystemTime(uint8_t count) {
         const CapturedBeacon& b = g_capturedBeacons[n];
         for(uint8_t s = 0; s < g_storedCount; s++) {
             const TsfEntry& e = g_storedEntries[s];
-            if(memcmp(e.bssid, b.bssid, 6) != 0)
+            if(e.bssid_id != tsfBssidId(b.bssid))
                 continue;
             // Nur NTP-Anker (Generation 0) zählen: abgeleitete Bezüge tragen schon einen Fehler in sich
             if(e.gen == 0 && b.tsf_us >= e.tsf_us) {
@@ -327,8 +329,9 @@ static void checkAgainstSystemTime(uint8_t count) {
                     aps++;
                     if(devUs > maxDevUs)
                         maxDevUs = devUs;
-                    if(actualUs > e.unix_us && actualUs - e.unix_us > maxSpanUs)
-                        maxSpanUs = actualUs - e.unix_us;
+                    const uint64_t refUs = tsfUnixUs(e);
+                    if(actualUs > refUs && actualUs - refUs > maxSpanUs)
+                        maxSpanUs = actualUs - refUs;
                 }
             }
             break;
@@ -353,13 +356,14 @@ static void formatPpm(char* buf, size_t len, int64_t ppb) {
 }
 
 // Protokolliert eine Gangmessung (zur Beobachtung, ob die Router-Zähler stabil laufen oder springen):
-// letzte 3 Bytes der BSSID, gemessener Gang, Messdauer in Stunden, gemittelter (verwendeter) Gang.
+// Router-Kennung (letzte 3 Bytes der BSSID), gemessener Gang, Messdauer in Stunden, gemittelter (verwendeter) Gang.
 // Beispiel: "TSF: drift 3a:4f:c1 +12.40ppm 5h avg +12.20"
-static void logDrift(const uint8_t* bssid, int64_t measuredPpb, uint64_t spanUs, int32_t usedPpb) {
+static void logDrift(uint32_t id, int64_t measuredPpb, uint64_t spanUs, int32_t usedPpb) {
     char m[12], u[12], msg[52];
     formatPpm(m, sizeof(m), measuredPpb);
     formatPpm(u, sizeof(u), usedPpb);
-    snprintf(msg, sizeof(msg), "TSF: drift %02x:%02x:%02x %sppm %luh avg %s", bssid[3], bssid[4], bssid[5], m,
+    snprintf(msg, sizeof(msg), "TSF: drift %02x:%02x:%02x %sppm %luh avg %s", (unsigned)(id >> 16) & 0xff,
+             (unsigned)(id >> 8) & 0xff, (unsigned)id & 0xff, m,
              (unsigned long)((spanUs + 1800000000ULL) / 3600000000ULL), u);
     logEvent(Ev::TSF_DRIFT); // Werte nur seriell
     serialPrint(msg);
@@ -371,13 +375,14 @@ static void updateDrift(const TsfEntry& old, TsfEntry& neu) {
     int64_t measured;
     uint64_t spanUs;
     if(tsfUpdateDrift(old, neu, &measured, &spanUs))
-        logDrift(neu.bssid, measured, spanUs, tsfDriftPpb(neu));
+        logDrift(neu.bssid_id, measured, spanUs, tsfDriftPpb(neu));
 }
 
-// Index des gespeicherten Eintrags mit dieser BSSID, -1 = keiner
+// Index des gespeicherten Eintrags mit dieser BSSID (verglichen werden die letzten 3 Bytes), -1 = keiner
 static int findStored(const uint8_t* bssid) {
+    const uint32_t id = tsfBssidId(bssid);
     for(uint8_t s = 0; s < g_storedCount; s++)
-        if(memcmp(g_storedEntries[s].bssid, bssid, 6) == 0)
+        if(g_storedEntries[s].bssid_id == id)
             return s;
     return -1;
 }
@@ -570,7 +575,7 @@ static void processFallback() {
     // Jeder gespeicherte Router kommt höchstens einmal vor (Schätzung ODER Rebase)
     for(uint8_t s = 0; s < g_storedCount; s++) {
         for(uint8_t n = 0; n < newCount; n++) {
-            if(memcmp(g_storedEntries[s].bssid, g_capturedBeacons[n].bssid, 6) != 0)
+            if(g_storedEntries[s].bssid_id != tsfBssidId(g_capturedBeacons[n].bssid))
                 continue;
 
             const CapturedBeacon& b = g_capturedBeacons[n];
@@ -667,8 +672,7 @@ static void processFallback() {
         for(uint8_t i = 0; i < rebaseCount; i++) {
             const CapturedBeacon& b = g_capturedBeacons[rebaseCaptured[i]];
             TsfEntry& e = g_storedEntries[rebaseStored[i]];
-            e.tsf_us = b.tsf_us;
-            e.unix_us = medianNowUs - (uint64_t)(nowMonoUs - b.monoUs); // Zeit beim Empfang dieses Beacons
+            tsfSetRef(e, b.tsf_us, medianNowUs - (uint64_t)(nowMonoUs - b.monoUs)); // Zeit beim Empfang dieses Beacons
             e.rssi = b.rssi;                                            // aktuellerer Messwert
             e.gen = rebaseGen; // abgeleitet: eine Stufe schlechter als die verwendeten Bezüge
             tsfClearRate(e);   // kein NTP-Messpunkt mehr (Zeit nur aus TSF)
@@ -846,15 +850,13 @@ String getTsfStatusJson() {
         const TsfEntry& e = entries[i];
         JsonObject o = aps.add<JsonObject>();
         char id[9];
-        snprintf(id, sizeof(id), "%02x:%02x:%02x", e.bssid[3], e.bssid[4], e.bssid[5]);
-        o["id"] = id;
-        char mac[18];
-        snprintf(mac, sizeof(mac), "%02x:%02x:%02x:%02x:%02x:%02x", e.bssid[0], e.bssid[1], e.bssid[2], e.bssid[3],
-                 e.bssid[4], e.bssid[5]);
-        o["mac"] = mac;
+        snprintf(id, sizeof(id), "%02x:%02x:%02x", (unsigned)(e.bssid_id >> 16) & 0xff,
+                 (unsigned)(e.bssid_id >> 8) & 0xff, (unsigned)e.bssid_id & 0xff);
+        o["id"] = id; // mehr ist nicht gespeichert (die ersten 3 Bytes nennen nur den Hersteller)
         o["rssi"] = e.rssi;
-        o["gen"] = e.gen;
-        o["ch"] = e.channel;
+        o["gen"] = (uint8_t)e.gen;
+        o["ch"] = (uint8_t)e.channel;
+        o["up"] = (uint32_t)(e.tsf_us / 1000000ULL); // Laufzeit des Routers beim Bezug (s) = Zählerstand
         if(tsfDriftPpb(e) != TSF_DRIFT_UNKNOWN)
             o["drift"] = tsfDriftPpb(e);
         JsonArray h = o["hist"].to<JsonArray>();

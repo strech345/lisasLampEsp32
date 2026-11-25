@@ -2,12 +2,29 @@
 #include "tsf_math.h"
 #include <string.h>
 
+uint32_t tsfBssidId(const uint8_t* bssid) {
+    return ((uint32_t)bssid[3] << 16) | ((uint32_t)bssid[4] << 8) | bssid[5];
+}
+
+void tsfSetRef(TsfEntry& e, uint64_t tsfUs, uint64_t unixUs) {
+    const uint64_t baseUs = TSF_UNIX_BASE_MS * 1000ULL;
+    const uint64_t rel = unixUs > baseUs ? unixUs - baseUs : 0; // vor 2020 kommt nicht vor (Uhr ungültig)
+    const uint64_t ms = (rel + 999) / 1000;                     // aufrunden: Rest ≥ 0, Zähler nur vorwärts
+    const uint64_t rest = ms * 1000 - rel;                      // 0–999 µs
+    const uint64_t tsf = tsfUs + rest;
+    e.tsf_us = tsf <= TSF_MAX_US ? tsf : TSF_MAX_US; // größere Zähler nimmt die Erfassung gar nicht erst an
+    e.unix_ms = ms;
+}
+
+uint64_t tsfUnixUs(const TsfEntry& e) {
+    return (TSF_UNIX_BASE_MS + e.unix_ms) * 1000ULL;
+}
+
 void tsfInitEntry(TsfEntry& e, const uint8_t* bssid, uint64_t tsfUs, uint64_t unixUs, int8_t rssi, uint8_t channel,
                   uint8_t gen) {
     memset(&e, 0, sizeof(e));
-    memcpy(e.bssid, bssid, 6);
-    e.tsf_us = tsfUs;
-    e.unix_us = unixUs;
+    e.bssid_id = tsfBssidId(bssid);
+    tsfSetRef(e, tsfUs, unixUs);
     e.rssi = rssi;
     e.channel = channel <= TSF_MAX_CHANNEL ? channel : 0;
     e.gen = gen <= TSF_GEN_MAX ? gen : TSF_GEN_MAX;
@@ -46,7 +63,7 @@ bool tsfRatePoint(const TsfEntry& e, uint64_t* tsfUs, uint64_t* unixUs) {
     if(e.rate_span == TSF_RATE_NONE)
         return false;
     const uint64_t spanUs = (uint64_t)e.rate_span * TSF_RATE_UNIT_US;
-    *unixUs = e.unix_us - spanUs;
+    *unixUs = tsfUnixUs(e) - spanUs;
     *tsfUs = e.tsf_us - (uint64_t)((int64_t)spanUs + e.rate_dev_us);
     return true;
 }
@@ -60,7 +77,7 @@ void tsfClearRate(TsfEntry& e) {
 // der Zählerstand bleibt exakt (rate_dev_us bezieht sich auf die gerundete Spanne): ≤ 2 µs auf ≥ 2 h.
 // Passt die Spanne nicht (nur bei > 2,4 h, gespeichert wird höchstens 2 h), gibt es keinen Messpunkt.
 static void setRate(TsfEntry& e, uint64_t rateTsf, uint64_t rateUnix) {
-    const uint64_t span = (e.unix_us - rateUnix) / TSF_RATE_UNIT_US;
+    const uint64_t span = (tsfUnixUs(e) - rateUnix) / TSF_RATE_UNIT_US;
     if(span >= TSF_RATE_NONE) {
         tsfClearRate(e);
         return;
@@ -75,16 +92,17 @@ uint64_t tsfEstimateUnixUs(const TsfEntry& e, uint64_t tsfNow) {
     const int32_t drift = tsfDriftPpb(e);
     if(drift != TSF_DRIFT_UNKNOWN)
         real = d - d / 1000 * (int64_t)drift / 1000000; // d·(1 − drift); /1000 zuerst gegen Überlauf
-    return e.unix_us + (uint64_t)real;
+    return tsfUnixUs(e) + (uint64_t)real;
 }
 
 bool tsfUpdateDrift(const TsfEntry& old, TsfEntry& neu, int64_t* measuredPpb, uint64_t* spanUs) {
     neu.drift = old.drift;
     memcpy(neu.drift_hist, old.drift_hist, sizeof(neu.drift_hist)); // Verlauf bleibt erhalten
     uint64_t rateTsf, rateUnix;
-    if(!tsfRatePoint(old, &rateTsf, &rateUnix) || neu.tsf_us < rateTsf || neu.unix_us <= rateUnix)
+    const uint64_t neuUnix = tsfUnixUs(neu);
+    if(!tsfRatePoint(old, &rateTsf, &rateUnix) || neu.tsf_us < rateTsf || neuUnix <= rateUnix)
         return false; // kein Messpunkt oder Router neu gestartet → neuer Messpunkt (neu = jetzt)
-    const uint64_t span = neu.unix_us - rateUnix;
+    const uint64_t span = neuUnix - rateUnix;
     if(span < TSF_DRIFT_MIN_SPAN_US) {
         setRate(neu, rateTsf, rateUnix); // Abstand noch zu kurz: alten Messpunkt behalten
         return false;
@@ -130,8 +148,9 @@ uint8_t tsfRemoveDuplicates(TsfEntry* entries, uint8_t count) {
                 continue;
             const TsfEntry& a = entries[i];
             const TsfEntry& b = entries[j];
-            const uint64_t du = a.unix_us > b.unix_us ? a.unix_us - b.unix_us : b.unix_us - a.unix_us;
-            if(du > TSF_SAME_SNAPSHOT_US || !tsfSameRouter(a.tsf_us, (int64_t)a.unix_us, b.tsf_us, (int64_t)b.unix_us))
+            const uint64_t ua = tsfUnixUs(a), ub = tsfUnixUs(b);
+            const uint64_t du = ua > ub ? ua - ub : ub - ua;
+            if(du > TSF_SAME_SNAPSHOT_US || !tsfSameRouter(a.tsf_us, (int64_t)ua, b.tsf_us, (int64_t)ub))
                 continue;
             if(keepFirst(a, b)) {
                 drop[j] = true;

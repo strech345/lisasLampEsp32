@@ -246,7 +246,7 @@ static TsfEntry tsfEntry(uint64_t tsf, uint64_t unixUs) {
 }
 
 static void tsf_entry_is_compact() {
-    CHECK_EQ(sizeof(TsfEntry), 40u);
+    CHECK_EQ(sizeof(TsfEntry), 32u);
     TsfEntry e = tsfEntry(1, 2);
     CHECK_EQ(e.channel, 6);
     CHECK_EQ(tsfDriftPpb(e), TSF_DRIFT_UNKNOWN);
@@ -257,6 +257,21 @@ static void tsf_entry_is_compact() {
     TsfEntry g;
     tsfInitEntry(g, TSF_BSSID, 1, 2, -60, 1, 40); // Generation hat 4 Bit
     CHECK_EQ(g.gen, TSF_GEN_MAX);
+}
+
+// Uhrzeit wird in ms gespeichert, der Zähler um den Rundungsrest mitverschoben: Schätzungen bleiben µs-genau
+static void tsf_ref_rounding_keeps_exact_time() {
+    const uint64_t T0 = 5000000000ULL, U0 = 1795000000ULL * 1000000ULL + 123457; // krumme µs
+    TsfEntry e = tsfEntry(T0, U0);
+    CHECK_EQ(tsfUnixUs(e) % 1000, 0u);
+    CHECK_EQ(e.tsf_us - T0, tsfUnixUs(e) - U0); // beide um denselben Rest verschoben
+    CHECK_EQ(tsfEstimateUnixUs(e, T0 + 3600000000ULL), U0 + 3600000000ULL);
+    // Router-Kennung: letzte 3 Bytes der BSSID
+    CHECK_EQ(tsfBssidId(TSF_BSSID), 0x334455u);
+    CHECK_EQ((uint32_t)e.bssid_id, 0x334455u);
+    // größter speicherbarer Zähler bleibt erhalten
+    TsfEntry m = tsfEntry(TSF_MAX_US - 1000, U0 - 123457);
+    CHECK_EQ((uint64_t)m.tsf_us, TSF_MAX_US - 1000);
 }
 
 static void tsf_estimate_without_and_with_drift() {
@@ -285,7 +300,7 @@ static void tsf_drift_measured_after_two_hours() {
     uint64_t rt, ru; // neuer Messpunkt = der neue Bezug selbst
     CHECK(tsfRatePoint(neu, &rt, &ru));
     CHECK_EQ(rt, neu.tsf_us);
-    CHECK_EQ(ru, neu.unix_us);
+    CHECK_EQ(ru, tsfUnixUs(neu));
 }
 
 static void tsf_drift_too_short_keeps_old_point() {
@@ -541,6 +556,7 @@ int main() {
     RUN(sleep_alarm_just_beyond_lead_not_ignored);
     RUN(sleep_celebration_far_away_no_overflow);
     RUN(tsf_entry_is_compact);
+    RUN(tsf_ref_rounding_keeps_exact_time);
     RUN(tsf_estimate_without_and_with_drift);
     RUN(tsf_drift_measured_after_two_hours);
     RUN(tsf_drift_too_short_keeps_old_point);

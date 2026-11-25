@@ -52,7 +52,13 @@ struct FullConfig {
 
 #define MAX_TSF_ENTRIES 24 // so viele Router merkt sich der TSF-Fallback (je Router ein Eintrag)
 
-// TSF-Bezugspunkt eines Routers: Zählerstand und Uhrzeit zum selben Moment (40 Byte, liegt binär im NVS).
+// TSF-Bezugspunkt eines Routers: Zählerstand und Uhrzeit zum selben Moment (32 Byte, liegt binär im NVS).
+// Platzsparend: Zählerstand 48 Bit (≈ 8,9 Jahre Router-Laufzeit), Uhrzeit in ms ab 2020 in 40 Bit (bis 2054),
+// vom Router nur die letzten 3 Bytes der BSSID (die ersten 3 nennen nur den Hersteller; zwei Router mit gleichen
+// letzten 3 Bytes sind in Reichweite sehr unwahrscheinlich, und ein Fehlgriff fiele als Ausreißer > 30 s raus).
+// Damit die ms-Uhrzeit nichts an Genauigkeit kostet, wird beim Speichern der Zählerstand um denselben
+// Rundungsrest (< 1 ms) mitverschoben: Das Paar bleibt ein exakter Punkt auf der Zähler-Zeit-Geraden.
+// Setzen nur über tsfInitEntry()/tsfSetRef(), Lesen der Uhrzeit über tsfUnixUs() (tsf_math.h).
 // gen = Herkunft der Uhrzeit: 0 = direkt aus NTP (genauester Anker), n > 0 = aus einer TSF-Berechnung
 // neu basiert, die Bezüge der Generation n−1 (oder besser) benutzt hat (höchstens TSF_GEN_MAX).
 // Gangkorrektur: drift = wie viel schneller (+) oder langsamer (−) der Router-Zähler gegenüber echter Zeit
@@ -65,20 +71,22 @@ struct FullConfig {
 #define TSF_RATE_NONE UINT32_MAX  // rate_span: kein gültiger Messpunkt (z. B. nach Router-Neustart)
 #define TSF_RATE_UNIT_US 2        // Einheit von rate_span: 2 µs (reicht bis 2,4 h; gespeichert wird höchstens 2 h)
 #define TSF_GEN_MAX 15            // gen hat 4 Bit
+#define TSF_MAX_US ((1ULL << 48) - 1000) // größter speicherbarer Zählerstand (48 Bit, Platz für die ms-Rundung)
+#define TSF_UNIX_BASE_MS 1577836800000ULL // 2020-01-01: Nullpunkt von unix_ms
 
 struct TsfEntry {
-    uint64_t tsf_us;       // TSF-Zählerstand beim Bezug (Mikrosekunden)
-    uint64_t unix_us;      // Unix-Zeit beim Bezug (Mikrosekunden)
-    uint32_t rate_span;    // Messpunkt liegt so viele TSF_RATE_UNIT_US vor dem Bezug (0 = der Bezug selbst); TSF_RATE_NONE = keiner
-    int32_t  rate_dev_us;  // Zählerlauf minus Zeitspanne vom Messpunkt bis zum Bezug (µs)
-    uint8_t  bssid[6];     // Kennung des Routers (eine seiner BSSIDs; weitere WLANs desselben Routers zählen nicht)
-    int8_t   rssi;         // Empfangsstärke bei der Messung (dBm)
-    uint8_t  channel : 4;  // Funkkanal beim letzten Empfang (1–14): dort sucht der Fallback zuerst
-    uint8_t  gen : 4;      // Generation (siehe oben), 0–TSF_GEN_MAX
-    int16_t  drift;        // Gang in TSF_DRIFT_STEP_PPB; TSF_DRIFT16_UNKNOWN = noch nicht gemessen
+    uint64_t tsf_us   : 48; // TSF-Zählerstand beim Bezug (Mikrosekunden) = Laufzeit des Routers
+    uint8_t  channel  : 4;  // Funkkanal beim letzten Empfang (1–14): dort sucht der Fallback zuerst
+    uint8_t  gen      : 4;  // Generation (siehe oben), 0–TSF_GEN_MAX
+    int8_t   rssi;          // Empfangsstärke bei der Messung (dBm)
+    uint64_t unix_ms  : 40; // Unix-Zeit beim Bezug in ms ab TSF_UNIX_BASE_MS (lesen mit tsfUnixUs())
+    uint64_t bssid_id : 24; // Kennung des Routers: letzte 3 Bytes einer seiner BSSIDs (tsfBssidId())
+    uint32_t rate_span;     // Messpunkt liegt so viele TSF_RATE_UNIT_US vor dem Bezug (0 = der Bezug selbst); TSF_RATE_NONE = keiner
+    int32_t  rate_dev_us;   // Zählerlauf minus Zeitspanne vom Messpunkt bis zum Bezug (µs)
+    int16_t  drift;         // Gang in TSF_DRIFT_STEP_PPB; TSF_DRIFT16_UNKNOWN = noch nicht gemessen
     int16_t  drift_hist[TSF_DRIFT_HIST]; // letzte gemessene Gänge, neueste zuerst; TSF_DRIFT16_UNKNOWN = leer
 };
-static_assert(sizeof(TsfEntry) == 40, "TsfEntry liegt binär im NVS: Größe bewusst ändern (neuer NVS-Schlüssel)");
+static_assert(sizeof(TsfEntry) == 32, "TsfEntry liegt binär im NVS: Größe bewusst ändern (neuer NVS-Schlüssel)");
 
 
 #endif // LAMP_MODEL_H

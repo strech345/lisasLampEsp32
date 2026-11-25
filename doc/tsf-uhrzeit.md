@@ -28,7 +28,7 @@ Uhrzeit jetzt = Uhrzeit damals + (Zähler jetzt − Zähler damals)
 |---|---|
 | **Beacon-Erfassung** | Beacons mitschneiden (Promiscuous-Modus), je BSSID ein Zählerstand — nacheinander auf mehreren Kanälen, wenn die Lampe den Kanal wechseln darf (siehe 3.2) |
 | **Router** | ein Gerät mit einem TSF-Zähler. Sendet es mehrere WLANs (z. B. Gastnetz), laufen ihre Zähler mit demselben Quarz und zählen **einmal** (`tsfSameRouter()`: Zähler- und Empfangsabstand gleich bis auf 100 ms — die Zähler der WLANs eines Routers sind oft um einige ms versetzt, gemessen 3, 34 und 51 ms). Doppel in der gespeicherten Liste entfernt `tsfRemoveDuplicates()` schon beim Laden |
-| **Bezugspunkt** | pro Router gespeichert: Zählerstand + Uhrzeit zum selben Moment, Kanal, Gang (`TsfEntry`, 40 Byte, bis 24 Router, im Flash). „AP“ meint in dieser Datei immer einen Router |
+| **Bezugspunkt** | pro Router gespeichert: Zählerstand + Uhrzeit zum selben Moment, Kanal, Gang (`TsfEntry`, 32 Byte, bis 24 Router, im Flash). „AP“ meint in dieser Datei immer einen Router |
 | **Snapshot** | Beacon-Erfassung direkt nach einem **erfolgreichen** NTP-Abgleich → neue Bezugspunkte aus echter Zeit |
 | **Fallback** | Beacon-Erfassung nach einem **gescheiterten** NTP-Versuch → Uhrzeit aus den Bezugspunkten berechnen |
 | **Generation** | Herkunft eines Bezugspunkts: **0** = Uhrzeit aus NTP; **n** = aus einer TSF-Berechnung (neu basiert), höchstens eine Stufe über den dabei verwendeten Bezügen. Nur zur Information |
@@ -371,16 +371,26 @@ seit dem letzten NTP, nicht mit der Zahl der Berechnungen. Die Rechenfunktionen 
   (z. B. nach einem Stromausfall), zählen sie als einer — dann fehlt nur ein Router in der Liste.
 - **Gang erst nach zwei Snapshots** mit mindestens 2 h Abstand bekannt; vorher rechnet sie ohne Korrektur.
 - **Uhrzeit-Auflösung:** NTP selbst schwankt um einige ms; genauer als das kann auch TSF nicht werden.
-- **Liste im Flash** (NVS-Schlüssel `tsfData5`, 24 × 40 Byte): übersteht Neustarts, Deep Sleep und
+- **Liste im Flash** (NVS-Schlüssel `tsfData6`, 24 × 32 Byte): übersteht Neustarts, Deep Sleep und
   Stromausfall. Bei Formatänderungen der Firmware beginnt sie neu (keine Migration; der alte Schlüssel
   wird gelöscht). Kompakt gespeichert: Gang in 10 ppb (`int16`), Messpunkt als Abstand zum Bezug
-  (2-µs-Schritte + Zählerabweichung), Kanal und Generation (0–15) je 4 Bit.
+  (2-µs-Schritte + Zählerabweichung), Kanal und Generation (0–15) je 4 Bit, Zählerstand in 48 Bit
+  (≈ 8,9 Jahre Router-Laufzeit; Router mit größerem Zähler nimmt die Erfassung nicht an), Uhrzeit in ms ab
+  2020 in 40 Bit (bis 2054) — beim Speichern wird der Zählerstand um denselben Rundungsrest (< 1 ms)
+  mitverschoben, das Paar bleibt also µs-genau —, vom Router nur die letzten 3 Bytes der BSSID (die ersten 3
+  nennen den Hersteller; zwei Router mit gleichen letzten 3 Bytes in Reichweite sind sehr unwahrscheinlich,
+  ein Fehlgriff fiele als Ausreißer > 30 s heraus).
+- **Eignung ohne NTP** (Einstellungen, in der Zusammenfassung oben, eine Angabe für alle Router, dahinter der Genauigkeitstest umgerechnet pro Tag, z. B. „±181 ms/Tag“): hochgerechnet aus dem
+  Genauigkeitstest beim letzten Snapshot (größte Abweichung eines Routers nach `checkSpanS`), wie lange es
+  dauert, bis die Uhr um 15 s danebenliegen kann. Eher vorsichtig: Die feste NTP-Unschärfe wird mit
+  hochgerechnet, und der Fallback nimmt den Median statt des schlechtesten Routers. Router-Neustarts
+  begrenzen das nicht direkt (sie werden neu bezogen, solange genug andere weiterlaufen).
 - **Springende Router-Zähler:** Normalerweise läuft der TSF-Zähler eines Routers frei (nur seine
   Systemuhr gleicht er per NTP ab). Mesh-Repeater oder Treiber können ihn aber verstellen; dann wird der
   Gang mal zu hoch, mal zu niedrig gemessen. Mittelwert und Median dämpfen das nur. Zur Beobachtung
   speichert jeder Bezugspunkt seine **letzten 3 Gangmessungen** (`drift_hist`, im Flash) — sichtbar unter
   Einstellungen → Synchronisation → TSF → „Gespeicherte Router“ (eine Zeile je Router: Kanal, Bezug NTP
-  oder Stufe n, verwendeter Gang in ppm und pro Tag, die letzten drei Messungen). Springen die Werte eines APs,
+  oder Stufe n, Laufzeit des Routers beim Bezug, verwendeter Gang in ppm und pro Tag, die letzten drei Messungen). Springen die Werte eines APs,
   wäre der nächste Schritt: Gang nur verwenden, wenn die letzten zwei Messungen bis auf ±2 ppm übereinstimmen.
 
 ## 7.1 Gangmessungen beobachten

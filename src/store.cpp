@@ -316,10 +316,10 @@ bool loadAuthToken(char* token, size_t tokenLen, uint8_t pwHash[32]) {
     return ok;
 }
 
-// "tsfData5": kompakter Eintrag je Router mit Kanal (40 Byte). Ältere Stände haben ein anderes Format und
+// "tsfData6": kompakter Eintrag je Router (32 Byte: Zähler 48 Bit, Uhrzeit in ms, 3 Byte BSSID). Ältere Stände haben ein anderes Format und
 // werden verworfen (keine Migration); der alte Schlüssel wird beim Laden gelöscht, um NVS-Platz freizugeben.
-static const char* TSF_DATA_KEY = "tsfData5";
-static const char* TSF_DATA_KEY_OLD = "tsfData4";
+static const char* TSF_DATA_KEY = "tsfData6";
+static const char* TSF_DATA_KEY_OLD = "tsfData5"; // 40-Byte-Format; 960 Byte wären auch durch 32 teilbar
 
 // Speichert die TSF-Zeitstempel-Einträge (count Stück) in den Flash-Speicher
 // Messwerte der WLAN-Optimierung (summiert über alle Läufe, bis zum Löschen). "wifiTune1": Format von WifiTuneStats

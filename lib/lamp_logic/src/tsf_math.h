@@ -17,6 +17,15 @@
 #define TSF_SAME_SNAPSHOT_US 60000000ULL // Bezüge mit höchstens 60 s Abstand stammen aus derselben Erfassung
 #define TSF_MAX_CHANNEL 14
 
+// Kennung eines Routers aus seiner BSSID (6 Byte): die letzten 3 Bytes als Zahl (wie TsfEntry::bssid_id)
+uint32_t tsfBssidId(const uint8_t* bssid);
+
+// Bezugspunkt setzen: Zählerstand (µs, höchstens TSF_MAX_US) und Uhrzeit (µs) zum selben Moment. Die Uhrzeit wird
+// auf ms aufgerundet und der Zählerstand um denselben Rest (< 1 ms) mitverschoben — kein Genauigkeitsverlust.
+void tsfSetRef(TsfEntry& e, uint64_t tsfUs, uint64_t unixUs);
+// Uhrzeit des Bezugs in µs
+uint64_t tsfUnixUs(const TsfEntry& e);
+
 // Neuer Bezugspunkt (Generation gen) aus einem Beacon: Gang unbekannt, Messpunkt = der Bezug selbst
 void tsfInitEntry(TsfEntry& e, const uint8_t* bssid, uint64_t tsfUs, uint64_t unixUs, int8_t rssi, uint8_t channel,
                   uint8_t gen);
