@@ -171,7 +171,12 @@ entfernt. Für jeden gehörten Router, in dieser Reihenfolge:
      nächste Snapshot setzt einen neuen. Hat der AP neu gestartet oder war der Wert unplausibel, wird der
      aktuelle Snapshot zum neuen Messpunkt. Gemessen wird jeweils frühestens 2 h später.
 3. **Bezugspunkt erneuern** — Zählerstand + NTP-Zeit, Generation 0. Unbekannte APs kommen dazu; ist
-   die Liste voll (24), verdrängen sie den schwächsten Eintrag (Signalstärke + Laufzeit des Routers). Neue
+   die Liste voll (24), verdrängen sie den schwächsten Eintrag (Signalstärke + Laufzeit des Routers, ein
+   bekannter Gang zählt mehr als jede Laufzeit). Verdrängt werden nur Einträge, die diesmal **nicht gehört**
+   wurden, obwohl auf ihrem Kanal gelauscht wurde: gerade bezogene Router und Router auf nicht abgehörten
+   Kanälen (Snapshot nur auf einem Kanal) bleiben. Sonst verdrängten lang laufende fremde Router frisch
+   vermessene Einträge, und ihr Gang ginge verloren. 24 Einträge reichen: Der Fallback braucht 3, der Median
+   ist ab etwa 10 stabil; mehr kostete nur RAM und Flash. Neue
    Router nur ab **−85 dBm** (vom Router das stärkste WLAN): Ein schwaches Signal macht den Zählerstand
    nicht ungenau, aber der Router wird unzuverlässig gehört und belegte einen Platz umsonst. Schon
    gespeicherte Router werden auch schwächer weiter aktualisiert.

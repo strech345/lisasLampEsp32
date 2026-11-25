@@ -6,6 +6,9 @@
   Router ohne Ausreißer) statt mit dem schlechtesten Router. Ein einzelner Router mit springendem Zähler
   (gemessen: 16 s nach 6,8 h) drückte die „Eignung ohne NTP“ vorher auf ~6 h. JSON-Feld `checkMaxDevMs` heißt
   jetzt `checkErrMs`, `checkSpanS` ist das mittlere Alter der Bezüge.
+- **TSF-Liste behält vermessene Router:** Neue Router verdrängen nur noch Einträge, die beim Snapshot nicht gehört
+  wurden, obwohl auf ihrem Kanal gelauscht wurde; ein bekannter Gang zählt mehr als die Laufzeit. Vorher
+  verdrängten lang laufende fremde Router frisch vermessene Einträge.
 
 - **WLAN-Optimierung misst auch die Strecke zum Handy:** Ist man beim Start über den Hotspot verbunden, lädt die
   Seite während des Messlaufs Testdaten, und die Lampe misst nach dem HT40-Versuch jeder Sendeleistung 3 s lang

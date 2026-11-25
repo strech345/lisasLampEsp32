@@ -294,7 +294,7 @@ static uint8_t heardStoredCount() {
 }
 
 // Berechnet den Quality-Score eines Eintrags:
-// score = (rssi + 100) + min(tsf_tage, 365)
+// score = (rssi + 100) + min(tsf_tage, 365) [+ 365 mit bekanntem Gang, siehe keepScore]
 // Lange Laufzeit (stabiler AP) wird stark gewichtet, RSSI ist sekundär.
 static int calcScore(int8_t rssi, uint64_t tsf_us) {
     int rssi_score = (int)rssi + 100;
@@ -313,6 +313,22 @@ static int findStored(const uint8_t* bssid) {
         if(g_storedEntries[s].bssid_id == id)
             return s;
     return -1;
+}
+
+// Score eines gespeicherten Eintrags beim Verdrängen: Ein bekannter Gang ist mehr wert als jede Laufzeit
+// (er braucht zwei Snapshots mit ≥ 2 h Abstand) — sonst verdrängten lang laufende fremde Router ihn ständig.
+static int keepScore(const TsfEntry& e) {
+    return calcScore(e.rssi, e.tsf_us) + (e.drift != TSF_DRIFT16_UNKNOWN ? 365 : 0);
+}
+
+// Wurde bei der letzten Erfassung auf dem Kanal dieses Eintrags gelauscht? (Nur dann sagt "nicht gehört" etwas)
+static bool channelListened(const TsfEntry& e) {
+    if(e.channel == 0)
+        return true;
+    for(uint8_t i = 0; i < g_lastPlanCount && i < g_planCount; i++)
+        if(g_plan[i] == e.channel)
+            return true;
+    return false;
 }
 
 // Genauigkeitstest (vor dem Überschreiben der Bezugspunkte aufrufen): Für jeden gescannten, bereits
@@ -405,8 +421,9 @@ static void groupByRouter(uint8_t count, uint8_t* group) {
 
 // Verarbeitet einen NTP-Snapshot: je Router (mehrere WLANs zusammengefasst) einen Bezugspunkt.
 // Bekannte Router werden aktualisiert (frischer NTP-Bezug, Gangmessung); weitere gespeicherte Einträge
-// desselben Routers fliegen raus. Unbekannte Router (ab MIN_NEW_RSSI) kommen dazu oder verdrängen den
-// schwächsten Eintrag, wenn ihr Score höher ist. Nicht gehörte Router bleiben unberührt in der Liste.
+// desselben Routers fliegen raus. Unbekannte Router (ab MIN_NEW_RSSI) kommen dazu oder verdrängen bei voller
+// Liste den schwächsten nicht gehörten Eintrag (auf einem abgehörten Kanal), wenn ihr Score höher ist; gerade
+// bezogene Router werden nie verdrängt. Nicht gehörte Router bleiben sonst unberührt in der Liste.
 static void processSnapshot() {
     g_snapshotScheduled = false;
     uint8_t count = g_capturedBeaconCount;
@@ -430,6 +447,7 @@ static void processSnapshot() {
 
     uint8_t newAdded = 0, updated = 0, removed = 0, routers = 0;
     bool drop[MAX_TSF_ENTRIES] = {};
+    bool fresh[MAX_TSF_ENTRIES] = {}; // in diesem Snapshot gehört und neu bezogen → nicht verdrängen
     bool handled[MAX_CAPTURE] = {}; // Router (erster Beacon der Gruppe) schon einem Eintrag zugeordnet
 
     // 1. Bekannte Router aktualisieren, Doppel desselben Routers zum Entfernen vormerken
@@ -453,6 +471,7 @@ static void processSnapshot() {
                              b.rssi, b.channel, 0);
                 updateDrift(g_storedEntries[s], neu);
                 g_storedEntries[s] = neu;
+                fresh[s] = true;
                 updated++;
             } else {
                 drop[s] = true; // weiteres WLAN desselben Routers
@@ -468,6 +487,7 @@ static void processSnapshot() {
             removed++;
             continue;
         }
+        fresh[w] = fresh[s];
         g_storedEntries[w++] = g_storedEntries[s];
     }
     g_storedCount = w;
@@ -488,23 +508,29 @@ static void processSnapshot() {
                      b.channel, 0);
 
         if(g_storedCount < MAX_TSF_ENTRIES) {
+            fresh[g_storedCount] = true;
             g_storedEntries[g_storedCount++] = newEntry;
             newAdded++;
             continue;
         }
 
-        // Liste voll: schwächsten Eintrag suchen und ggf. ersetzen
-        uint8_t worstIdx = 0;
-        int worstScore = calcScore(g_storedEntries[0].rssi, g_storedEntries[0].tsf_us);
-        for(uint8_t s = 1; s < g_storedCount; s++) {
-            int sc = calcScore(g_storedEntries[s].rssi, g_storedEntries[s].tsf_us);
+        // Liste voll: schwächsten Eintrag suchen und ggf. ersetzen. Nur Einträge, die diesmal nicht gehört
+        // wurden, obwohl auf ihrem Kanal gelauscht wurde — gerade bezogene und solche auf nicht abgehörten
+        // Kanälen (Snapshot nur auf einem Kanal) bleiben.
+        int worstIdx = -1;
+        int worstScore = INT_MAX;
+        for(uint8_t s = 0; s < g_storedCount; s++) {
+            if(fresh[s] || !channelListened(g_storedEntries[s]))
+                continue;
+            const int sc = keepScore(g_storedEntries[s]);
             if(sc < worstScore) {
                 worstScore = sc;
                 worstIdx = s;
             }
         }
-        if(calcScore(newEntry.rssi, newEntry.tsf_us) > worstScore) {
+        if(worstIdx >= 0 && calcScore(newEntry.rssi, newEntry.tsf_us) > worstScore) {
             g_storedEntries[worstIdx] = newEntry;
+            fresh[worstIdx] = true; // nicht gleich vom nächsten neuen Router wieder verdrängen
             newAdded++;
         }
     }
