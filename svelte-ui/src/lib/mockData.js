@@ -121,10 +121,10 @@ export const mockFetch = (url, options) => {
           lastCalcResult: "success", lastCalcAps: 5, lastCalcDeviationMs: 4, lastCalcMaxDevMs: 12,
           checkAps: 7, checkMaxDevMs: 38, checkSpanS: 18120,
           storedNtpAps: 12, storedDriftAps: 9, lastCalcGen: 0,
-          aps: [{ id: "3a:4f:c1", gen: 0, ch: 1, drift: 12200, hist: [12400, 12100, 13000] },
-                { id: "9e:02:7b", gen: 0, ch: 6, drift: -8150, hist: [-8300, -8000] },
-                { id: "51:aa:10", gen: 1, ch: 1, drift: 3000, hist: [3000] },
-                { id: "c4:e9:84", gen: 0, ch: 11, hist: [] }] }) });
+          aps: [{ id: "3a:4f:c1", gen: 0, ch: 1, up: 13140000, drift: 12200, hist: [12400, 12100, 13000] },
+                { id: "9e:02:7b", gen: 0, ch: 6, up: 1045000, drift: -8150, hist: [-8300, -8000] },
+                { id: "51:aa:10", gen: 1, ch: 1, up: 34600, drift: 3000, hist: [3000] },
+                { id: "c4:e9:84", gen: 0, ch: 11, up: 2700, hist: [] }] }) });
       } else if (url.includes("/get_wifi_tune")) {
         resolve({ ok: true, json: () => Promise.resolve({ status: "done", result: "done", step: 28, total: 28, runs: 2,
           phone: true,

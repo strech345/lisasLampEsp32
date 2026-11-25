@@ -401,11 +401,46 @@
   // Gang in ppb als ppm mit Vorzeichen und einer Nachkommastelle, z. B. 12400 → "+12.4"
   const fmtPpb = (ppb) => (ppb >= 0 ? "+" : "−") + (Math.abs(ppb) / 1000).toFixed(1);
 
-  // Gang in ppb als Abweichung pro Tag: 1 ppm = 86,4 ms/Tag → "+259 ms" bzw. ab 1 s "+1.0 s"
+  // Gang in ppb als Abweichung pro Tag in ms ohne Einheit (steht im Spaltenkopf): 1 ppm = 86,4 ms/Tag → "+259"
   function fmtPerDay(ppb) {
     const ms = Math.abs(ppb) * 0.0864;
     const sign = ppb >= 0 ? "+" : "−";
-    return ms < 1000 ? `${sign}${Math.round(ms)} ms` : `${sign}${(ms / 1000).toFixed(1)} s`;
+    return `${sign}${Math.round(ms)}`; // Einheit ms steht im Spaltenkopf (spart Breite)
+  }
+
+  // Laufzeit eines Routers (s) für die schmale Tabellenspalte, nur eine Einheit: "45 min", "9 h", "12 T"
+  function fmtUptime(sec) {
+    const m = Math.floor(sec / 60);
+    if (m < 60) return `${m} min`;
+    if (m < 2880) return `${Math.floor(m / 60)} h`;
+    return $t("set.clock.tsfApsUpDays", { n: Math.floor(m / 1440) });
+  }
+
+  // Grobe Reichweite des TSF-Fallbacks ohne NTP: Wie lange, bis die Uhr um TSF_OK_ERR_S danebenliegen kann?
+  // Grundlage ist der Genauigkeitstest beim letzten Snapshot (größte Abweichung eines APs nach checkSpanS).
+  // Die Abweichung wird als gleichmäßig wachsend angenommen — vorsichtig, denn ein Teil davon ist die feste
+  // NTP-Unschärfe, und der Fallback nimmt den Median vieler APs statt des schlechtesten.
+  const TSF_OK_ERR_S = 15;
+  // Liefert nur den Wert (fett hinter „Eignung ohne NTP:“), dahinter der Genauigkeitstest umgerechnet auf einen
+  // Tag: "~2 Monate (±181 ms/Tag)" (38 ms nach 5 h 2 min → × 24 h).
+  function tsfReachText(st, _t) {
+    let check = "";
+    if (st && st.checkAps > 0 && st.checkSpanS > 0) {
+      const perDayMs = (st.checkMaxDevMs * 86400) / st.checkSpanS;
+      const dev = perDayMs < 1000 ? `${Math.round(perDayMs)} ms`
+        : `${(perDayMs / 1000).toLocaleString(localeFor($lang), { maximumFractionDigits: 1 })} s`;
+      check = " " + _t("set.clock.tsfFitCheck", { dev });
+    }
+    if (!st || !(st.checkAps > 0) || !(st.checkSpanS >= 3600)) return _t("set.clock.tsfFitNone") + check;
+    const perS = st.checkMaxDevMs / 1000 / st.checkSpanS; // Sekunden Fehler je Sekunde
+    const days = perS > 0 ? TSF_OK_ERR_S / perS / 86400 : Infinity;
+    let txt;
+    if (days >= 365) txt = _t("set.clock.tsfReachYear");
+    else if (days >= 60) txt = _t("set.clock.tsfReachMonths", { n: Math.floor(days / 30) });
+    else if (days >= 14) txt = _t("set.clock.tsfReachWeeks", { n: Math.floor(days / 7) });
+    else if (days >= 1) txt = _t("set.clock.tsfReachDays", { n: Math.floor(days) });
+    else txt = _t("set.clock.tsfReachHours", { n: Math.max(1, Math.floor(days * 24)) });
+    return txt + check;
   }
 
   // Zeitspanne in Sekunden kurz: "45 min", "5 h 10 min", "3 Tage"
@@ -982,7 +1017,7 @@
 <main class="container settings-container">
   <header>
     <h2>{$t("set.title")}</h2>
-    <button class="btn-small btn-blue" on:click={onNavigateBack}>{$t("set.back")}</button>
+    <button class="btn-small btn-blue" on:click={onNavigateBack}>‹ {$t("set.back")}</button>
   </header>
 
   <!-- Meldungen (Erfolg/Fehler) auch auf der Einstellungsseite anzeigen -->
@@ -1341,13 +1376,23 @@
           </label>
           <small>{$t("set.clock.tsfHint")}</small>
           {#if tsfFallbackEnabled && tsfStatus}
-            <!-- Stand: gespeicherte APs, letzter Snapshot, letzte Berechnung mit größter Abweichung -->
+            <!-- Alle aktuellen Werte oben zusammengefasst: gespeicherte APs und letzter Snapshot, dann Eignung ohne NTP
+                 (samt Genauigkeitstest) und letzte Berechnung. Je Angabe eine Zeile „Begriff: Wert“, wie die Beschreibung
+                 unter der Tabelle. -->
             <small>
-              {$t("set.clock.tsfStored", { n: tsfStatus.storedAps ?? 0, ntp: tsfStatus.storedNtpAps ?? 0, drift: tsfStatus.storedDriftAps ?? 0 })} ·
-              {tsfStatus.lastSnapshotMs > 0 ? $t("set.clock.tsfSnapshotAt", { at: formatAt(tsfStatus.lastSnapshotMs) }) : $t("set.clock.tsfNoSnapshot")}
+              {$t("set.clock.tsfStored", { n: tsfStatus.storedAps ?? 0, ntp: tsfStatus.storedNtpAps ?? 0, drift: tsfStatus.storedDriftAps ?? 0 })}<br />
+              {tsfStatus.lastSnapshotMs > 0 ? $t("set.clock.tsfSnapshotAt", { at: formatAt(tsfStatus.lastSnapshotMs) }) : $t("set.clock.tsfNoSnapshot")}<br />
+              <span title={$t("set.clock.tsfFitTitle", { err: TSF_OK_ERR_S })}>{$t("set.clock.tsfFit")} <strong>{tsfReachText(tsfStatus, $t)}</strong></span>
+              {#if tsfStatus.lastCalcResult && tsfStatus.lastCalcResult !== "none"}
+                <br />{tsfStatus.lastCalcResult === "success"
+                  ? $t("set.clock.tsfOk", { aps: tsfStatus.lastCalcAps, dev: tsfStatus.lastCalcMaxDevMs ?? tsfStatus.lastCalcDeviationMs,
+                      src: tsfStatus.lastCalcGen > 0 ? $t("set.clock.tsfSrcDerived", { g: tsfStatus.lastCalcGen }) : $t("set.clock.tsfSrcNtp") })
+                  : $t("set.clock.tsfFail", { reason: statusText("tsf", tsfStatus.lastCalcResult) })}
+              {/if}
             </small>
-            <!-- Gespeicherte Router (aus dem Flash): Kanal, Bezug (NTP oder abgeleitete Stufe), verwendeter Gang in ppm
-                 und pro Tag, letzte Gangmessungen. Eine Zeile je Router; reicht die Breite nicht, scrollt nur die Tabelle. -->
+            <!-- Gespeicherte Router (aus dem Flash): Kanal, Bezug (NTP oder abgeleitete Stufe), Laufzeit des Routers beim
+                 Bezug (= TSF-Zählerstand), verwendeter Gang in ppm und pro Tag, letzte Gangmessungen. Kopfzeilen zweizeilig
+                 (\n im Text). Eine Zeile je Router; reicht die Breite nicht, scrollt nur die Tabelle. -->
             {#if tsfStatus.aps && tsfStatus.aps.length}
               <details class="tsf-aps">
                 <summary>{$t("set.clock.tsfApsTitle", { n: tsfStatus.aps.length })}</summary>
@@ -1355,7 +1400,8 @@
                   <table>
                     <thead>
                       <tr>
-                        <th>Router</th><th class="num">{$t("set.clock.tsfApsCh")}</th><th>{$t("set.clock.tsfApsRef")}</th><th class="num">{$t("set.clock.tsfApsDrift")}</th>
+                        <th>Router</th><th class="num">{$t("set.clock.tsfApsCh")}</th><th>{$t("set.clock.tsfApsRef")}</th>
+                        <th class="num">{$t("set.clock.tsfApsUp")}</th><th class="num">{$t("set.clock.tsfApsDrift")}</th>
                         <th class="num">{$t("set.clock.tsfApsDay")}</th><th>{$t("set.clock.tsfApsHist")}</th>
                       </tr>
                     </thead>
@@ -1365,6 +1411,7 @@
                           <td>{ap.id}</td>
                           <td class="num">{ap.ch || "–"}</td>
                           <td>{ap.gen > 0 ? $t("set.clock.tsfApsGen", { g: ap.gen }) : "NTP"}</td>
+                          <td class="num">{ap.up !== undefined ? fmtUptime(ap.up) : "–"}</td>
                           <td class="num">{ap.drift !== undefined ? fmtPpb(ap.drift) : "–"}</td>
                           <td class="num">{ap.drift !== undefined ? fmtPerDay(ap.drift) : "–"}</td>
                           <td>{ap.hist && ap.hist.length ? ap.hist.slice(0, 3).map(fmtPpb).join(" ") : "–"}</td>
@@ -1373,22 +1420,9 @@
                     </tbody>
                   </table>
                 </div>
-                <small>{$t("set.clock.tsfApsHint")}</small>
+                <!-- Nur feste Beschreibung, im Stil der übrigen Hinweise; je Begriff eine Zeile (\n im Text) -->
+                <small class="tsf-hint">{$t("set.clock.tsfApsHint")}</small>
               </details>
-            {/if}
-            <!-- Genauigkeitstest beim Snapshot: TSF-Zeit gegen die per NTP gestellte Uhr -->
-            <small>
-              {tsfStatus.checkAps > 0
-                ? $t("set.clock.tsfCheck", { dev: tsfStatus.checkMaxDevMs, span: fmtSpan(tsfStatus.checkSpanS), aps: tsfStatus.checkAps })
-                : $t("set.clock.tsfNoCheck")}
-            </small>
-            {#if tsfStatus.lastCalcResult && tsfStatus.lastCalcResult !== "none"}
-              <small>
-                {tsfStatus.lastCalcResult === "success"
-                  ? $t("set.clock.tsfOk", { aps: tsfStatus.lastCalcAps, dev: tsfStatus.lastCalcMaxDevMs ?? tsfStatus.lastCalcDeviationMs,
-                      src: tsfStatus.lastCalcGen > 0 ? $t("set.clock.tsfSrcDerived", { g: tsfStatus.lastCalcGen }) : $t("set.clock.tsfSrcNtp") })
-                  : $t("set.clock.tsfFail", { reason: statusText("tsf", tsfStatus.lastCalcResult) })}
-              </small>
             {/if}
           {/if}
         </section>
@@ -1641,14 +1675,26 @@
     padding-bottom: 2rem;
   }
 
+  /* Kopfzeile: Titel links, Zurück-Knopf rechts, beide mittig auf einer Linie; Abstand nach oben, damit der
+     Knopf nicht am Bildschirmrand klebt */
   header {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 0.75rem;
+    padding-top: 1rem;
     margin-bottom: 1rem;
   }
 
   header h2 {
+    margin: 0;
+    font-size: 1.6rem;
+    line-height: 1.2;
+    min-width: 0;
+  }
+
+  header button {
+    flex-shrink: 0;
     margin: 0;
   }
 
@@ -1865,8 +1911,8 @@
   }
 
   .acc-icon {
-    font-size: 0.75rem;
-    width: 1rem;
+    font-size: 1.15rem;
+    width: 1.3rem;
     flex-shrink: 0;
   }
 
@@ -1876,8 +1922,9 @@
     font-size: 0.7rem;
   }
 
+  /* Wenig Einzug links: mehr Platz für Tabellen und Eingaben auf dem Handy */
   .acc-body {
-    padding: 0.25rem 0 0.75rem 1.4rem;
+    padding: 0.25rem 0 0.75rem 0.4rem;
   }
 
   .acc-actions {
@@ -2083,6 +2130,17 @@
     background: none;
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
+  }
+
+  /* Beschreibung unter der Router-Tabelle: Hinweistext, je Begriff eine Zeile */
+  .tsf-hint {
+    white-space: pre-line;
+  }
+
+  /* Spaltenköpfe dürfen umbrechen (Zeilenumbruch \n im Text), damit die Spalten schmal bleiben */
+  .tsf-aps th {
+    white-space: pre-line;
+    vertical-align: bottom;
   }
 
   .tsf-aps th:first-child,
