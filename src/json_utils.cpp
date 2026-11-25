@@ -93,6 +93,9 @@ void fillLimitsJson(JsonObject obj) {
     d["apTimeoutMin"] = DEFAULT_AP_TIMEOUT_MIN;
     d["ledCount"] = DEFAULT_LED_COUNT;
     d["durationMin"] = DEFAULT_DURATION_MIN;
+    d["txPower"] = DEFAULT_TX_POWER; // Sendeleistung in 0,25 dBm (Markierung „Standard“ in der Auswahl)
+    d["apBandwidth"] = DEFAULT_AP_BANDWIDTH;
+    d["staBandwidth"] = DEFAULT_STA_BANDWIDTH;
     obj["maxBody"] = MAX_BODY_SIZE;
 }
 
@@ -259,8 +262,9 @@ String createSystemConfigJson(const SystemSettings& systemSettings) {
     doc["ntpServer"]       = systemSettings.ntpServer;
     doc["rdsIntervalMin"]  = systemSettings.rdsIntervalMin;
     doc["staRetries"]      = systemSettings.staRetries;
-    // Heimnetz-Funkparameter (nur lesbar, gesetzt von der WLAN-Optimierung): Sendeleistung in 0,25 dBm, Bandbreite
-    doc["txPower"]      = systemSettings.txPower;
+    // Funkwerte: Sendeleistung in 0,25 dBm, Bandbreite je Schnittstelle (0 = Treiber-Standard, 20, 40)
+    doc["txPower"]         = systemSettings.txPower;
+    doc["apBandwidth"]     = systemSettings.apBandwidth;
     doc["staBandwidth"]    = systemSettings.staBandwidth;
     // Firmware-Version: die UI vergleicht sie beim Laden mit ihrer eigenen (UI und Firmware getrennt geflasht)
     doc["fwVersion"] = firmwareVersion();
@@ -334,7 +338,7 @@ static bool normalizeNtpServers(const char* in, char* out, size_t outSize) {
 // leer = kein Passwort (Hotspot dann offen), sonst 8–63 Zeichen. Hotspot-Laufzeit 0–1440 min
 // (0 = unbegrenzt), Sync-Intervalle (Erfolg/Fehlschlag) je 5–720 min, NTP-Server 1–3 durch Komma getrennt
 // (zusammen ≤ 63 Zeichen; Buchstaben, Ziffern, '.', '-'), RDS-Intervall 60–1440 min, Wiederholungen je WLAN 0–10,
-// Funkwerte fürs Heimnetz: txPower nur Stufen aus TX_LEVELS, staBandwidth 0/20/40.
+// Funkwerte: txPower nur Stufen aus TX_LEVELS, apBandwidth und staBandwidth je 0/20/40.
 bool parseSystemConfigJson(const String& jsonString, SystemSettings& systemSettings, String* error) {
     JsonDocument doc;
 
@@ -381,16 +385,22 @@ bool parseSystemConfigJson(const String& jsonString, SystemSettings& systemSetti
     if(!readIntRange(doc["staRetries"], tmp.staRetries, MIN_STA_RETRIES, MAX_STA_RETRIES, v))
         return failf(error, "Wiederholungen je WLAN müssen 0–%ld sein.", MAX_STA_RETRIES);
     tmp.staRetries = v;
-    // Funkwerte fürs Heimnetz (Auswahl unter „Verbindung optimieren“): nur Stufen des Treibers bzw. 0/20/40
+    // Funkwerte (Auswahl unter „Verbindung optimieren“): nur Stufen des Treibers bzw. 0/20/40
     if(!doc["txPower"].isNull()) {
         if(!doc["txPower"].is<int>() || !isTxLevel(doc["txPower"].as<int>()))
             return fail(error, "Sendeleistung: nur die Stufen des WLAN-Treibers (2–21 dBm).");
         tmp.txPower = doc["txPower"].as<int>();
     }
+    if(!doc["apBandwidth"].isNull()) {
+        const int bw = doc["apBandwidth"].is<int>() ? doc["apBandwidth"].as<int>() : -1;
+        if(!isBandwidth(bw))
+            return fail(error, "Bandbreite Hotspot: 0 (Standard), 20 oder 40.");
+        tmp.apBandwidth = bw;
+    }
     if(!doc["staBandwidth"].isNull()) {
         const int bw = doc["staBandwidth"].is<int>() ? doc["staBandwidth"].as<int>() : -1;
-        if(bw != 0 && bw != 20 && bw != 40)
-            return fail(error, "Bandbreite: 0 (Standard), 20 oder 40.");
+        if(!isBandwidth(bw))
+            return fail(error, "Bandbreite Heimnetz: 0 (Standard), 20 oder 40.");
         tmp.staBandwidth = bw;
     }
 

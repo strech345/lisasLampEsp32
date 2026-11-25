@@ -58,7 +58,8 @@ export const mockSystemSettings = {
   ntpServer: "pool.ntp.org",
   rdsIntervalMin: 1440,
   staRetries: 3,
-  txPower: 68,
+  txPower: 34,
+  apBandwidth: 40,
   staBandwidth: 0,
 };
 
@@ -96,7 +97,7 @@ export const mockFetch = (url, options) => {
       } else if (url.includes("/get_net_info")) {
         resolve({ ok: true, json: () => Promise.resolve({
           via: mockParam("home") ? "home" : "hotspot", loginRequired: true,
-          ap: { on: true, ip: "4.3.2.1", ch: 6 },
+          ap: { on: true, ip: "4.3.2.1", ch: 6, bw: 40, bwDefault: 20 },
           sta: { on: true, connected: true, ip: "192.168.178.42", ch: 6, bw: 20, bwDefault: 40 },
         }) });
       } else if (url.includes("/get_config")) {
@@ -127,6 +128,7 @@ export const mockFetch = (url, options) => {
       } else if (url.includes("/get_wifi_tune")) {
         resolve({ ok: true, json: () => Promise.resolve({ status: "done", result: "done", step: 28, total: 28, runs: 2,
           phone: true,
+          ch: 6,
           combos: [{ tx: 2, bw: 20, ok: 1, tries: 1, ms: 2315, rssi: -53, reason: 0, loss: 0, ping: 4, best: false },
                    { tx: 2, bw: 40, ok: 1, tries: 1, ms: 1075, rssi: -53, reason: 0, loss: 0, ping: 3, best: false, apOk: 1, apTries: 1, apLoss: 0, apPing: 3, apKbps: 138 },
                    { tx: 11, bw: 20, ok: 1, tries: 1, ms: 1062, rssi: -51, reason: 0, loss: 0, ping: 4, best: false },

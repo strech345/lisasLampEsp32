@@ -22,6 +22,13 @@ void stopWifi();          // beides aus
 void stopAccessPoint();   // Hotspot aus, Heimnetz mit (ein laufender Zeitabgleich darf fertig werden)
 void restartAccessPoint(); // Hotspot neu starten (nur wenn er läuft), Heimnetz unberührt
 void restartStaSync();    // Heimnetz mit neuen Daten neu verbinden, Hotspot unberührt
+// Funkwerte geändert: Sendeleistung gilt sofort; zurück, welche laufende Schnittstelle für ihre neue Bandbreite
+// neu starten muss (der Aufrufer macht das verzögert)
+struct RadioRestart {
+    bool ap;
+    bool sta;
+};
+RadioRestart applyRadioSettings(bool apBwChanged, bool staBwChanged);
 void homeWithHotspotChanged(); // Einstellung homeWithHotspot geändert: aus → Heimnetz trennen (außer Abgleich läuft)
 void markClockValid();    // Uhr wurde von außen gestellt (z. B. vom Gerät): Zeitpunkt für /get_status merken
 void applyNtpServer();    // SNTP auf die NTP-Server-Liste aus den Einstellungen umstellen (Start, nach Änderung)
@@ -45,6 +52,8 @@ struct NetInfo {
     bool apOn;
     uint32_t apIp;
     uint8_t apCh;
+    uint8_t apBw;         // genutzte Bandbreite des Hotspots 20/40 (0 = Hotspot aus)
+    uint8_t apBwDefault;  // was „Standard“ beim Treiber für den Hotspot bedeutet: 20/40 (0 = noch nicht ermittelt)
     bool staOn;        // Heimnetz-Schnittstelle an (verbunden oder im Aufbau)
     bool staConnected; // verbunden mit IP-Adresse
     uint32_t staIp;
@@ -70,7 +79,7 @@ bool requestWifiTest(uint8_t slot, const char* ssid, const char* password); // "
 String getWifiScanJson(); // {"status":"idle|running|done|failed","networks":[{ssid,rssi,secure}]}
 String getWifiTestJson(); // {"status":"idle|running|done","result":"ok|wrong_password|not_found|timeout|failed"}
 // WLAN-Optimierung (Messhilfe): alle Sendeleistungen × HT20/HT40 je einmal verbinden, Ergebnisse über alle Läufe
-// summiert im NVS; übernommen wird nichts (der Benutzer wählt txPower/staBandwidth selbst)
+// summiert im NVS; übernommen wird nichts (der Benutzer wählt txPower/apBandwidth/staBandwidth selbst)
 bool requestWifiTune();
 bool requestWifiTuneClear(); // Messwerte löschen (neuer Standort); false = Lauf aktiv
 // Webserver-Task (GET /wifi_speedtest): n Byte Testdaten wurden an clientIp (IPv4 wie IPAddress) gesendet.

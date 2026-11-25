@@ -84,7 +84,7 @@ geänderter Hotspot-Name/-Passwort → `restartAccessPoint()` (nur wenn er läuf
 |---|---|
 | Hotspot-IP | `4.3.2.1` (öffentlicher Bereich, Samsung-Geräte akzeptieren sonst das Captive Portal nicht) |
 | Max. Geräte im Hotspot | 4 |
-| Sendeleistung / Bandbreite | **Eine** Sendeleistung für Hotspot und Heimnetz (`txPower` in den Einstellungen, Standard 17 dBm — das Funkteil sendet ohnehin nur mit einer Leistung), gesetzt beim Hotspot-Start (`startAccessPoint()`), vor jedem Verbinden (`applyStaRadio()`) und danach wieder (`restoreApTxPower()`; die Optimierung probiert vorübergehend andere). Bandbreite: Hotspot HT40, Heimnetz `staBandwidth` (Standard = Treiber-Voreinstellung). Vom Benutzer gewählt, Messhilfe **WLAN-Optimierung** (siehe unten). WLAN-Schlafmodus aus (aus Messungen ermittelt). Mit der Standardleistung scheitert die Anmeldung am Router mit Grund 2 (Anmeldung abgelaufen). CPU-Takt fest 160 MHz: mit 80 MHz war die Weboberfläche nach jeder Einwahl in den Hotspot erst nach 10–20 s erreichbar (Paketverlust; Begründung und Entscheidung in [hardware.md](hardware.md#cpu-takt-fest-160-mhz)) |
+| Sendeleistung / Bandbreite | **Eine** Sendeleistung für Hotspot und Heimnetz (`txPower` in den Einstellungen, Standard 8,5 dBm — das Funkteil sendet ohnehin nur mit einer Leistung), gesetzt beim Hotspot-Start (`startAccessPoint()`), vor jedem Verbinden (`applyStaRadio()`), danach wieder (`restoreApTxPower()`; die Optimierung probiert vorübergehend andere) und sofort beim Speichern in den Einstellungen (`applyRadioSettings()`; eine geänderte Bandbreite startet den laufenden Hotspot bzw. das laufende Heimnetz kurz neu, weil sie beim Start bzw. Anmelden gilt — kein Neustart der Lampe). Bandbreite je Schnittstelle, Werte 0 = Treiber-Standard / 20 / 40: Hotspot `apBandwidth` (Strecke Handy ↔ Lampe, Standard HT40, gesetzt in `startAccessPoint()`), Heimnetz `staBandwidth` (Strecke Lampe ↔ Router, Standard = Treiber-Voreinstellung, gesetzt in `applyStaRadio()`). Genutzt wird HT40 nur, wenn das Funkteil auch einen zweiten Kanal hat (Anzeige „genutzt: …“ je Feld, `/get_net_info` `ap.bw`/`sta.bw`). Vom Benutzer gewählt, Messhilfe **WLAN-Optimierung** (siehe unten). WLAN-Schlafmodus aus (aus Messungen ermittelt). Mit der Standardleistung scheitert die Anmeldung am Router mit Grund 2 (Anmeldung abgelaufen). CPU-Takt fest 160 MHz: mit 80 MHz war die Weboberfläche nach jeder Einwahl in den Hotspot erst nach 10–20 s erreichbar (Paketverlust; Begründung und Entscheidung in [hardware.md](hardware.md#cpu-takt-fest-160-mhz)) |
 | Kanal | Hotspot allein: beim Einschalten der beste aus 1/6/11 per Scan, im RTC-Speicher gemerkt → nach Deep Sleep kein Scan. Mit Heimnetz: der Kanal des Routers (zuletzt bekannter aus NVS `netLast1`) |
 | Standard-Zugangsdaten | aus `include/secrets.h` (siehe [README](../README.md)) |
 
@@ -220,10 +220,14 @@ Eine ausgeschaltete Lampe wird durch Warnungen nie eingeschaltet.
 Nach einem Standortwechsel kann die Verbindung zum Heimnetz mit den bisherigen Funkwerten scheitern (z. B.
 Grund 2 „Anmeldung abgelaufen“ oder 34 „Router hört die Lampe schlecht“ bei schwachem Signal).
 
-- **Funkwerte wählen:** Sendeleistung (alle Stufen des Treibers, 2–21 dBm, `TX_LEVELS` in `types.h`) und
-  Bandbreite (Standard des Treibers, HT20, HT40) als Auswahlfelder; gespeichert über `/set_system_config`
-  (`txPower` in 0,25 dBm, `staBandwidth` 0/20/40) in den Systemeinstellungen. Sie gelten ab dem nächsten
-  Verbinden mit dem Heimnetz und für den WLAN-Test (`applyStaRadio()`).
+- **Funkwerte wählen:** Sendeleistung (alle Stufen des Treibers, 2–21 dBm, `TX_LEVELS` in `types.h`) und je
+  eine Bandbreite für Hotspot und Heimnetz (Standard des Treibers, HT20, HT40) als Auswahlfelder; gespeichert
+  über `/set_system_config` (`txPower` in 0,25 dBm, `apBandwidth` und `staBandwidth` je 0/20/40) in den
+  Systemeinstellungen. Unter jedem Bandbreiten-Feld steht die Strecke (Handy ↔ Lampe bzw. Lampe ↔ Router) und
+  die tatsächlich genutzte Bandbreite. Sie gelten sofort (siehe oben, `applyRadioSettings()`).
+- **Kanal des Laufs:** Unter „Messlauf starten“ steht, auf welchem Kanal der laufende bzw. letzte Lauf misst
+  (`ch` in `/get_wifi_tune`, im NVS mit den Messwerten): beim Start der zuletzt bekannte Router-Kanal, ab der
+  ersten Verbindung der tatsächliche. Hotspot und Heimnetz teilen sich im Lauf diesen Kanal.
 - **Messlauf als Entscheidungshilfe** (`requestWifiTune()` → `tuneLoop()` in `wifi_controller.cpp`, über den
   Ablauf der WLAN-Werkzeuge wie Suche und Test): jede Kombination aus 14 Leistungsstufen × HT20/HT40 einmal —
   Werte setzen, verbinden, bis zu 10 s auf die IP-Adresse warten, Zeit und Signal notieren, bei Erfolg den
@@ -237,8 +241,9 @@ Grund 2 „Anmeldung abgelaufen“ oder 34 „Router hört die Lampe schlecht“
   Sendeleistung (Erfolg oder nicht) eine Phase von 3 s (`TUNE_AP_PHASE_MS`): Heimnetz trennen, Sendeleistung
   bleiben lassen, Testdaten zählen und das Handy anpingen. Testdaten gibt `/wifi_speedtest` **nur in der
   Handy-Phase** heraus, sonst sofort 204 (die Seite fragt nach 250 ms wieder): Lief der Download die ganze Zeit,
-  belegte er den Kanal, während die Lampe den Router anpingt (gemessen 10–80 % Verlust ohne Muster). Nur HT40, weil der Hotspot immer mit HT40 sendet —
-  die Bandbreite der Einstellung gilt nur fürs Heimnetz; die HT20-Zeile hat deshalb keine Handy-Werte. Die
+  belegte er den Kanal, während die Lampe den Router anpingt (gemessen 10–80 % Verlust ohne Muster). Nur einmal je Sendeleistung (nach dem HT40-Versuch), weil
+  der Hotspot dabei mit seiner eingestellten Bandbreite (`apBandwidth`) sendet — die Lauf-Bandbreite gilt nur fürs
+  Heimnetz; die HT20-Zeile hat deshalb keine Handy-Werte. Die
   Seite lädt während des ganzen Laufs ununterbrochen `GET /wifi_speedtest` (32 KB, `speedLoop()` in
   `Settings.svelte`); der Webserver zählt beim Füllen des TCP-Sendepuffers mit und merkt sich, wer die Daten
   abholt (`noteTuneApBytes()`) — diese Adresse wird gepingt. Weil das Zählen vor dem Empfang geschieht, bleibt
@@ -255,7 +260,7 @@ Grund 2 „Anmeldung abgelaufen“ oder 34 „Router hört die Lampe schlecht“
   und zählt die Phasen ohne Daten als Ausfall.
 - **Tabelle (Einstellungen → WLAN):** zwei Spaltengruppen — „Router (STA)“: Breite, Erfolg (Verbindungen mit
   IP / Versuche, Tooltip: Zeit bis zur IP), Verlust (Pings ohne Antwort, bei Fehlschlag `#Grund`), Ping;
-  „Handy (AP, HT40)“: Erfolg (Phasen mit Daten / alle), Verlust, Ping, KB/s (in HT20-Zeilen „–“). Je
+  „Handy (AP)“: Erfolg (Phasen mit Daten / alle), Verlust, Ping, KB/s (in HT20-Zeilen „–“). Je
   Sendeleistung ein Zeilenpaar, gescheiterte Zeilen blass, ● = gespeicherte Werte.
 - **Messwerte summiert:** Erfolge, Versuche, Zeit bis zur IP, Signal, Pings und Handy-Werte je Kombination werden
   über alle Läufe addiert und im NVS gesichert (Schlüssel `wifiTune1`, `WifiTuneStats` ≈ 1,2 KB, überstehen
@@ -271,7 +276,7 @@ Grund 2 „Anmeldung abgelaufen“ oder 34 „Router hört die Lampe schlecht“
   den Lauf nicht: Er läuft allein in der Lampe, die Oberfläche fragt nur alle 2 s nach (bis 10 min) und
   übersteht Aussetzer; beim Öffnen der Seite zeigt sie die gespeicherten Messwerte und verfolgt einen
   laufenden Lauf weiter (`resumeTune()`). Während Suche/Test/Messlauf schaltet sich der Hotspot nicht ab
-  („kein Gerät“ bzw. Laufzeit). Danach bekommt der Hotspot wieder 17 dBm (`restoreApTxPower()`, auch nach
+  („kein Gerät“ bzw. Laufzeit). Danach bekommt der Hotspot wieder die eingestellte Leistung (`restoreApTxPower()`, auch nach
   jedem Abgleich übers Heimnetz).
 - Ein TSF-Snapshot oder NTP während des Laufs wird nicht ausgelöst.
 - Ereignisprotokoll: „WLAN-Optimierung gestartet / Messlauf fertig / Messwerte gelöscht / fehlgeschlagen“

@@ -222,6 +222,7 @@ SystemSettings getDefaultSystemSettings() {
     defaultSettings.rdsIntervalMin = DEFAULT_RDS_INTERVAL_MIN;
     defaultSettings.staRetries = DEFAULT_STA_RETRIES;
     defaultSettings.txPower = DEFAULT_TX_POWER;
+    defaultSettings.apBandwidth = DEFAULT_AP_BANDWIDTH;
     defaultSettings.staBandwidth = DEFAULT_STA_BANDWIDTH;
     return defaultSettings;
 }
@@ -473,6 +474,8 @@ void loadSystemSettingsOrDefault(SystemSettings& settings) {
         settings.staRetries = DEFAULT_STA_RETRIES;
     if(!isTxLevel(settings.txPower))
         settings.txPower = DEFAULT_TX_POWER;
-    if(settings.staBandwidth != 0 && settings.staBandwidth != 20 && settings.staBandwidth != 40)
+    if(!isBandwidth(settings.apBandwidth))
+        settings.apBandwidth = DEFAULT_AP_BANDWIDTH;
+    if(!isBandwidth(settings.staBandwidth))
         settings.staBandwidth = DEFAULT_STA_BANDWIDTH;
 }

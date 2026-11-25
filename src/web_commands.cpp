@@ -147,8 +147,18 @@ static void applySystemJson(const char* body) {
     cur.syncRetryMin = neu.syncRetryMin;
     cur.rdsIntervalMin = neu.rdsIntervalMin; // gilt ab dem nächsten RDS-Erfolg
     cur.staRetries = neu.staRetries;         // gilt ab dem nächsten Verbindungsabbruch
-    cur.txPower = neu.txPower;         // Sendeleistung (Hotspot und Heimnetz): ab dem nächsten Hotspot-Start bzw. Verbinden
-    cur.staBandwidth = neu.staBandwidth;
+    // Funkwerte: Sendeleistung gilt sofort; eine neue Bandbreite braucht beim laufenden Hotspot bzw. Heimnetz einen
+    // Neustart dieser Schnittstelle (verzögert wie bei geänderten Zugangsdaten, unten). Kein Neustart der Lampe nötig.
+    if(cur.txPower != neu.txPower || cur.apBandwidth != neu.apBandwidth || cur.staBandwidth != neu.staBandwidth) {
+        const bool apBwChanged = cur.apBandwidth != neu.apBandwidth;
+        const bool staBwChanged = cur.staBandwidth != neu.staBandwidth;
+        cur.txPower = neu.txPower;
+        cur.apBandwidth = neu.apBandwidth;
+        cur.staBandwidth = neu.staBandwidth;
+        const RadioRestart r = applyRadioSettings(apBwChanged, staBwChanged);
+        apChanged |= r.ap;
+        staChanged |= r.sta;
+    }
     if(strcmp(cur.ntpServer, neu.ntpServer) != 0) {
         memcpy(cur.ntpServer, neu.ntpServer, sizeof(cur.ntpServer));
         applyNtpServer(); // SNTP auf den neuen Server umstellen (nächster Abgleich nutzt ihn)

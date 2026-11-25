@@ -31,6 +31,9 @@ export const limits = writable({
     apTimeoutMin: 10,
     ledCount: 4,
     durationMin: 30,
+    txPower: 34, // 0,25 dBm → 8,5 dBm
+    apBandwidth: 40,
+    staBandwidth: 0,
   },
   maxBody: 4096,
 });

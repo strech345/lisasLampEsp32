@@ -496,6 +496,8 @@ static void handleGetNetInfo(AsyncWebServerRequest* request, const String&) {
     ap["on"] = n.apOn;
     ap["ip"] = IPAddress(n.apIp).toString();
     ap["ch"] = n.apCh;
+    ap["bw"] = n.apBw;               // genutzte Bandbreite 20/40 (0 = Hotspot aus)
+    ap["bwDefault"] = n.apBwDefault; // „Standard“ des Treibers 20/40 (0 = noch nicht ermittelt)
     JsonObject sta = doc["sta"].to<JsonObject>();
     sta["on"] = n.staOn;
     sta["connected"] = n.staConnected;

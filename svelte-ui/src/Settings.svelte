@@ -641,7 +641,7 @@
   // --- WLAN-Optimierung (Messhilfe; POST /trigger_wifi_tune, GET /get_wifi_tune, POST /clear_wifi_tune) ---
   // Ein Lauf verbindet jede Kombination aus Sendeleistung und Bandbreite einmal; die Lampe summiert die Ergebnisse
   // über alle Läufe (bis „Tabelle löschen“). Übernommen wird nichts: Der Benutzer wählt die Funkwerte selbst.
-  const RADIO_KEYS = ["txPower", "staBandwidth"];
+  const RADIO_KEYS = ["txPower", "apBandwidth", "staBandwidth"];
   let tuneBusy = false;
   let tune = null;        // letzte Antwort von /get_wifi_tune
   let tuneError = false;
@@ -650,20 +650,24 @@
 
   // Bandbreite als Text: 0 = Treiber-Standard
   function bwText(bw) {
-    return bw === 20 ? "HT20" : bw === 40 ? "HT40" : $t("set.wifi.tuneBwDefault");
+    return bw === 20 ? "HT20" : bw === 40 ? "HT40" : $t("set.wifi.radioDefault");
   }
 
-  // „Standard“ mit dem, was der WLAN-Treiber dabei wählt (sobald die Lampe das einmal ermittelt hat)
-  function bwDefaultText(n, _t) {
-    const d = n && n.sta.bwDefault;
-    return d ? `${_t("set.wifi.tuneBwDefault")} (HT${d})` : _t("set.wifi.tuneBwDefault");
+  // „Standard“ mit dem, was der WLAN-Treiber dabei wählt (sobald die Lampe das einmal ermittelt hat);
+  // ifx = Schnittstelle in /get_net_info: n.ap (Hotspot) bzw. n.sta (Heimnetz)
+  function bwDefaultText(ifx, _t) {
+    const d = ifx && ifx.bwDefault;
+    return d ? `${_t("set.wifi.radioDefault")} (HT${d})` : _t("set.wifi.radioDefault");
   }
 
-  // Zeile unter der Bandbreite: tatsächlich genutzt (verbunden) bzw. zuletzt genutzt
-  function bwInUseText(n, _t) {
-    if (!n.sta.bw) return _t("set.wifi.bwUnknown");
-    const txt = _t("set.wifi.bwInUse", { bw: `HT${n.sta.bw}` });
-    return n.sta.connected ? txt : `${txt} ${_t("set.wifi.netLast")}`;
+  // Zeile unter einer Bandbreite: welche Strecke sie betrifft, dazu die tatsächlich (bzw. zuletzt) genutzte.
+  // live = Schnittstelle gerade aktiv (Hotspot an bzw. Heimnetz verbunden), sonst „(zuletzt)“; ohne bekannten
+  // Wert (z. B. Hotspot aus) nur die Strecke.
+  function bwInfoText(path, ifx, live, _t) {
+    const p = _t(path);
+    if (!ifx || !ifx.bw) return p;
+    const used = _t("set.wifi.radioBwInUse", { bw: `HT${ifx.bw}` });
+    return `${p} · ${used}${live ? "" : " " + _t("set.wifi.netLast")}`;
   }
 
   // Sendeleistung in 0,25 dBm als dBm-Text
@@ -695,7 +699,7 @@
     }
   }
 
-  // Bei mindestens einer Kombination auch das Handy gemessen? → Spaltengruppe „Handy (AP, HT40)“ zeigen
+  // Bei mindestens einer Kombination auch das Handy gemessen? → Spaltengruppe „Handy (AP)“ zeigen
   $: tunePhoneCols = !!(tune && tune.combos && tune.combos.some((c) => c.apTries));
 
   // Fragt alle 2 s den Stand ab (höchstens 10 min) und lädt nebenher Testdaten (speedLoop, nur über den Hotspot).
@@ -1160,27 +1164,39 @@
                (Tabelle summiert über alle Läufe, löschbar), Empfehlung = beste Quote, dann schnellste, dann wenigste Leistung -->
           <div class="group">
             <div class="rubric">{$t("set.wifi.tuneTitle")}</div>
-            <div class="wrow">
+            <div class="wrow radio-rows">
               <label for="txPower">{$t("set.wifi.radioTx")}</label>
               <select id="txPower" value={$systemStore.txPower}
                 on:change={(e) => systemStore.updateField("txPower", Number(e.target.value))}>
                 {#each $limits.txLevels as q}
-                  <option value={q}>{txText(q)} dBm{q === 68 ? " (" + $t("set.wifi.tuneBwDefault") + ")" : ""}</option>
+                  <option value={q}>{txText(q)} dBm{q === $limits.defaults.txPower ? " (" + $t("set.wifi.radioDefault") + ")" : ""}</option>
                 {/each}
               </select>
               <span></span>
               <small class="net-info wrow-under">{$t("set.wifi.radioTxHint")}</small>
 
-              <label for="staBandwidth">{$t("set.wifi.radioBw")}</label>
+              <!-- Zwei Bandbreiten: Hotspot (Handy ↔ Lampe) und Heimnetz (Lampe ↔ Router); darunter je die Strecke
+                   und was tatsächlich genutzt wird -->
+              <label for="apBandwidth">{$t("set.wifi.radioBwAp")}</label>
+              <select id="apBandwidth" value={$systemStore.apBandwidth}
+                on:change={(e) => systemStore.updateField("apBandwidth", Number(e.target.value))}>
+                <option value={0}>{bwDefaultText(net && net.ap, $t)}</option>
+                <option value={20}>HT20</option>
+                <option value={40}>HT40</option>
+              </select>
+              <span></span>
+              <small class="net-info wrow-under">{bwInfoText("set.wifi.radioBwApPath", net && net.ap, net && net.ap.on, $t)}</small>
+
+              <label for="staBandwidth">{$t("set.wifi.radioBwSta")}</label>
               <select id="staBandwidth" value={$systemStore.staBandwidth}
                 on:change={(e) => systemStore.updateField("staBandwidth", Number(e.target.value))}>
-                <option value={0}>{bwDefaultText(net, $t)}</option>
+                <option value={0}>{bwDefaultText(net && net.sta, $t)}</option>
                 <option value={20}>HT20</option>
                 <option value={40}>HT40</option>
               </select>
               <CheckButton title={$t("set.wifi.radioSave")} dirty={dirtyRadio} busy={radioBusy}
                 disabled={radioBusy || !dirtyRadio} on:click={saveRadio} />
-              {#if net}<small class="net-info wrow-under">{bwInUseText(net, $t)}</small>{/if}
+              <small class="net-info wrow-under">{bwInfoText("set.wifi.radioBwStaPath", net && net.sta, net && net.sta.connected, $t)}</small>
             </div>
             <div class="acc-actions">
               <button class="btn-small btn-blue" type="button" disabled={tuneBusy || scanBusy || testBusy || viaHome || !$systemStore.externalSSID}
@@ -1191,6 +1207,10 @@
                 {$t("set.wifi.tuneClear")}
               </button>
             </div>
+            <!-- Kanal, auf dem der laufende bzw. letzte Lauf misst (Router-Kanal; Hotspot teilt ihn im Lauf) -->
+            {#if tune && tune.ch}
+              <small class="nrow-hint">{$t(tuneBusy ? "set.wifi.tuneChRunning" : "set.wifi.tuneChLast", { ch: tune.ch })}</small>
+            {/if}
             {#if tuneError}
               <small class="test-result bad">{$t("set.wifi.tuneResult.error")}</small>
             {:else if tune && tune.result === "no_network"}
@@ -1893,6 +1913,11 @@
   .wrow input,
   .wrow select {
     margin: 0;
+  }
+
+  /* Funkwerte: längere Bezeichnungen („Bandbreite Hotspot“) → breitere Bezeichnungsspalte, Umbruch nur an Leerzeichen */
+  .wrow.radio-rows {
+    grid-template-columns: 6.5rem minmax(0, 1fr) 2rem;
   }
 
   /* Hinweise und Netzauswahl unter Feld + Knopf (nicht unter der Bezeichnung) */

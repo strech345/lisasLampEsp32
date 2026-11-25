@@ -34,7 +34,7 @@
 #include "ping/ping_sock.h" // Ping für die WLAN-Optimierung (Router und Handy)
 
 #define MAX_CLIENTS 4
-// Sendeleistung: EIN Wert für Hotspot und Heimnetz (SystemSettings::txPower, Standard 17 dBm) — das Funkteil
+// Sendeleistung: EIN Wert für Hotspot und Heimnetz (SystemSettings::txPower, Standard 8,5 dBm) — das Funkteil
 // sendet ohnehin nur mit einer Leistung. Mit der Standardleistung des C3 Super Mini (≈ 20 dBm) scheitert die
 // Anmeldung am Router oft mit Grund 2 (Anmeldung abgelaufen).
 #define DNS_INTERVAL 30             // DNS-Anfragen alle 30ms verarbeiten
@@ -158,8 +158,37 @@ static uint8_t currentChannel() {
     return primary;
 }
 
-// Bandbreite der STA-Schnittstelle, wie der Treiber sie von sich aus nutzt (beim ersten applyStaRadio gelesen)
+// Bandbreite je Schnittstelle, wie der Treiber sie von sich aus nutzt (vor dem ersten eigenen Setzen gelesen)
+static wifi_bandwidth_t s_apDriverBw = (wifi_bandwidth_t)0;
 static wifi_bandwidth_t s_staDriverBw = (wifi_bandwidth_t)0;
+
+// Einstellung (0 = Treiber-Standard, 20, 40) → Treiberwert; liest beim ersten Aufruf den Standard der Schnittstelle.
+// 0 = Standard noch unbekannt (dann nichts setzen).
+static wifi_bandwidth_t driverBw(wifi_interface_t ifx, uint8_t setting) {
+    wifi_bandwidth_t& def = ifx == WIFI_IF_AP ? s_apDriverBw : s_staDriverBw;
+    if(def == 0 && esp_wifi_get_bandwidth(ifx, &def) != ESP_OK)
+        def = (wifi_bandwidth_t)0;
+    return setting == 40 ? WIFI_BW_HT40 : setting == 20 ? WIFI_BW_HT20 : def;
+}
+
+// Treiberwert → 20/40 (0 = unbekannt) für die Anzeige
+static uint8_t bwMhz(wifi_bandwidth_t bw) {
+    return bw == WIFI_BW_HT40 ? 40 : bw == WIFI_BW_HT20 ? 20 : 0;
+}
+
+// Tatsächlich genutzte Bandbreite des Hotspots: 40, wenn HT40 eingestellt ist UND das Funkteil einen zweiten Kanal
+// nutzt, sonst 20; 0 = Hotspot aus
+static uint8_t apBwInUse() {
+    const wifi_mode_t m = WiFi.getMode();
+    if(m != WIFI_MODE_AP && m != WIFI_MODE_APSTA)
+        return 0;
+    wifi_bandwidth_t bw;
+    uint8_t primary;
+    wifi_second_chan_t second;
+    if(esp_wifi_get_bandwidth(WIFI_IF_AP, &bw) != ESP_OK || esp_wifi_get_channel(&primary, &second) != ESP_OK)
+        return 0;
+    return (bw == WIFI_BW_HT40 && second != WIFI_SECOND_CHAN_NONE) ? 40 : 20;
+}
 
 // Tatsächlich genutzte Bandbreite zum Router (nur verbunden sinnvoll): 40, wenn die Lampe HT40 eingestellt hat
 // UND der Router einen zweiten Kanal nutzt, sonst 20; 0 = nicht verbunden
@@ -200,10 +229,8 @@ static void rememberNet() {
 // (wirkt aufs ganze Funkteil, also auch auf einen laufenden Hotspot) und Bandbreite (0 = Treiber-Standard,
 // 20 = HT20, 40 = HT40). Ohne gesetzte Sendeleistung scheiterte die Anmeldung mit Grund 2 (AUTH_EXPIRE).
 static void applyStaRadio(int8_t txPower, uint8_t bandwidth) {
-    if(s_staDriverBw == 0 && esp_wifi_get_bandwidth(WIFI_IF_STA, &s_staDriverBw) != ESP_OK)
-        s_staDriverBw = (wifi_bandwidth_t)0;
+    const wifi_bandwidth_t bw = driverBw(WIFI_IF_STA, bandwidth); // Standard vor dem ersten Setzen lesen
     WiFi.setTxPower((wifi_power_t)txPower);
-    wifi_bandwidth_t bw = bandwidth == 40 ? WIFI_BW_HT40 : bandwidth == 20 ? WIFI_BW_HT20 : s_staDriverBw;
     if(bw != 0)
         esp_wifi_set_bandwidth(WIFI_IF_STA, bw);
 }
@@ -213,6 +240,27 @@ static void applyStaRadio(int8_t txPower, uint8_t bandwidth) {
 static void restoreApTxPower() {
     if(WiFi.getMode() != WIFI_MODE_NULL)
         WiFi.setTxPower((wifi_power_t)g_systemSettings->txPower);
+}
+
+// Funkwerte nach einer Änderung in den Einstellungen sofort anwenden (nur loop()). Die Sendeleistung wird gleich
+// gesetzt (wirkt aufs ganze Funkteil, also Hotspot und Heimnetz, ohne Trennen). Eine Bandbreite gilt dagegen erst
+// beim Start des Hotspots bzw. beim Anmelden am Router: Rückgabe = welche laufende Schnittstelle dafür neu starten
+// muss (macht der Aufrufer verzögert, damit die Antwort an die Oberfläche noch rausgeht). Läuft gerade ein
+// WLAN-Werkzeug (Suche, Test, Optimierung), wird nichts angefasst — es stellt danach selbst die eingestellten
+// Werte her (restoreApTxPower(), beginSta()); eine neue Hotspot-Bandbreite gilt dann ab dem nächsten Hotspot-Start.
+RadioRestart applyRadioSettings(bool apBwChanged, bool staBwChanged) {
+    RadioRestart r = {false, false};
+    const wifi_mode_t m = WiFi.getMode();
+    if(s_toolActive || m == WIFI_MODE_NULL)
+        return r;
+    WiFi.setTxPower((wifi_power_t)g_systemSettings->txPower);
+    r.ap = apBwChanged && (m == WIFI_MODE_AP || m == WIFI_MODE_APSTA);
+    r.sta = staBwChanged && isStaActive();
+    serialPrintf("Funkwerte: tx %d (Ziel %d), Bandbreite Hotspot %u, Heimnetz %u%s%s", (int)WiFi.getTxPower(),
+                 (int)g_systemSettings->txPower, (unsigned)g_systemSettings->apBandwidth,
+                 (unsigned)g_systemSettings->staBandwidth, r.ap ? " -> Hotspot neu starten" : "",
+                 r.sta ? " -> Heimnetz neu verbinden" : "");
+    return r;
 }
 
 static void beginSta(uint8_t idx) {
@@ -234,7 +282,9 @@ static void beginSta(uint8_t idx) {
 // ohnehin dorthin, und ein Gerät, das sich gerade mit dem Hotspot verbindet, flöge sonst kurz raus.
 static bool startAccessPoint(const char* tag, bool withSta) {
     const SystemSettings* s = g_systemSettings;
-    esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW_HT40);
+    const wifi_bandwidth_t bw = driverBw(WIFI_IF_AP, s->apBandwidth); // eingestellte Hotspot-Bandbreite
+    if(bw != 0)
+        esp_wifi_set_bandwidth(WIFI_IF_AP, bw);
     WiFi.setTxPower((wifi_power_t)s->txPower); // eine Leistung für Hotspot und Heimnetz
     delay(100);
     serialPrintf("setTxPower=%d target=%d", (int)WiFi.getTxPower(), (int)s->txPower);
@@ -776,9 +826,11 @@ NetInfo getNetInfo() {
     n.staConnected = n.staOn && WiFi.status() == WL_CONNECTED && (uint32_t)WiFi.localIP() != 0;
     n.staIp = n.staConnected ? (uint32_t)WiFi.localIP() : s_netLast.staIp;
     n.staCh = n.staConnected && ch ? ch : s_netLast.staCh;
+    n.apBw = apBwInUse();
+    n.apBwDefault = bwMhz(s_apDriverBw);
     uint8_t bw = n.staConnected ? staBwInUse() : 0;
     n.staBw = bw ? bw : s_netLast.staBw;
-    n.staBwDefault = s_staDriverBw == WIFI_BW_HT40 ? 40 : s_staDriverBw == WIFI_BW_HT20 ? 20 : 0;
+    n.staBwDefault = bwMhz(s_staDriverBw);
     return n;
 }
 
@@ -1113,8 +1165,8 @@ static const uint8_t TUNE_BW[WIFI_TUNE_BW_COUNT] = {20, 40};
 #define TUNE_PING_INTERVAL_MS 100
 #define TUNE_PING_TIMEOUT_MS 300
 
-// Handy-Phase: Nach dem HT40-Versuch jeder Sendeleistung (der Hotspot sendet immer mit HT40, die Bandbreite
-// der Einstellung gilt nur fürs Heimnetz) wird das Heimnetz getrennt, die Sendeleistung bleibt; TUNE_AP_PHASE_MS
+// Handy-Phase: Nach dem HT40-Versuch jeder Sendeleistung (der Hotspot sendet dabei mit seiner eingestellten
+// Bandbreite apBandwidth, die Lauf-Bandbreite gilt nur fürs Heimnetz) wird das Heimnetz getrennt, die Sendeleistung bleibt; TUNE_AP_PHASE_MS
 // lang zählt die Lampe, wie viele Testdaten die Weboberfläche über den Hotspot abholt (GET /wifi_speedtest, die
 // Seite lädt während des Laufs ununterbrochen), und pingt das Handy an (Adresse = wer die Testdaten abholt).
 // Gezählt wird beim Füllen des TCP-Sendepuffers, nicht beim Empfang — ohne Empfang bleibt höchstens ein Puffer
@@ -1191,8 +1243,9 @@ bool requestWifiTuneClear() {
     return !busy;
 }
 
-// Handy-Werte einer Kombination: Der Hotspot sendet immer mit HT40, gemessen wird deshalb nur in der
-// HT40-Kombination jeder Sendeleistung; die HT20-Kombination teilt sie sich (für die Empfehlung)
+// Handy-Werte einer Kombination: Der Hotspot sendet mit seiner eingestellten Bandbreite (unabhängig von der
+// Lauf-Bandbreite), gemessen wird deshalb nur einmal je Sendeleistung (in der HT40-Kombination); die
+// HT20-Kombination teilt sie sich (für die Empfehlung)
 static const WifiTuneStat& tuneApOf(int i) {
     return s_tuneStats.c[(i / WIFI_TUNE_BW_COUNT) * WIFI_TUNE_BW_COUNT + 1];
 }
@@ -1233,7 +1286,8 @@ static int tuneLossPct(uint16_t sent, uint16_t recv) {
     return sent ? (int)(((uint32_t)(sent - recv) * 100 + sent / 2) / sent) : -1;
 }
 
-// {"status":"idle|running|done","result":"none|done|no_network","step","total","runs","phone" (laufender bzw.
+// {"status":"idle|running|done","result":"none|done|no_network","step","total","runs","ch" (Router-Kanal des
+//  letzten bzw. laufenden Laufs, 0 = unbekannt),"phone" (laufender bzw.
 //  letzter Lauf misst auch das Handy),
 //  "combos":[{"tx" (dBm),"bw" (20|40),"ok","tries","ms" (Mittel bis zur IP, 0 = nie),"rssi" (Router, Mittel,
 //  0 = nie),"reason" (letzter Fehlergrund),"loss" (Ping-Verlust Router in %, -1 = nie gepingt),"ping" (Mittel ms,
@@ -1248,6 +1302,7 @@ String getWifiTuneJson() {
     doc["step"] = s_tuneStep;
     doc["total"] = WIFI_TUNE_COMBOS;
     doc["runs"] = s_tuneStats.runs;
+    doc["ch"] = s_tuneStats.ch; // Router-Kanal des letzten bzw. laufenden Laufs (0 = unbekannt)
     doc["phone"] = s_tunePhone;
     int best = -1;
     for(int i = 0; i < WIFI_TUNE_COMBOS; i++) {
@@ -1654,6 +1709,7 @@ static void tuneLoop() {
         s_tuneApIp = 0;
         s_tunePhone = WiFi.softAPgetStationNum() > 0; // Handy-Phasen nur, wenn jemand am Hotspot misst
         xSemaphoreTake(s_toolMutex, portMAX_DELAY);
+        s_tuneStats.ch = s_netLast.staCh; // zuletzt bekannter Router-Kanal; nach der ersten Verbindung der echte
         s_tuneStep = 0;
         s_tuneState = TOOL_RUNNING;
         xSemaphoreGive(s_toolMutex);
@@ -1689,6 +1745,8 @@ static void tuneLoop() {
             c.tries++;
             c.msSum += elapsed;
             c.rssiSum += rssi;
+            if(currentChannel())
+                s_tuneStats.ch = currentChannel(); // Kanal, auf dem dieser Lauf tatsächlich misst
             xSemaphoreGive(s_toolMutex);
             serialPrintf("WiFi tune: %.2f dBm bw %u ok %lu ms rssi %d, ch %u, %d am Hotspot", tx / 4.0, (unsigned)bw,
                          elapsed, rssi, (unsigned)currentChannel(), (int)WiFi.softAPgetStationNum());

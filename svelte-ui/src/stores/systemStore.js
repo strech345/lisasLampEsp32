@@ -44,8 +44,9 @@ const defaultSystemSettings = {
   ntpServer: "",
   rdsIntervalMin: 1440,
   staRetries: 3,
-  // Funkwerte fürs externe WLAN (nur lesbar, gesetzt von der WLAN-Optimierung): 0,25 dBm, Bandbreite 0/20/40
-  txPower: 68,
+  // Funkwerte: Sendeleistung in 0,25 dBm (Hotspot und Heimnetz), Bandbreite je Schnittstelle 0 (Standard)/20/40
+  txPower: 34,
+  apBandwidth: 40,
   staBandwidth: 0,
 };
 
