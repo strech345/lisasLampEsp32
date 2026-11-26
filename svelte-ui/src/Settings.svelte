@@ -9,7 +9,7 @@
   import { limits, applyLimits } from "./stores/limitsStore.js";
   import SystemMonitor from "./components/SystemMonitor.svelte";
   import EventLog from "./components/EventLog.svelte";
-  import { online } from "./stores/connectionStore.js";
+  import { online, expectedOffline } from "./stores/connectionStore.js";
   import MessageAlert from "./components/MessageAlert.svelte";
   import { t, lang, localeFor } from "./lib/i18n.js";
   import { clockRefText, clockErrText } from "./lib/clockText.js";
@@ -740,9 +740,13 @@
   // Fragt alle 2 s den Stand ab (höchstens 10 min) und lädt nebenher Testdaten (speedLoop, nur über den Hotspot).
   // Bricht die Verbindung zum Hotspot ab (geringe oder zu hohe Sendeleistung), wird einfach weiter gefragt — die
   // Lampe arbeitet allein weiter und zählt die Handy-Phasen ohne Daten als Ausfall.
+  // Über das Heimnetz gestartet: Die Lampe trennt es während des Laufs (Minuten) und verbindet danach wieder — der
+  // Ausfall ist erwartet (expectedOffline: keine Meldung „Verbindung verloren“), die Seite fragt einfach weiter.
   async function pollTune() {
     tuneBusy = true;
-    if (!viaHome) speedLoop();
+    const home = viaHome;
+    if (home) expectedOffline.set(true);
+    if (!home) speedLoop();
     const end = Date.now() + 600000;
     while (Date.now() < end) {
       await sleep(2000);
@@ -755,6 +759,7 @@
     }
     if (!tune || tune.status === "running") tuneError = true;
     tuneBusy = false;
+    if (home) expectedOffline.set(false);
   }
 
   // Startet einen Messlauf
@@ -1015,6 +1020,18 @@
 </script>
 
 <main class="container settings-container">
+  {#if tuneBusy}
+    <!-- Messlauf: ganze Seite gesperrt (die Lampe wechselt laufend Funkwerte und trennt das Heimnetz), Spinner mit
+         Schritt; über das Heimnetz ist die Lampe währenddessen nicht erreichbar — die Seite wartet und zeigt danach
+         die Ergebnisse -->
+    <div class="busy-overlay" role="alertdialog" aria-busy="true" aria-live="polite">
+      <div class="busy-box">
+        <span class="spin busy-spin" aria-hidden="true"></span>
+        <strong>{$t("set.wifi.tuneRunning", { step: tune ? tune.step : 0, total: tune ? tune.total : "…" })}</strong>
+        <small>{$t(viaHome ? "set.wifi.tuneViaHomeRunning" : "set.wifi.tuneBusyHotspot")}</small>
+      </div>
+    </div>
+  {/if}
   <header>
     <h2>{$t("set.title")}</h2>
     <button class="btn-small btn-blue" on:click={onNavigateBack}>‹ {$t("set.back")}</button>
@@ -1234,7 +1251,7 @@
               <small class="net-info wrow-under">{bwInfoText("set.wifi.radioBwStaPath", net && net.sta, net && net.sta.connected, $t)}</small>
             </div>
             <div class="acc-actions">
-              <button class="btn-small btn-blue" type="button" disabled={tuneBusy || scanBusy || testBusy || viaHome || !$systemStore.externalSSID}
+              <button class="btn-small btn-blue" type="button" disabled={tuneBusy || scanBusy || testBusy || !$systemStore.externalSSID}
                 on:click={startTune}>
                 {tuneBusy ? $t("set.wifi.tuneRunning", { step: tune ? tune.step : 0, total: tune ? tune.total : "…" }) : $t("set.wifi.tuneBtn")}
               </button>
@@ -1242,6 +1259,10 @@
                 {$t("set.wifi.tuneClear")}
               </button>
             </div>
+            {#if viaHome}
+              <!-- Über das Heimnetz: Lauf trennt es für Minuten, danach kommt die Lampe zurück -->
+              <small class="nrow-hint">{$t(tuneBusy ? "set.wifi.tuneViaHomeRunning" : "set.wifi.tuneViaHome")}</small>
+            {/if}
             <!-- Kanal, auf dem der laufende bzw. letzte Lauf misst (Router-Kanal; Hotspot teilt ihn im Lauf) -->
             {#if tune && tune.ch}
               <small class="nrow-hint">{$t(tuneBusy ? "set.wifi.tuneChRunning" : "set.wifi.tuneChLast", { ch: tune.ch })}</small>
@@ -2053,6 +2074,35 @@
     to {
       transform: rotate(360deg);
     }
+  }
+
+  /* Seitensperre während des Messlaufs: deckt alles ab und fängt jeden Klick */
+  .busy-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgba(0, 0, 0, 0.45);
+  }
+  .busy-box {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.6rem;
+    max-width: 22rem;
+    padding: 1.25rem 1.5rem;
+    border-radius: var(--pico-border-radius, 0.25rem);
+    background: var(--pico-background-color, #fff);
+    text-align: center;
+  }
+  .busy-spin {
+    width: 36px;
+    height: 36px;
+    border-width: 4px;
+    color: var(--pico-primary-background, #0172ad);
   }
 
   .lang-group {

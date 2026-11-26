@@ -103,10 +103,9 @@ class HeimnetzZugangTest(HeimnetzTest):
         self.assertIn("event: hello", self.rig.sse(f"http://{self.ip}/events?token={self._token()}", seconds=3))
 
     def test_07_werkzeuge_nur_am_hotspot(self):
-        """Suche/Test/Optimierung trennen kurz das Heimnetz → über das Heimnetz 409."""
-        for path in ("/trigger_wifi_scan", "/trigger_wifi_tune"):
-            with self.subTest(path=path):
-                self.assertEqual(self.home("POST", path, "{}", token=self._token())[0], 409)
+        """Suche und Test trennen kurz das Heimnetz → über das Heimnetz 409. (Die Optimierung darf auch über das
+        Heimnetz; ihr Lauf dauert Minuten und wird hier nicht gestartet.)"""
+        self.assertEqual(self.home("POST", "/trigger_wifi_scan", "{}", token=self._token())[0], 409)
 
     def test_08_unbekannte_adresse_404(self):
         self.assertEqual(self.home("GET", "/gibt-es-nicht")[0], 404)

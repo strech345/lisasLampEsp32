@@ -1709,6 +1709,9 @@ static void endTool(bool staTouched) {
     restoreApTxPower(); // falls das Heimnetz jetzt aus ist
     s_toolQuietUntilMs = millis() + 1500;
     s_toolActive = false;
+    // Ende eines Werkzeugs zählt als Bedienung: Wer über das Heimnetz einen Messlauf (Minuten) abgewartet hat, soll
+    // das Ergebnis noch abholen können, bevor die Hotspot-Laufzeit ohne Bedienung abläuft
+    s_lastWebActivityMs = millis();
 }
 
 // Übernimmt die Scan-Ergebnisse: ohne leere SSIDs, doppelte Namen nur mit dem stärksten Signal,

@@ -6,7 +6,7 @@
   import Settings from "./Settings.svelte";
   import Login from "./Login.svelte";
   import { ping, needsLogin } from "./lib/api.js";
-  import { online } from "./stores/connectionStore.js";
+  import { online, expectedOffline } from "./stores/connectionStore.js";
   import { configStore } from "./stores/configStore.js";
   import { lampName, loadLampName } from "./stores/systemStore.js";
   import { messageStore } from "./stores/messageStore.js";
@@ -39,7 +39,7 @@
     } else if (ok && page === "main" && !$sseConnected) {
       // Set-Wechsel am Drehknopf sichtbar machen — nur ohne Push-Verbindung (sonst meldet die Lampe ihn selbst)
       configStore.syncActiveSet();
-    } else if (!ok && wasOnline) {
+    } else if (!ok && wasOnline && !$expectedOffline) {
       messageStore.showPersistent("error", $t("app.connLost"));
     }
   }

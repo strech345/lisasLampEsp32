@@ -370,8 +370,9 @@ static void handleSearchRtcCrystal(AsyncWebServerRequest* request, const String&
 }
 
 // POST /trigger_wifi_scan: WLAN-Suche starten (Ergebnis über GET /get_wifi_scan abholen)
-// WLAN-Suche, -Test und -Optimierung trennen kurz das Heimnetz — über das Heimnetz bedient, schnitte man
-// sich selbst die Verbindung ab. Deshalb nur über den Hotspot (sonst 409). true = darf laufen.
+// WLAN-Suche und -Test trennen kurz das Heimnetz — über das Heimnetz bedient, schnitte man sich selbst die
+// Verbindung ab und bekäme das Ergebnis nicht. Deshalb nur über den Hotspot (sonst 409). true = darf laufen.
+// (Die Optimierung darf auch über das Heimnetz: Die Seite wartet den Lauf ab, danach verbindet die Lampe wieder.)
 static bool wifiToolAllowed(AsyncWebServerRequest* request) {
     if(requestFromHotspot(request))
         return true;
@@ -427,10 +428,10 @@ static void handleGetWifiTest(AsyncWebServerRequest* request, const String&) {
 }
 
 // POST /trigger_wifi_tune: Messlauf der WLAN-Optimierung mit dem gespeicherten Heimnetz starten (≈ 2–6 min);
-// Ergebnis über GET /get_wifi_tune. 409 = Suche/Test/Optimierung läuft schon
+// Ergebnis über GET /get_wifi_tune. 409 = Suche/Test/Optimierung läuft schon. Auch über das Heimnetz: Während des
+// Laufs ist die Lampe dort nicht erreichbar, danach verbindet die Bediensitzung sie wieder (endTool) und die Seite
+// holt das Ergebnis ab.
 static void handleTriggerWifiTune(AsyncWebServerRequest* request, const String&) {
-    if(!wifiToolAllowed(request))
-        return;
     if(!requestWifiTune()) {
         sendError(request, 409, "WLAN ist gerade beschäftigt.");
         return;

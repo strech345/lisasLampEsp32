@@ -461,7 +461,10 @@ export default {
   "set.wifi.sameChannel": "Solange der Hotspot läuft, ist die Lampe dann auch mit dem Heimnetz verbunden und über ihre Heimnetz-Adresse erreichbar. Achtung: Der ESP32 hat nur ein Funkteil – Hotspot und Heimnetz senden dann auf demselben Kanal, dem des Routers (Kanal {ch}). Liegt der Router auf einem stark belegten Kanal, ist auch der Hotspot schlechter zu finden.",
   "set.wifi.homeNoSsid": "Dafür unten ein externes WLAN eintragen.",
   "set.wifi.homeOffConfirm": "Du bist gerade über das Heimnetz verbunden. Ausschalten trennt diese Verbindung – weiter nur über den Hotspot. Trotzdem ausschalten?",
-  "set.wifi.toolsHotspotOnly": "Suchen, Testen und Optimieren gehen nur über den Hotspot der Lampe – sie trennen kurz das Heimnetz, über das du gerade verbunden bist.",
+  "set.wifi.toolsHotspotOnly": "Suchen und Testen gehen nur über den Hotspot der Lampe – sie trennen kurz das Heimnetz, über das du gerade verbunden bist.",
+  "set.wifi.tuneBusyHotspot": "Seite bitte offen lassen – die Lampe misst auch die Verbindung zu diesem Gerät.",
+  "set.wifi.tuneViaHome": "Über das Heimnetz gestartet ist die Lampe während des Laufs (3–5 min) hier nicht erreichbar. Seite offen lassen: Danach verbindet sie sich wieder und die Ergebnisse erscheinen. Kommt sie nicht zurück, über den Hotspot öffnen.",
+  "set.wifi.tuneViaHomeRunning": "Messlauf läuft – die Lampe ist über das Heimnetz gerade nicht erreichbar. Die Seite wartet und zeigt danach die Ergebnisse.",
   "set.wifi.syncInterval": "Nach Erfolg alle",
   "set.wifi.syncRetry": "Nach Fehlschlag alle",
 

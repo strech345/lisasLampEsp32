@@ -461,7 +461,10 @@ export default {
   "set.wifi.sameChannel": "While the hotspot is on, the lamp is then also connected to your home WiFi and reachable at its home address. Note: the ESP32 has only one radio – hotspot and home WiFi then share the same channel, the router's (channel {ch}). If the router uses a crowded channel, the hotspot is harder to find too.",
   "set.wifi.homeNoSsid": "Enter an external WiFi below for this.",
   "set.wifi.homeOffConfirm": "You are connected via your home WiFi right now. Turning this off disconnects you – continue only via the hotspot. Turn off anyway?",
-  "set.wifi.toolsHotspotOnly": "Search, test and tuning only work via the lamp's hotspot – they briefly disconnect the home WiFi you are using right now.",
+  "set.wifi.tuneBusyHotspot": "Please keep this page open – the lamp also measures the connection to this device.",
+  "set.wifi.tuneViaHome": "Started via the home WiFi, the lamp is not reachable here during the run (3–5 min). Keep the page open: afterwards it reconnects and the results appear. If it does not come back, open it via the hotspot.",
+  "set.wifi.tuneViaHomeRunning": "Measurement running – the lamp is not reachable via the home WiFi right now. The page waits and shows the results afterwards.",
+  "set.wifi.toolsHotspotOnly": "Search and test only work via the lamp's hotspot – they briefly disconnect the home WiFi you are using right now.",
   "set.wifi.syncInterval": "After success every",
   "set.wifi.syncRetry": "After failure every",
 
