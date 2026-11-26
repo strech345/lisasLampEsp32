@@ -398,8 +398,10 @@
     return $lang === "en" ? `${p(d.getMonth() + 1)}/${p(d.getDate())} ${time}` : `${p(d.getDate())}.${p(d.getMonth() + 1)}. ${time}`;
   }
 
-  // Gang in ppb als ppm mit Vorzeichen und einer Nachkommastelle, z. B. 12400 → "+12.4"
-  const fmtPpb = (ppb) => (ppb >= 0 ? "+" : "−") + (Math.abs(ppb) / 1000).toFixed(1);
+  // Gang in ppb als ppm mit Vorzeichen und zwei Nachkommastellen, z. B. 12437 → "+12.44"
+  const fmtPpb = (ppb) => (ppb >= 0 ? "+" : "−") + (Math.abs(ppb) / 1000).toFixed(2);
+  // Unsicherheit des Gangs in ppb als ppm: 48 → "±0.05"
+  const fmtSd = (ppb) => "±" + (ppb / 1000).toFixed(2);
 
   // Gang in ppb als Abweichung pro Tag in ms ohne Einheit (steht im Spaltenkopf): 1 ppm = 86,4 ms/Tag → "+259"
   function fmtPerDay(ppb) {
@@ -416,31 +418,29 @@
     return $t("set.clock.tsfApsUpDays", { n: Math.floor(m / 1440) });
   }
 
-  // Grobe Reichweite des TSF-Fallbacks ohne NTP: Wie lange, bis die Uhr um TSF_OK_ERR_S danebenliegen kann?
-  // Grundlage ist der Genauigkeitstest beim letzten Snapshot: so weit hätte der Fallback (Median der Router,
-  // ohne Ausreißer) nach checkSpanS (mittleres Alter der Bezüge) danebengelegen. Die Abweichung wird als
-  // gleichmäßig wachsend angenommen — grob und eher vorsichtig, denn ein Teil davon ist die feste NTP-Unschärfe.
-  const TSF_OK_ERR_S = 15;
-  // Liefert nur den Wert (fett hinter „Eignung ohne NTP:“), dahinter der Genauigkeitstest umgerechnet auf einen
-  // Tag: "~2 Monate (±181 ms/Tag)" (38 ms nach 5 h 2 min → × 24 h).
+  // Restgültigkeit des TSF-Fallbacks ab jetzt: Wie lange noch, bis die Uhr ohne NTP um TSF_OK_ERR_S danebenliegen
+  // kann (95 %)? Die Firmware liefert die Reichweite ab dem letzten Snapshot (reachS: aus der Unsicherheit des
+  // Gang-Filters je Router, Median); hier geht die Zeit seit dem Snapshot ab (lastSnapshotMs). Waren es 2 Monate
+  // und gab es seit 3 Monaten kein NTP, ist sie seit ~1 Monat abgelaufen.
+  const TSF_OK_ERR_S = 15; // wie TSF_REACH_ERR_S in der Firmware (lib/lamp_logic/src/tsf_math.h)
+
+  // Zeitspanne in Tagen grob in einer Einheit: "~5 h", "~3 Tage", "~2 Wochen", "~4 Monate", "über 1 Jahr"
+  function fmtReach(days, _t) {
+    if (days >= 365) return _t("set.clock.tsfReachYear");
+    if (days >= 60) return _t("set.clock.tsfReachMonths", { n: Math.floor(days / 30) });
+    if (days >= 14) return _t("set.clock.tsfReachWeeks", { n: Math.floor(days / 7) });
+    if (days >= 1) return _t("set.clock.tsfReachDays", { n: Math.floor(days) });
+    return _t("set.clock.tsfReachHours", { n: Math.max(1, Math.floor(days * 24)) });
+  }
+
+  // Liefert nur den Wert (fett hinter „Ohne NTP noch gültig:“): "~2 Monate" bzw. "abgelaufen seit ~4 Wochen";
+  // "noch offen", solange kein Router einen bekannten Gang hat (reachAps = 0).
   function tsfReachText(st, _t) {
-    let check = "";
-    if (st && st.checkAps > 0 && st.checkSpanS > 0) {
-      const perDayMs = (st.checkErrMs * 86400) / st.checkSpanS;
-      const dev = perDayMs < 1000 ? `${Math.round(perDayMs)} ms`
-        : `${(perDayMs / 1000).toLocaleString(localeFor($lang), { maximumFractionDigits: 1 })} s`;
-      check = " " + _t("set.clock.tsfFitCheck", { dev });
-    }
-    if (!st || !(st.checkAps > 0) || !(st.checkSpanS >= 3600)) return _t("set.clock.tsfFitNone") + check;
-    const perS = st.checkErrMs / 1000 / st.checkSpanS; // Sekunden Fehler je Sekunde
-    const days = perS > 0 ? TSF_OK_ERR_S / perS / 86400 : Infinity;
-    let txt;
-    if (days >= 365) txt = _t("set.clock.tsfReachYear");
-    else if (days >= 60) txt = _t("set.clock.tsfReachMonths", { n: Math.floor(days / 30) });
-    else if (days >= 14) txt = _t("set.clock.tsfReachWeeks", { n: Math.floor(days / 7) });
-    else if (days >= 1) txt = _t("set.clock.tsfReachDays", { n: Math.floor(days) });
-    else txt = _t("set.clock.tsfReachHours", { n: Math.max(1, Math.floor(days * 24)) });
-    return txt + check;
+    if (!st || !(st.reachAps > 0) || !(st.reachS > 0)) return _t("set.clock.tsfFitNone");
+    // Reichweite ab dem letzten Snapshot minus die Zeit seither (0, wenn die Lampe die Zeit nicht kennt)
+    const leftDays = st.reachS / 86400 - (st.lastSnapshotMs || 0) / 86400000;
+    if (leftDays <= 0) return _t("set.clock.tsfReachExpired", { since: fmtReach(-leftDays, _t) });
+    return fmtReach(leftDays, _t);
   }
 
   // Zeitspanne in Sekunden kurz: "45 min", "5 h 10 min", "3 Tage"
@@ -1376,8 +1376,7 @@
           </label>
           <small>{$t("set.clock.tsfHint")}</small>
           {#if tsfFallbackEnabled && tsfStatus}
-            <!-- Alle aktuellen Werte oben zusammengefasst: gespeicherte APs und letzter Snapshot, dann Eignung ohne NTP
-                 (samt Genauigkeitstest) und letzte Berechnung. Je Angabe eine Zeile „Begriff: Wert“, wie die Beschreibung
+            <!-- Alle aktuellen Werte oben zusammengefasst: gespeicherte APs und letzter Snapshot, dann Restgültigkeit ohne NTP und letzte Berechnung. Je Angabe eine Zeile „Begriff: Wert“, wie die Beschreibung
                  unter der Tabelle. -->
             <small>
               {$t("set.clock.tsfStored", { n: tsfStatus.storedAps ?? 0, ntp: tsfStatus.storedNtpAps ?? 0, drift: tsfStatus.storedDriftAps ?? 0 })}<br />
@@ -1402,7 +1401,7 @@
                       <tr>
                         <th>Router</th><th class="num">{$t("set.clock.tsfApsCh")}</th><th>{$t("set.clock.tsfApsRef")}</th>
                         <th class="num">{$t("set.clock.tsfApsUp")}</th><th class="num">{$t("set.clock.tsfApsDrift")}</th>
-                        <th class="num">{$t("set.clock.tsfApsDay")}</th><th>{$t("set.clock.tsfApsHist")}</th>
+                        <th class="num">{$t("set.clock.tsfApsDay")}</th><th class="num">{$t("set.clock.tsfApsSd")}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1414,7 +1413,7 @@
                           <td class="num">{ap.up !== undefined ? fmtUptime(ap.up) : "–"}</td>
                           <td class="num">{ap.drift !== undefined ? fmtPpb(ap.drift) : "–"}</td>
                           <td class="num">{ap.drift !== undefined ? fmtPerDay(ap.drift) : "–"}</td>
-                          <td>{ap.hist && ap.hist.length ? ap.hist.slice(0, 3).map(fmtPpb).join(" ") : "–"}</td>
+                          <td class="num">{ap.sd !== undefined ? fmtSd(ap.sd) : "–"}</td>
                         </tr>
                       {/each}
                     </tbody>

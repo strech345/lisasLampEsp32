@@ -8,6 +8,8 @@
 // mehrere Kanäle ab: beim Snapshot alle, im Fallback zuerst die der gespeicherten Router (siehe doc/tsf-uhrzeit.md).
 // Jeder Beacon bekommt beim Empfang einen monotonen esp_timer-Zeitstempel, damit die Unix-Zeit
 // exakt zum Empfangszeitpunkt (und nicht zum Scan-Start oder -Ende) berechnet wird.
+// Gang je Router: Kalman-Filter mit Prüfungen auf Ausrutscher, Zählersprünge und Gangänderungen (tsfKalmanStep,
+// doc/plan-gangmessung.md); jeder NTP-Snapshot ist ein Messpunkt.
 #include "tsf_clock.h"
 #include "store.h"
 #include "debug_utils.h"
@@ -23,6 +25,7 @@
 #include "clock_sync.h"
 #include "tsf_math.h"
 #include <climits>
+#include <mbedtls/base64.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
@@ -48,12 +51,11 @@ static TsfCheck s_pubCheck = {};
 static StaticSemaphore_t s_pubMutexBuf;
 static SemaphoreHandle_t s_pubMutex = xSemaphoreCreateMutexStatic(&s_pubMutexBuf);
 
-// Genauigkeitstest beim letzten Snapshot: TSF-Zeit aus den bisherigen Bezugspunkten gegen die (per NTP gestellte)
-// Systemzeit. Zeigt, wie weit TSF seit dem vorigen Snapshot höchstens danebengelegen hätte. Wird mit den
-// Bezugspunkten im Flash gespeichert (übersteht Deep Sleep und Stromausfall); aps = 0: noch kein Test.
+// Zusammenfassung des letzten Snapshots (summarizeSnapshot): Reichweite ohne NTP und Ehrlichkeit des Modells.
+// Wird mit den Bezugspunkten im Flash gespeichert (übersteht Deep Sleep und Stromausfall); aps = 0: noch keine.
 static TsfCheck g_check = {};
 
-// Kopiert Bezugspunkte und Genauigkeitstest für den Webserver (nach jeder Änderung in loop() aufrufen)
+// Kopiert Bezugspunkte und Zusammenfassung für den Webserver (nach jeder Änderung in loop() aufrufen)
 static void publishEntries() {
     xSemaphoreTake(s_pubMutex, portMAX_DELAY);
     memcpy(s_pubEntries, g_storedEntries, sizeof(s_pubEntries));
@@ -315,10 +317,38 @@ static int findStored(const uint8_t* bssid) {
     return -1;
 }
 
+// Unix-Zeit beim Empfang eines erfassten Beacons (Systemzeit beim Scan-Start + Abstand auf der esp_timer-Uhr)
+static uint64_t beaconUnixUs(const CapturedBeacon& b) {
+    return g_captureUnixUs + (uint64_t)(b.monoUs - g_captureMonoUs);
+}
+
+// Bester erfasster Beacon für den gespeicherten Eintrag s (-1 = keiner gehört). Mehrere WLANs können dieselbe
+// Kennung haben (Haupt- und Gastnetz: nur das erste BSSID-Byte unterscheidet sich). Meist teilen sie sich den
+// Zähler; laufen sie getrennt, gilt der Beacon, dessen Zähler zum gespeicherten Bezug passt
+// (tsfCounterMismatchUs) — sonst spränge der Eintrag je nach Empfangsreihenfolge zwischen zwei Uhren.
+// Im Fallback ist die Systemzeit evtl. falsch; der Vergleich zwischen den Kandidaten bleibt brauchbar, solange
+// sich ihre Zähler um mehr unterscheiden als die Uhr danebenliegt.
+static int bestBeaconFor(uint8_t s, uint8_t count) {
+    const TsfEntry& e = g_storedEntries[s];
+    int best = -1;
+    uint64_t bestMis = UINT64_MAX;
+    for(uint8_t n = 0; n < count; n++) {
+        const CapturedBeacon& b = g_capturedBeacons[n];
+        if(tsfBssidId(b.bssid) != e.bssid_id)
+            continue;
+        const uint64_t mis = tsfCounterMismatchUs(e, b.tsf_us, beaconUnixUs(b));
+        if(mis < bestMis) {
+            bestMis = mis;
+            best = n;
+        }
+    }
+    return best;
+}
+
 // Score eines gespeicherten Eintrags beim Verdrängen: Ein bekannter Gang ist mehr wert als jede Laufzeit
-// (er braucht zwei Snapshots mit ≥ 2 h Abstand) — sonst verdrängten lang laufende fremde Router ihn ständig.
+// (er braucht mehrere Snapshots) — sonst verdrängten lang laufende fremde Router ihn ständig.
 static int keepScore(const TsfEntry& e) {
-    return calcScore(e.rssi, e.tsf_us) + (e.drift != TSF_DRIFT16_UNKNOWN ? 365 : 0);
+    return calcScore(e.rssi, e.tsf_us) + (tsfDriftKnown(e) ? 365 : 0);
 }
 
 // Wurde bei der letzten Erfassung auf dem Kanal dieses Eintrags gelauscht? (Nur dann sagt "nicht gehört" etwas)
@@ -331,75 +361,74 @@ static bool channelListened(const TsfEntry& e) {
     return false;
 }
 
-// Genauigkeitstest (vor dem Überschreiben der Bezugspunkte aufrufen): Für jeden gescannten, bereits
-// gespeicherten AP die Uhrzeit so ausrechnen, wie der Fallback es täte, und mit der Systemzeit zum
-// Empfangszeitpunkt vergleichen. APs mit zurückgesetztem Zähler zählen nicht. Ergebnis wie im Fallback: Median
-// der Abweichungen ohne Ausreißer (tsfCheckError) — so weit hätte die TSF-Uhrzeit danebengelegen — und das
-// mittlere Alter der Bezüge. Ein einzelner Router mit springendem Zähler verdirbt den Wert so nicht.
-static void checkAgainstSystemTime(uint8_t count) {
-    int32_t offUs[MAX_TSF_ENTRIES];
-    uint32_t spanS[MAX_TSF_ENTRIES];
-    uint8_t n = 0;
-    for(uint8_t c = 0; c < count && n < MAX_TSF_ENTRIES; c++) {
-        const CapturedBeacon& b = g_capturedBeacons[c];
-        const int s = findStored(b.bssid);
-        if(s < 0)
-            continue;
-        const TsfEntry& e = g_storedEntries[s];
-        // Nur NTP-Anker (Generation 0) zählen: abgeleitete Bezüge tragen schon einen Fehler in sich
-        if(e.gen != 0 || b.tsf_us < e.tsf_us)
-            continue;
-        const int64_t actualUs = (int64_t)(g_captureUnixUs + (uint64_t)(b.monoUs - g_captureMonoUs));
-        const int64_t devUs = (int64_t)tsfEstimateUnixUs(e, b.tsf_us) - actualUs; // wie der Fallback, mit Gang
-        if(devUs > 2 * TSF_CHECK_OUTLIER_US || devUs < -2 * TSF_CHECK_OUTLIER_US)
-            continue; // weit daneben (Neustart mit größerem Zähler): passt nicht in int32, fiele ohnehin heraus
-        const int64_t ageUs = actualUs - (int64_t)tsfUnixUs(e);
-        offUs[n] = (int32_t)devUs;
-        spanS[n] = ageUs > 0 ? (uint32_t)(ageUs / 1000000LL) : 0;
-        n++;
-    }
-    uint32_t errMs = 0, span = 0;
-    const uint8_t aps = tsfCheckError(offUs, spanS, n, &errMs, &span);
-    if(aps < 3)
-        return; // zu wenig vergleichbar (z. B. erster Snapshot) → vorigen Test stehen lassen
-    g_check.aps = aps; // gespeichert wird mit den Bezugspunkten am Ende des Snapshots
-    g_check.errMs = errMs;
-    g_check.spanS = span;
-    char msg[52];
-    snprintf(msg, sizeof(msg), "TSF: check %u APs +-%lums %lus", (unsigned)aps, (unsigned long)errMs,
-             (unsigned long)span);
-    logEvent(Ev::TSF_CHECK); // Werte nur seriell
-    serialPrint(msg);
-}
+// Ergebnisse der Kalman-Schritte eines Snapshots (für Zusammenfassung und Ehrlichkeitsprüfung)
+struct KfStats {
+    uint8_t n[5] = {}; // je TSF_KF_UPDATED … TSF_KF_RESTART
+    uint8_t changes = 0;
+    float nisSum = 0;
+};
 
-// Formatiert ppb als ppm mit Vorzeichen und 2 Nachkommastellen, z. B. 12400 → "+12.40"
-static void formatPpm(char* buf, size_t len, int64_t ppb) {
-    const char sign = ppb < 0 ? '-' : '+';
-    const uint64_t a = (uint64_t)(ppb < 0 ? -ppb : ppb);
-    snprintf(buf, len, "%c%lu.%02lu", sign, (unsigned long)(a / 1000), (unsigned long)((a % 1000) / 10));
-}
-
-// Protokolliert eine Gangmessung (zur Beobachtung, ob die Router-Zähler stabil laufen oder springen):
-// Router-Kennung (letzte 3 Bytes der BSSID), gemessener Gang, Messdauer in Stunden, gemittelter (verwendeter) Gang.
-// Beispiel: "TSF: drift 3a:4f:c1 +12.40ppm 5h avg +12.20"
-static void logDrift(uint32_t id, int64_t measuredPpb, uint64_t spanUs, int32_t usedPpb) {
-    char m[12], u[12], msg[52];
-    formatPpm(m, sizeof(m), measuredPpb);
-    formatPpm(u, sizeof(u), usedPpb);
-    snprintf(msg, sizeof(msg), "TSF: drift %02x:%02x:%02x %sppm %luh avg %s", (unsigned)(id >> 16) & 0xff,
-             (unsigned)(id >> 8) & 0xff, (unsigned)id & 0xff, m,
-             (unsigned long)((spanUs + 1800000000ULL) / 3600000000ULL), u);
+// Kalman-Schritt für einen gespeicherten Router mit dem passenden Beacon b (Rechnung in lib/lamp_logic/tsf_math.cpp,
+// getestet in test/native, Verfahren in doc/plan-gangmessung.md). Alles außer einem normalen Update wird
+// protokolliert, z. B. "TSF: kf 3a:4f:c1 verworfen +812ms" oder "TSF: kf 3a:4f:c1 Gang neu -12.18ppm".
+static void kalmanStep(TsfEntry& e, const CapturedBeacon& b, KfStats& st) {
+    float nis = 0;
+    const int32_t before = e.drift_cppb;
+    const uint8_t r = tsfKalmanStep(e, b.tsf_us, beaconUnixUs(b), &nis);
+    const uint8_t kind = r & 0x0f;
+    if(kind < 5)
+        st.n[kind]++;
+    e.rssi = b.rssi; // aktuellere Messwerte; Kanal: dort sucht der nächste Fallback zuerst
+    if(b.channel >= 1 && b.channel <= TSF_MAX_CHANNEL)
+        e.channel = b.channel;
+    if(kind != TSF_KF_REJECTED)
+        e.gen = 0; // Bezug kommt jetzt (gefiltert) aus NTP
+    if(kind == TSF_KF_UPDATED)
+        st.nisSum += nis;
+    const uint32_t id = e.bssid_id;
+    char what[28] = "";
+    if(kind == TSF_KF_REJECTED)
+        snprintf(what, sizeof(what), "verworfen (%u.)", (unsigned)e.rej_n);
+    else if(kind == TSF_KF_PHASE_RESET)
+        snprintf(what, sizeof(what), "Zaehlersprung");
+    else if(kind == TSF_KF_DRIFT_RESET)
+        snprintf(what, sizeof(what), "Gang neu %+.2fppm", e.drift_cppb * 1e-5);
+    else if(kind == TSF_KF_RESTART)
+        snprintf(what, sizeof(what), "Neustart");
+    else if(r & TSF_KF_CHANGE)
+        snprintf(what, sizeof(what), "Gangaenderung %+.2fppm", (e.drift_cppb - before) * 1e-5);
+    if(r & TSF_KF_CHANGE)
+        st.changes++;
+    if(what[0] == '\0')
+        return;
+    serialPrintf("TSF: kf %02x:%02x:%02x %s", (unsigned)(id >> 16) & 0xff, (unsigned)(id >> 8) & 0xff,
+                 (unsigned)id & 0xff, what);
     logEvent(Ev::TSF_DRIFT); // Werte nur seriell
-    serialPrint(msg);
 }
 
-// Gangmessung beim Snapshot eines schon bekannten APs (Rechnung in lib/lamp_logic/tsf_math.cpp, getestet in
-// test/native); eine neue Messung wird protokolliert
-static void updateDrift(const TsfEntry& old, TsfEntry& neu) {
-    int64_t measured;
-    uint64_t spanUs;
-    if(tsfUpdateDrift(old, neu, &measured, &spanUs))
-        logDrift(neu.bssid_id, measured, spanUs, tsfDriftPpb(neu));
+// Zusammenfassung nach dem Snapshot (g_check, wird mit der Liste gespeichert): Ehrlichkeit des Modells (geglättetes
+// Mittel von ν²/S, ≈ 1 = Annahmen stimmen) und Reichweite = Median der Router mit bekanntem Gang (gen 0); ist das
+// Modell zu optimistisch (Mittel > 1), wird die Unsicherheit entsprechend hochskaliert.
+static void summarizeSnapshot(const KfStats& st) {
+    float nis = g_check.nisX100 > 0 ? g_check.nisX100 / 100.0f : 1.0f;
+    if(st.n[TSF_KF_UPDATED] > 0)
+        nis = 0.9f * nis + 0.1f * (st.nisSum / st.n[TSF_KF_UPDATED]);
+    g_check.nisX100 = (uint16_t)(nis * 100 > 65535 ? 65535 : nis * 100 + 0.5f);
+    uint32_t reach[MAX_TSF_ENTRIES];
+    uint8_t n = 0;
+    for(uint8_t s = 0; s < g_storedCount; s++)
+        if(g_storedEntries[s].gen == 0 && tsfDriftKnown(g_storedEntries[s]))
+            reach[n++] = tsfReachS(g_storedEntries[s], nis);
+    if(n >= 3) {
+        std::sort(reach, reach + n);
+        g_check.reachS = reach[n / 2];
+        g_check.aps = n;
+    }
+    serialPrintf("TSF: kf %u ok, %u verworfen, %u Sprung, %u Gang neu, %u Neustart, %u Aenderung; nis %.2f, "
+                 "Reichweite %lu d (%u APs)",
+                 st.n[TSF_KF_UPDATED], st.n[TSF_KF_REJECTED], st.n[TSF_KF_PHASE_RESET], st.n[TSF_KF_DRIFT_RESET],
+                 st.n[TSF_KF_RESTART], st.changes, nis, (unsigned long)(g_check.reachS / 86400), g_check.aps);
+    logEvent(Ev::TSF_CHECK); // Werte nur seriell
 }
 
 // Router-Gruppen der Erfassung: group[n] = Index des ersten Beacons desselben Routers (gleicher TSF-Zähler)
@@ -440,7 +469,7 @@ static void processSnapshot() {
         return;
     }
 
-    checkAgainstSystemTime(count);
+    KfStats kf; // Ergebnisse der Kalman-Schritte → Zusammenfassung vor dem Speichern
 
     uint8_t group[MAX_CAPTURE];
     groupByRouter(count, group);
@@ -450,34 +479,42 @@ static void processSnapshot() {
     bool fresh[MAX_TSF_ENTRIES] = {}; // in diesem Snapshot gehört und neu bezogen → nicht verdrängen
     bool handled[MAX_CAPTURE] = {}; // Router (erster Beacon der Gruppe) schon einem Eintrag zugeordnet
 
-    // 1. Bekannte Router aktualisieren, Doppel desselben Routers zum Entfernen vormerken
+    // 1. Bekannte Router aktualisieren, Doppel desselben Routers zum Entfernen vormerken.
+    // Mehrere WLANs eines Routers haben oft BSSIDs, die sich nur im ersten Byte unterscheiden (z. B. Gastnetz
+    // 2E:… neben 2C:…) — gespeichert werden nur die letzten 3 Bytes, beide treffen also denselben Eintrag. Er wird
+    // genau einmal bezogen, und zwar aus dem Beacon, dessen Zähler zu ihm passt (bestBeaconFor): Teilen sich die
+    // WLANs den Zähler, ist das egal; laufen sie getrennt, bleibt der Eintrag bei derselben Uhr. Der gerade
+    // bezogene Eintrag ist kein Doppel (sonst würde er gelöscht und verlöre Messpunkt und Gang), und die Gruppe
+    // des anderen WLANs wird nicht als neuer Router aufgenommen (gleiche Kennung).
+    int8_t bestOf[MAX_TSF_ENTRIES]; // je gespeichertem Eintrag der passende Beacon, -1 = nicht gehört
+    for(uint8_t s = 0; s < g_storedCount; s++)
+        bestOf[s] = (int8_t)bestBeaconFor(s, count);
     for(uint8_t g = 0; g < count; g++) {
         if(group[g] != g)
             continue;
         routers++;
         int keep = -1;
+        bool matched = false; // Gruppe gehört zu einem gespeicherten Router (dann nicht als neu aufnehmen)
         for(uint8_t n = g; n < count; n++) {
             if(group[n] != g)
                 continue;
             const int s = findStored(g_capturedBeacons[n].bssid);
             if(s < 0)
                 continue;
+            matched = true;
+            if(fresh[s] || group[bestOf[s]] != g)
+                continue; // schon bezogen bzw. passender Beacon in einer anderen Gruppe (getrennter Zähler)
             if(keep < 0) {
                 keep = s;
-                const CapturedBeacon& b = g_capturedBeacons[n];
-                TsfEntry neu;
-                // Unix-Zeit zum Empfangszeitpunkt dieses Beacons (nicht zum Scan-Start); Generation 0 (NTP)
-                tsfInitEntry(neu, b.bssid, b.tsf_us, g_captureUnixUs + (uint64_t)(b.monoUs - g_captureMonoUs),
-                             b.rssi, b.channel, 0);
-                updateDrift(g_storedEntries[s], neu);
-                g_storedEntries[s] = neu;
+                // NTP-Messpunkt zum Empfangszeitpunkt dieses Beacons (nicht zum Scan-Start) in den Filter
+                kalmanStep(g_storedEntries[s], g_capturedBeacons[bestOf[s]], kf);
                 fresh[s] = true;
                 updated++;
             } else {
                 drop[s] = true; // weiteres WLAN desselben Routers
             }
         }
-        handled[g] = keep >= 0;
+        handled[g] = matched;
     }
 
     // Vorgemerkte Doppel entfernen (Liste zusammenschieben)
@@ -535,6 +572,7 @@ static void processSnapshot() {
         }
     }
 
+    summarizeSnapshot(kf);
     saveTsfEntries(g_storedEntries, g_storedCount, g_check);
     publishEntries(); // Zeit des Snapshots = neuester NTP-Bezug der Liste (siehe getTsfStatusJson)
 
@@ -598,10 +636,9 @@ static void processFallback() {
 
     // Jeder gespeicherte Router kommt höchstens einmal vor (Schätzung ODER Rebase)
     for(uint8_t s = 0; s < g_storedCount; s++) {
-        for(uint8_t n = 0; n < newCount; n++) {
-            if(g_storedEntries[s].bssid_id != tsfBssidId(g_capturedBeacons[n].bssid))
-                continue;
-
+        const int best = bestBeaconFor(s, newCount); // passender Beacon (Haupt-/Gastnetz mit gleicher Kennung)
+        if(best >= 0) {
+            const uint8_t n = (uint8_t)best;
             const CapturedBeacon& b = g_capturedBeacons[n];
             TsfEntry& e = g_storedEntries[s];
             if(b.channel >= 1 && b.channel <= TSF_MAX_CHANNEL && e.channel != b.channel) {
@@ -619,7 +656,6 @@ static void processFallback() {
                 // Zeit beim Empfang = Snapshot-Zeit + TSF-Differenz; plus die Zeit seit dem Empfang
                 est[estCount++] = {tsfEstimateUnixUs(e, b.tsf_us) + (uint64_t)(nowMonoUs - b.monoUs), s, n, e.gen};
             }
-            break;
         }
     }
 
@@ -696,13 +732,12 @@ static void processFallback() {
         for(uint8_t i = 0; i < rebaseCount; i++) {
             const CapturedBeacon& b = g_capturedBeacons[rebaseCaptured[i]];
             TsfEntry& e = g_storedEntries[rebaseStored[i]];
-            tsfSetRef(e, b.tsf_us, medianNowUs - (uint64_t)(nowMonoUs - b.monoUs)); // Zeit beim Empfang dieses Beacons
-            e.rssi = b.rssi;                                            // aktuellerer Messwert
+            // Zeit beim Empfang dieses Beacons, unsicher um die größte Abweichung der verwendeten Schätzungen.
+            // Neustart: gleicher Quarz → Gang bleibt. Ausreißer: womöglich anderes Gerät → Gang vergessen
+            const uint64_t sd = devMax > 1000000000ULL ? 1000000000ULL : devMax;
+            tsfRebase(e, b.tsf_us, medianNowUs - (uint64_t)(nowMonoUs - b.monoUs), (uint32_t)sd, rebaseOutlier[i]);
+            e.rssi = b.rssi;   // aktuellerer Messwert
             e.gen = rebaseGen; // abgeleitet: eine Stufe schlechter als die verwendeten Bezüge
-            tsfClearRate(e);   // kein NTP-Messpunkt mehr (Zeit nur aus TSF)
-            // Neustart: gleicher Quarz → Gang bleibt. Ausreißer: womöglich anderes Gerät → Gang und Verlauf verwerfen
-            if(rebaseOutlier[i])
-                tsfClearDrift(e);
         }
         saveTsfEntries(g_storedEntries, g_storedCount, g_check);
         publishEntries();
@@ -739,9 +774,9 @@ void initTsfClock(const SystemSettings* settings, WiFiTestTracker* tracker) {
     }
     publishEntries();
 
-    // Mit dem gespeicherten Genauigkeitstest (aus dem Flash, übersteht Stromausfall; Hardware-Test test_tsf liest das)
-    serialPrintf("TSF: Init, %d APs geladen, Test %u APs +-%lums %lus", g_storedCount, (unsigned)g_check.aps,
-                 (unsigned long)g_check.errMs, (unsigned long)g_check.spanS);
+    // Mit der gespeicherten Zusammenfassung (aus dem Flash, übersteht Stromausfall; Hardware-Test test_tsf liest das)
+    serialPrintf("TSF: Init, %d APs geladen, Reichweite %lu s (%u APs), nis %u", g_storedCount,
+                 (unsigned long)g_check.reachS, (unsigned)g_check.aps, (unsigned)g_check.nisX100);
 }
 
 // Wird nach erfolgreicher NTP-Synchronisation aufgerufen; löst neuen Snapshot aus
@@ -840,7 +875,7 @@ void tsfClockLoop() {
 
 // Gibt TSF-Modul-Status als JSON zurück: aktiviert, gespeicherte APs, letzter Snapshot (ms her),
 // Ergebnis der letzten Berechnung mit Anzahl APs, mittlerer und größter Abweichung (ms),
-// Genauigkeitstest beim letzten Snapshot (APs, Fehler des Fallbacks in ms als Median, mittleres Alter der Bezüge in s)
+// Reichweite ohne NTP und Ehrlichkeit des Modells (Zusammenfassung des letzten Snapshots), je Router Gang und Unsicherheit
 String getTsfStatusJson() {
     // Bezugspunkte nur aus der veröffentlichten Kopie (hier läuft der Webserver-Task, nicht loop())
     TsfEntry entries[MAX_TSF_ENTRIES];
@@ -880,7 +915,7 @@ String getTsfStatusJson() {
         if(tsfDriftPpb(entries[i]) != TSF_DRIFT_UNKNOWN)
             withDrift++;
     doc["storedDriftAps"] = withDrift; // davon mit gemessener Gangabweichung
-    // Je Router: Kennung (letzte 3 BSSID-Bytes), Generation, Kanal, verwendeter Gang und Verlauf der Messungen (ppb)
+    // Je Router: Kennung (letzte 3 BSSID-Bytes), Generation, Kanal, Laufzeit, Gang und dessen Unsicherheit (ppb)
     JsonArray aps = doc["aps"].to<JsonArray>();
     for(uint8_t i = 0; i < count; i++) {
         const TsfEntry& e = entries[i];
@@ -893,19 +928,52 @@ String getTsfStatusJson() {
         o["gen"] = (uint8_t)e.gen;
         o["ch"] = (uint8_t)e.channel;
         o["up"] = (uint32_t)(e.tsf_us / 1000000ULL); // Laufzeit des Routers beim Bezug (s) = Zählerstand
-        if(tsfDriftPpb(e) != TSF_DRIFT_UNKNOWN)
-            o["drift"] = tsfDriftPpb(e);
-        JsonArray h = o["hist"].to<JsonArray>();
-        for(uint8_t k = 0; k < TSF_DRIFT_HIST; k++)
-            if(tsfHistPpb(e, k) != TSF_DRIFT_UNKNOWN)
-                h.add(tsfHistPpb(e, k));
+        if(tsfDriftPpb(e) != TSF_DRIFT_UNKNOWN) {
+            o["drift"] = tsfDriftPpb(e);  // Gang in ppb
+            o["sd"] = tsfDriftSdPpb(e);   // seine Unsicherheit (1 σ) in ppb
+        }
     }
-    // Genauigkeitstest beim letzten Snapshot (checkAps = 0: noch keiner)
-    doc["checkAps"] = check.aps;
-    doc["checkErrMs"] = check.errMs;
-    doc["checkSpanS"] = check.spanS;
+    // Zusammenfassung des letzten Snapshots: Reichweite ab dem Snapshot (s, Median der Router mit bekanntem Gang;
+    // reachAps = 0: noch keine), Ehrlichkeit des Modells (nis × 100, ≈ 100 = Annahmen stimmen)
+    doc["reachS"] = check.reachS;
+    doc["reachAps"] = check.aps;
+    doc["nis"] = check.nisX100;
 
     String out;
     serializeJson(doc, out);
     return out;
+}
+// Bezugspunkte samt Zusammenfassung als Base64 (gleiches Format wie im Flash: count × TsfEntry + TsfCheck)
+String tsfExportBase64() {
+    uint8_t raw[MAX_TSF_ENTRIES * sizeof(TsfEntry) + sizeof(TsfCheck)];
+    const size_t len = g_storedCount * sizeof(TsfEntry);
+    memcpy(raw, g_storedEntries, len);
+    memcpy(raw + len, &g_check, sizeof(g_check));
+    unsigned char out[((sizeof(raw) + 2) / 3) * 4 + 1];
+    size_t outLen = 0;
+    if(mbedtls_base64_encode(out, sizeof(out), &outLen, raw, len + sizeof(g_check)) != 0)
+        return "";
+    return String((const char*)out, outLen);
+}
+
+// Spielt eine Sicherung ein: Länge prüfen (Einträge + Test), Doppel entfernen, speichern, veröffentlichen.
+// Gangmessungen und Bezüge gelten danach genau wie vor der Sicherung.
+String tsfImportBase64(const String& b64) {
+    if(g_captureRunning || g_snapshotScheduled || g_fallbackScheduled)
+        return "Erfassung läuft, später nochmal";
+    uint8_t raw[MAX_TSF_ENTRIES * sizeof(TsfEntry) + sizeof(TsfCheck)];
+    size_t len = 0;
+    if(mbedtls_base64_decode(raw, sizeof(raw), &len, (const unsigned char*)b64.c_str(), b64.length()) != 0)
+        return "kein gültiges Base64 oder zu lang";
+    if(len < sizeof(TsfCheck) || (len - sizeof(TsfCheck)) % sizeof(TsfEntry) != 0)
+        return "Länge passt nicht (andere Firmware?)";
+    const uint8_t count = (len - sizeof(TsfCheck)) / sizeof(TsfEntry);
+    memcpy(g_storedEntries, raw, count * sizeof(TsfEntry));
+    memcpy(&g_check, raw + count * sizeof(TsfEntry), sizeof(g_check));
+    g_storedCount = tsfRemoveDuplicates(g_storedEntries, count);
+    saveTsfEntries(g_storedEntries, g_storedCount, g_check);
+    publishEntries();
+    serialPrintf("TSF: Sicherung eingespielt, %u APs, Reichweite %lu s", (unsigned)g_storedCount,
+                 (unsigned long)g_check.reachS);
+    return "";
 }

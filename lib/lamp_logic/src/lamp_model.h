@@ -52,24 +52,16 @@ struct FullConfig {
 
 #define MAX_TSF_ENTRIES 24 // so viele Router merkt sich der TSF-Fallback (je Router ein Eintrag)
 
-// TSF-Bezugspunkt eines Routers: Zählerstand und Uhrzeit zum selben Moment (32 Byte, liegt binär im NVS).
-// Platzsparend: Zählerstand 48 Bit (≈ 8,9 Jahre Router-Laufzeit), Uhrzeit in ms ab 2020 in 40 Bit (bis 2054),
-// vom Router nur die letzten 3 Bytes der BSSID (die ersten 3 nennen nur den Hersteller; zwei Router mit gleichen
-// letzten 3 Bytes sind in Reichweite sehr unwahrscheinlich, und ein Fehlgriff fiele als Ausreißer > 30 s raus).
+// TSF-Bezugspunkt eines Routers mit Gang-Schätzung (32 Byte, liegt binär im NVS "tsfData7").
+// Erste 16 Byte: Zählerstand und Uhrzeit zum selben Moment. Platzsparend: Zählerstand 48 Bit (≈ 8,9 Jahre
+// Router-Laufzeit), Uhrzeit in ms ab 2020 in 40 Bit (bis 2054), vom Router nur die letzten 3 Bytes der BSSID.
 // Damit die ms-Uhrzeit nichts an Genauigkeit kostet, wird beim Speichern der Zählerstand um denselben
 // Rundungsrest (< 1 ms) mitverschoben: Das Paar bleibt ein exakter Punkt auf der Zähler-Zeit-Geraden.
-// Setzen nur über tsfInitEntry()/tsfSetRef(), Lesen der Uhrzeit über tsfUnixUs() (tsf_math.h).
-// gen = Herkunft der Uhrzeit: 0 = direkt aus NTP (genauester Anker), n > 0 = aus einer TSF-Berechnung
-// neu basiert, die Bezüge der Generation n−1 (oder besser) benutzt hat (höchstens TSF_GEN_MAX).
-// Gangkorrektur: drift = wie viel schneller (+) oder langsamer (−) der Router-Zähler gegenüber echter Zeit
-// läuft, in Schritten von 10 ppb (Milliardstel). Gemessen zwischen zwei NTP-Snapshots (Messpunkt, ≥ 2 h).
-// Der Messpunkt steht als Abstand zum Bezug drin (rate_*): spart gegenüber zwei absoluten Werten 8 Byte.
-// Zugriffe auf Gang und Messpunkt nur über die Funktionen in tsf_math.h (Einheiten, „unbekannt“).
-#define TSF_DRIFT_HIST 3          // so viele Gangmessungen je Router bleiben gespeichert (Stabilität beobachten)
-#define TSF_DRIFT_STEP_PPB 10     // Einheit von drift/drift_hist: 10 ppb (≈ 0,9 ms pro Tag)
-#define TSF_DRIFT16_UNKNOWN INT16_MIN // drift/drift_hist: noch nicht gemessen bzw. leer
-#define TSF_RATE_NONE UINT32_MAX  // rate_span: kein gültiger Messpunkt (z. B. nach Router-Neustart)
-#define TSF_RATE_UNIT_US 2        // Einheit von rate_span: 2 µs (reicht bis 2,4 h; gespeichert wird höchstens 2 h)
+// gen = Herkunft der Uhrzeit: 0 = aus NTP (gefiltert), n > 0 = aus einer TSF-Berechnung neu basiert, die
+// Bezüge der Generation n−1 (oder besser) benutzt hat (höchstens TSF_GEN_MAX).
+// Zweite 16 Byte: Zustand des Kalman-Filters je Router (doc/plan-gangmessung.md, tsfKalmanStep() in tsf_math.h):
+// Phase (= Zählerstand − Uhrzeit, steckt im Bezug), Gang und deren Unsicherheit, dazu die Prüfzustände für
+// Gangänderungen (CUSUM) und verworfene Messungen. Zugriffe nur über die Funktionen in tsf_math.h.
 #define TSF_GEN_MAX 15            // gen hat 4 Bit
 #define TSF_MAX_US ((1ULL << 48) - 1000) // größter speicherbarer Zählerstand (48 Bit, Platz für die ms-Rundung)
 #define TSF_UNIX_BASE_MS 1577836800000ULL // 2020-01-01: Nullpunkt von unix_ms
@@ -81,24 +73,28 @@ struct TsfEntry {
     int8_t   rssi;          // Empfangsstärke bei der Messung (dBm)
     uint64_t unix_ms  : 40; // Unix-Zeit beim Bezug in ms ab TSF_UNIX_BASE_MS (lesen mit tsfUnixUs())
     uint64_t bssid_id : 24; // Kennung des Routers: letzte 3 Bytes einer seiner BSSIDs (tsfBssidId())
-    uint32_t rate_span;     // Messpunkt liegt so viele TSF_RATE_UNIT_US vor dem Bezug (0 = der Bezug selbst); TSF_RATE_NONE = keiner
-    int32_t  rate_dev_us;   // Zählerlauf minus Zeitspanne vom Messpunkt bis zum Bezug (µs)
-    int16_t  drift;         // Gang in TSF_DRIFT_STEP_PPB; TSF_DRIFT16_UNKNOWN = noch nicht gemessen
-    int16_t  drift_hist[TSF_DRIFT_HIST]; // letzte gemessene Gänge, neueste zuerst; TSF_DRIFT16_UNKNOWN = leer
+    int32_t  drift_cppb;    // Gang in 0,01 ppb: + = Zähler läuft schneller als die echte Zeit
+    uint16_t sd_phase;      // Unsicherheit der Phase (Wurzel der Varianz), logarithmisch kodiert
+    uint16_t sd_drift;      // Unsicherheit des Gangs, logarithmisch kodiert
+    int8_t   rho;           // Korrelation Phase/Gang × 127
+    uint8_t  cusum_p;       // CUSUM der Innovationen nach oben (0,1er-Schritte)
+    uint8_t  cusum_n;       // CUSUM nach unten
+    uint8_t  rej_n;         // so viele Messungen in Folge verworfen
+    uint16_t rej_min;       // erste davon: Minuten nach dem Bezug ...
+    int16_t  rej_ms;        // ... und ihre Abweichung von der Vorhersage (ms)
 };
 static_assert(sizeof(TsfEntry) == 32, "TsfEntry liegt binär im NVS: Größe bewusst ändern (neuer NVS-Schlüssel)");
 
-// Ergebnis des Genauigkeitstests beim letzten Snapshot (TSF-Uhrzeit aus den alten Bezügen gegen NTP).
-// Liegt als Anhang hinter den TsfEntry-Einträgen im selben NVS-Wert ("tsfData6"), damit es Deep Sleep und
-// Stromausfall übersteht; ein Wert ohne Anhang (Länge durch 32 teilbar) heißt: noch kein Test.
+// Zusammenfassung nach dem letzten NTP-Snapshot. Liegt als Anhang hinter den TsfEntry-Einträgen im selben NVS-Wert
+// ("tsfData7"), damit es Deep Sleep und Stromausfall übersteht; ohne Anhang (Länge durch 32 teilbar): noch keine.
 // Die Zeit des letzten Snapshots braucht keinen Platz: Sie ist der neueste NTP-Bezug (gen 0) der Liste.
 struct TsfCheck {
-    uint32_t errMs; // so weit hätte der Fallback danebengelegen (Median der Router, ohne Ausreißer)
-    uint32_t spanS; // mittleres Alter der verglichenen Bezüge (s)
-    uint8_t  aps;   // Anzahl verglichener Router (0 = noch kein Test)
-    uint8_t  pad[3];
+    uint32_t reachS;   // so lange reicht TSF ab dem Snapshot, bis die Uhr um TSF_REACH_ERR_S danebenliegen kann (s)
+    uint16_t nisX100;  // Ehrlichkeit des Modells: geglättetes Mittel von ν²/S × 100 (≈ 100 = Annahmen stimmen)
+    uint8_t  aps;      // Router mit bekanntem Gang, aus denen die Reichweite stammt (0 = noch keine)
+    uint8_t  pad;
 };
-static_assert(sizeof(TsfCheck) == 12 && sizeof(TsfCheck) % sizeof(TsfEntry) != 0,
+static_assert(sizeof(TsfCheck) == 8 && sizeof(TsfCheck) % sizeof(TsfEntry) != 0,
               "TsfCheck wird an der Länge des NVS-Werts erkannt: darf kein Vielfaches von TsfEntry sein");
 
 

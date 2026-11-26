@@ -123,8 +123,8 @@ enum class Ev : uint8_t {
     NTP_SYNC_NO_REF = 134, // "NTP sync: no reference time" — NTP-Abgleich ohne Vergleichszeit (Abweichung nicht bestimmbar)
     NTP_SERVER_CHANGED = 135, // "NTP server changed" — NTP-Server geändert
     TIME_FROM_CLIENT = 136, // "Time set from client" — Uhrzeit vom Browser übernommen
-    TSF_CHECK = 137, // "TSF: check <n> APs max +-<n>ms" — TSF-Prüfung gegen gespeicherte Bezugspunkte (Zahlen nur seriell)
-    TSF_DRIFT = 138, // "TSF: drift <bssid> <ppm> <h>h avg <ppm>" — TSF: Gang eines Zugangspunkts bestimmt (Werte nur seriell)
+    TSF_CHECK = 137, // "TSF: kf <n> ok, … Reichweite <d> d" — TSF: Gang-Filter nach dem Snapshot zusammengefasst (Zahlen nur seriell)
+    TSF_DRIFT = 138, // "TSF: kf <bssid> verworfen|Zaehlersprung|Gang neu|Neustart|Gangaenderung" — TSF: Besonderheit beim Gang eines Zugangspunkts (nur seriell)
     TSF_SNAPSHOT = 139, // "TSF: snapshot <n> new, <n> replaced, <n> total" — TSF: Momentaufnahme der Beacons gespeichert (Zahlen nur seriell)
     TSF_SNAPSHOT_DISCARDED = 140, // "TSF: snapshot discarded, time invalid" — TSF: Momentaufnahme verworfen, Uhrzeit ungültig
     TSF_TOO_FEW_APS = 141, // "TSF: too few APs (<n>)" — TSF: zu wenig brauchbare Zugangspunkte

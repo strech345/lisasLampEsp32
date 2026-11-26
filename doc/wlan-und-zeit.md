@@ -296,7 +296,7 @@ Snapshot (Zeit bekannt):  unix_ref, tsf_ref, Gang   pro AP
 Fallback (Zeit unbekannt): unix_jetzt = unix_ref + (tsf_jetzt − tsf_ref) · (1 − Gang)
 ```
 
-- **Bei jedem NTP-Versuch:** Erfolg → Snapshot (Genauigkeitstest, Gang messen, Bezüge erneuern);
+- **Bei jedem NTP-Versuch:** Erfolg → Snapshot (Gang-Filter je Router: Prüfungen, Gang und Bezug aktualisieren);
   Fehlschlag → Fallback (Uhrzeit = Median der AP-Schätzungen, Ausreißer > 30 s raus, mindestens 3 APs;
   neu gestartete APs und Ausreißer werden neu basiert). Ohne Gerät am Hotspot über mehrere Kanäle
   (Snapshot alle, Fallback zuerst die der gespeicherten Router, je 300 ms), sonst 2 s auf dem aktuellen.
@@ -306,8 +306,8 @@ Fallback (Zeit unbekannt): unix_jetzt = unix_ref + (tsf_jetzt − tsf_ref) · (1
 - **Kein Snapshot von Hand:** Snapshots gibt es nur direkt nach einem NTP-Erfolg (sonst landete eine
   gedriftete Uhrzeit als NTP-Bezug in der Liste); „Uhr jetzt synchronisieren“ löst NTP und damit den
   Snapshot aus.
-- Liste mit bis zu 24 Routern im NVS (Schlüssel `tsfData6`, 32 Byte je Router, dahinter der letzte
-  Genauigkeitstest), je Router mit Kanal und den letzten 3 Gangmessungen; neue Router erst ab −85 dBm.
+- Liste mit bis zu 24 Routern im NVS (Schlüssel `tsfData7`, 32 Byte je Router, dahinter die
+  Zusammenfassung mit der Reichweite), je Router mit Kanal, Gang und dessen Unsicherheit (Kalman-Filter); neue Router erst ab −85 dBm.
 - Erfolg zählt als gültige Zeitquelle für die Systemwarnung (nicht als NTP).
 - Schalter: **TSF-Fallback** (Standard an).
 

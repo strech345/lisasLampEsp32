@@ -44,10 +44,10 @@ void loadCrashText(char* buf, size_t len);
 bool saveWifiTuneStats(const WifiTuneStats& stats);
 void loadWifiTuneStats(WifiTuneStats& stats);
 
-// TSF-Bezugspunkte (NVS-Schlüssel "tsfData6"): count Einträge, dahinter das Ergebnis des letzten
-// Genauigkeitstests (TsfCheck) — beides übersteht so Deep Sleep und Stromausfall
+// TSF-Bezugspunkte (NVS-Schlüssel "tsfData7"): count Einträge, dahinter die Zusammenfassung des letzten
+// Snapshots (TsfCheck: Reichweite, Ehrlichkeit des Modells) — beides übersteht so Deep Sleep und Stromausfall
 bool saveTsfEntries(const TsfEntry* entries, uint8_t count, const TsfCheck& check);
-// Lädt bis zu maxCount Einträge (Rückgabe: Anzahl) und den Genauigkeitstest (fehlt er: aps = 0)
+// Lädt bis zu maxCount Einträge (Rückgabe: Anzahl) und die Zusammenfassung (fehlt sie: aps = 0)
 uint8_t loadTsfEntries(TsfEntry* entries, uint8_t maxCount, TsfCheck& check);
 
 // Löscht die komplette NVS-Partition (alle Namensräume: Einstellungen, Konfiguration, Token, TSF, Messwerte,

@@ -2,6 +2,31 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **TSF: Gang-Filter (Kalman) statt Messung in 2-h-Abschnitten:** Je Router werden Phase und Gang samt
+  Unsicherheit aus allen NTP-Snapshots geschätzt; Ausrutscher (falscher NTP-Wert) werden verworfen, Zählersprünge
+  und Gangänderungen erkannt, ein falscher Start-Gang korrigiert sich selbst. Simulation über 15 Szenarien
+  (`test/sim/tsf_gang_sim.py`, `doc/plan-gangmessung.md`): bei stabilem Gang nach 30 Tagen ohne NTP 41 ms statt
+  526 ms, mit 3 % NTP-Ausrutschern 42 ms statt 44 s. „Ohne NTP noch gültig“ kommt direkt aus der Unsicherheit des
+  Filters (`reachS`), die Tabelle zeigt statt der letzten Messungen die Unsicherheit des Gangs. Neues Format
+  `tsfData7` (32 Byte je Router), der bisherige Genauigkeitstest entfällt (er ist jetzt die Prüfung jeder Messung).
+
+- **TSF: Router mit Gastnetz bekommen einen Gang:** Haupt- und Gastnetz eines Routers haben oft BSSIDs, die sich
+  nur im ersten Byte unterscheiden, und trafen beim Snapshot denselben Eintrag. Der wurde aktualisiert und gleich
+  darauf als „Doppel“ gelöscht — der stärkste Router (das eigene Heimnetz) verlor so bei jedem NTP-Abgleich
+  Messpunkt und Gang. Der Genauigkeitstest zählte ihn außerdem doppelt. Laufen die Zähler solcher WLANs
+  getrennt, bleibt der Eintrag bei dem WLAN, dessen Zähler zu ihm passt.
+
+- **TSF-Genauigkeitstest bei der Gangmessung:** Der Test lief bei jedem Snapshot gegen die zuletzt erneuerten
+  Bezüge; zwei Abgleiche kurz hintereinander ersetzten ihn so durch einen über 24 s — die Anzeige sprang auf
+  „noch offen“. Jetzt entsteht er nur bei einer Gangmessung (≥ 2 h): Vorhersage mit dem bisherigen Gang gegen
+  NTP, nur Router, die schon einen Gang hatten, Median aus mindestens 3. Er bleibt bis zur nächsten Gangmessung.
+- **TSF-Gültigkeit ab jetzt:** „Ohne NTP noch gültig“ (vorher „Eignung ohne NTP“) zieht die Zeit seit dem letzten
+  Snapshot von der Reichweite ab: 2 Monate Reichweite und 3 Monate ohne NTP → „abgelaufen seit ~4 Wochen“.
+- **TSF-Werte überstehen Stromausfall:** Der Genauigkeitstest liegt mit der Router-Liste im Flash, der letzte
+  Snapshot wird aus dem neuesten NTP-Bezug abgeleitet — nach dem Deep Sleep stand vorher „noch keiner“ / „noch
+  offen“. Sichern und Einspielen über die serielle Befehlszeile (`tsf`, `scripts/lampe-tsf`); der Werksreset nach
+  den Hardware-Tests behält die Router.
+
 - **TSF-Eignung realistisch:** Der Genauigkeitstest beim Snapshot rechnet jetzt wie der Fallback (Median der
   Router ohne Ausreißer) statt mit dem schlechtesten Router. Ein einzelner Router mit springendem Zähler
   (gemessen: 16 s nach 6,8 h) drückte die „Eignung ohne NTP“ vorher auf ~6 h. JSON-Feld `checkMaxDevMs` heißt

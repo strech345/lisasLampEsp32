@@ -11,6 +11,7 @@
 #include "wifi_controller.h"
 #include "rtc_persist.h"
 #include "store.h"
+#include "tsf_clock.h"
 
 #define CONSOLE_LINE_MAX 512 // längste Zeile (set {json} mit Passwörtern passt locker hinein)
 // Längere Antworten in Stücke teilen: der Test-Adapter puffert nur ≈ 512 Zeichen pro Zeile
@@ -20,6 +21,11 @@
 // dann bleiben die Testwerte stehen, bis sie von Hand zurückgesetzt werden.
 static SystemSettings s_backup;
 static bool s_hasBackup = false;
+
+// TSF-Sicherung zum Einspielen: passt nicht in eine Zeile (bis ≈ 1040 Zeichen Base64), daher stückweise
+// mit "tsf add <stück>" sammeln und mit "tsf load" übernehmen; nur im RAM
+static String s_tsfUpload;
+#define TSF_UPLOAD_MAX 1100
 
 static char s_line[CONSOLE_LINE_MAX + 1];
 static size_t s_len = 0;
@@ -92,7 +98,7 @@ static void runLine(char* line) {
 
     if(strcmp(cmd, "help") == 0) {
         reply("help", "get | set {json} | backup | restore | net | time | ap on|off | sync | scan | scan? | test <ssid> [pw] | test? | "
-                      "tune | tune? | tune clear | restart | factory_reset");
+                      "tune | tune? | tune clear | tsf | tsf add <b64> | tsf load | restart | factory_reset");
     } else if(strcmp(cmd, "get") == 0) {
         reply("get", createSystemConfigJson(readSystemSettingsSnapshot()));
     } else if(strcmp(cmd, "set") == 0) {
@@ -165,6 +171,32 @@ static void runLine(char* line) {
             reply("tune", requestWifiTune() ? "ok" : "busy");
     } else if(strcmp(cmd, "tune?") == 0) {
         reply("tune?", getWifiTuneJson());
+    } else if(strcmp(cmd, "tsf") == 0) {
+        // tsf = Sicherung ausgeben (Base64), tsf add <stück> = Sicherung stückweise sammeln, tsf load = einspielen
+        if(*arg == '\0') {
+            reply("tsf", tsfExportBase64());
+        } else if(strncmp(arg, "add ", 4) == 0) {
+            if(s_tsfUpload.length() + strlen(arg + 4) > TSF_UPLOAD_MAX) {
+                s_tsfUpload = "";
+                reply("err", "tsf add: zu lang, verworfen");
+            } else {
+                s_tsfUpload += (arg + 4);
+                reply("tsf", String(s_tsfUpload.length()));
+            }
+        } else if(strcmp(arg, "load") == 0) {
+            const String error = tsfImportBase64(s_tsfUpload);
+            if(error.isEmpty()) {
+                s_tsfUpload = "";
+                reply("tsf", "loaded");
+            } else {
+                reply("err", "tsf load: " + error); // Gesammeltes bleibt (z. B. nach laufender Erfassung nochmal)
+            }
+        } else if(strcmp(arg, "clear") == 0) {
+            s_tsfUpload = "";
+            reply("tsf", "cleared");
+        } else {
+            reply("err", "tsf | tsf add <base64> | tsf load | tsf clear");
+        }
     } else if(strcmp(cmd, "factory_reset") == 0) {
         // Vollständiger Werksreset (für Tests und zum sicheren Zurücksetzen): WLAN aus, ganze NVS-Partition
         // löschen, RTC-Daten ungültig, Neustart — die Lampe startet wie neu mit den Standardwerten aus secrets.h.

@@ -317,11 +317,11 @@ bool loadAuthToken(char* token, size_t tokenLen, uint8_t pwHash[32]) {
     return ok;
 }
 
-// "tsfData6": kompakter Eintrag je Router (32 Byte: Zähler 48 Bit, Uhrzeit in ms, 3 Byte BSSID). Ältere Stände haben ein anderes Format und
-// werden verworfen (keine Migration); der alte Schlüssel wird beim Laden gelöscht, um NVS-Platz freizugeben.
-// Hinter den Einträgen steht der Genauigkeitstest (TsfCheck, 12 Byte); erkannt an der Länge (Rest 12 bei /32).
-static const char* TSF_DATA_KEY = "tsfData6";
-static const char* TSF_DATA_KEY_OLD = "tsfData5"; // 40-Byte-Format; 960 Byte wären auch durch 32 teilbar
+// "tsfData7": Eintrag je Router (32 Byte: Bezug + Zustand des Kalman-Filters, lamp_model.h). Ältere Stände haben
+// ein anderes Format und werden verworfen (keine Migration); die alten Schlüssel werden beim Laden gelöscht, um
+// NVS-Platz freizugeben. Hinter den Einträgen steht die Zusammenfassung (TsfCheck, 8 Byte); erkannt an der Länge.
+static const char* TSF_DATA_KEY = "tsfData7";
+static const char* TSF_DATA_KEYS_OLD[] = {"tsfData5", "tsfData6"}; // 40-Byte-Format bzw. Gangmessung in Abschnitten
 
 // Messwerte der WLAN-Optimierung (summiert über alle Läufe, bis zum Löschen). "wifiTune1": Format von WifiTuneStats
 static const char* WIFI_TUNE_KEY = "wifiTune1";
@@ -360,7 +360,8 @@ uint8_t loadTsfEntries(TsfEntry* entries, uint8_t maxCount, TsfCheck& check) {
     memset(&check, 0, sizeof(check));
     // Altes Format löschen (einmalig nach dem Update, danach nicht mehr vorhanden)
     if (preferences.begin(PREF_NAMESPACE, false)) {
-        if (preferences.isKey(TSF_DATA_KEY_OLD)) preferences.remove(TSF_DATA_KEY_OLD);
+        for (const char* old : TSF_DATA_KEYS_OLD)
+            if (preferences.isKey(old)) preferences.remove(old);
         preferences.end();
     }
     // Preferences nur einmal öffnen: Länge und Daten in derselben Sitzung lesen

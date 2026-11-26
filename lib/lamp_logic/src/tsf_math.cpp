@@ -1,7 +1,8 @@
-// Reine Rechenlogik des TSF-Uhrzeit-Fallbacks — Implementierung (siehe tsf_math.h)
+// Reine Rechenlogik des TSF-Uhrzeit-Fallbacks — Implementierung (siehe tsf_math.h; Kalman-Filter wie in
+// test/sim/tsf_gang_sim.py, Klasse Kalman2 mit chosen())
 #include "tsf_math.h"
 #include <string.h>
-#include <algorithm>
+#include <math.h>
 
 uint32_t tsfBssidId(const uint8_t* bssid) {
     return ((uint32_t)bssid[3] << 16) | ((uint32_t)bssid[4] << 8) | bssid[5];
@@ -21,6 +22,55 @@ uint64_t tsfUnixUs(const TsfEntry& e) {
     return (TSF_UNIX_BASE_MS + e.unix_ms) * 1000ULL;
 }
 
+// --- Kodierung des Filterzustands (TsfEntry, zweite 16 Byte) ---
+static const double SD_PHASE_MIN = 1e-6;  // s: kleinste darstellbare Phasen-Unsicherheit (bis ~70 min)
+static const double SD_DRIFT_MIN = 1e-12; // kleinste darstellbare Gang-Unsicherheit (0,001 ppb, bis ~4300 ppm)
+static const double R_NTP = TSF_KF_SIGMA_S * TSF_KF_SIGMA_S;
+static const double Q_PER_S = (TSF_KF_Q_PPM * 1e-6) * (TSF_KF_Q_PPM * 1e-6) / 86400.0;
+
+// Unsicherheit logarithmisch in 16 Bit: Schritt 2^(1/2048) ≈ 0,03 %
+static uint16_t encSd(double v, double vmin) {
+    if(!(v > vmin))
+        return 0;
+    const double c = 2048.0 * log2(v / vmin);
+    return c >= 65535.0 ? 65535 : (uint16_t)lround(c);
+}
+static double decSd(uint16_t c, double vmin) {
+    return vmin * exp2(c / 2048.0);
+}
+
+static double driftOf(const TsfEntry& e) {
+    return e.drift_cppb * 1e-11;
+}
+static void setDrift(TsfEntry& e, double d) {
+    const double c = d * 1e11;
+    e.drift_cppb = c > 2e9 ? 2000000000 : c < -2e9 ? -2000000000 : (int32_t)llround(c);
+}
+
+// Kovarianz P = [[p00, p01], [p01, p11]] lesen/schreiben (Phase in s, Gang dimensionslos)
+static void getP(const TsfEntry& e, double& p00, double& p01, double& p11) {
+    const double sp = decSd(e.sd_phase, SD_PHASE_MIN), sd = decSd(e.sd_drift, SD_DRIFT_MIN);
+    p00 = sp * sp;
+    p11 = sd * sd;
+    p01 = e.rho / 127.0 * sp * sd;
+}
+static void setP(TsfEntry& e, double p00, double p01, double p11) {
+    const double sp = sqrt(p00 > 0 ? p00 : 0), sd = sqrt(p11 > 0 ? p11 : 0);
+    e.sd_phase = encSd(sp, SD_PHASE_MIN);
+    e.sd_drift = encSd(sd, SD_DRIFT_MIN);
+    double r = (sp > 0 && sd > 0) ? p01 / (sp * sd) : 0;
+    r = r > 1 ? 1 : r < -1 ? -1 : r;
+    e.rho = (int8_t)lround(r * 127.0);
+}
+
+// Prüfzustände zurücksetzen (nach Neuaufsetzen)
+static void clearChecks(TsfEntry& e) {
+    e.cusum_p = e.cusum_n = 0;
+    e.rej_n = 0;
+    e.rej_min = 0;
+    e.rej_ms = 0;
+}
+
 void tsfInitEntry(TsfEntry& e, const uint8_t* bssid, uint64_t tsfUs, uint64_t unixUs, int8_t rssi, uint8_t channel,
                   uint8_t gen) {
     memset(&e, 0, sizeof(e));
@@ -29,99 +79,160 @@ void tsfInitEntry(TsfEntry& e, const uint8_t* bssid, uint64_t tsfUs, uint64_t un
     e.rssi = rssi;
     e.channel = channel <= TSF_MAX_CHANNEL ? channel : 0;
     e.gen = gen <= TSF_GEN_MAX ? gen : TSF_GEN_MAX;
-    e.rate_span = 0; // Messpunkt = dieser Bezug
-    e.rate_dev_us = 0;
-    tsfClearDrift(e);
+    setDrift(e, 0);
+    setP(e, R_NTP, 0, (TSF_KF_INIT_SD_PPM * 1e-6) * (TSF_KF_INIT_SD_PPM * 1e-6));
+}
+
+bool tsfDriftKnown(const TsfEntry& e) {
+    return decSd(e.sd_drift, SD_DRIFT_MIN) < TSF_DRIFT_KNOWN_SD_PPM * 1e-6;
 }
 
 int32_t tsfDriftPpb(const TsfEntry& e) {
-    return e.drift == TSF_DRIFT16_UNKNOWN ? TSF_DRIFT_UNKNOWN : (int32_t)e.drift * TSF_DRIFT_STEP_PPB;
+    return tsfDriftKnown(e) ? (int32_t)lround(e.drift_cppb / 100.0) : TSF_DRIFT_UNKNOWN;
 }
 
-// ppb → gespeicherte Einheit, kaufmännisch gerundet (Wertebereich ±327 ppm reicht für ±200 ppm)
-static int16_t toStep(int64_t ppb) {
-    const int64_t half = TSF_DRIFT_STEP_PPB / 2;
-    return (int16_t)(ppb >= 0 ? (ppb + half) / TSF_DRIFT_STEP_PPB : -((-ppb + half) / TSF_DRIFT_STEP_PPB));
-}
-
-void tsfSetDriftPpb(TsfEntry& e, int32_t ppb) {
-    e.drift = ppb == TSF_DRIFT_UNKNOWN ? TSF_DRIFT16_UNKNOWN : toStep(ppb);
-}
-
-int32_t tsfHistPpb(const TsfEntry& e, uint8_t i) {
-    if(i >= TSF_DRIFT_HIST || e.drift_hist[i] == TSF_DRIFT16_UNKNOWN)
-        return TSF_DRIFT_UNKNOWN;
-    return (int32_t)e.drift_hist[i] * TSF_DRIFT_STEP_PPB;
-}
-
-void tsfClearDrift(TsfEntry& e) {
-    e.drift = TSF_DRIFT16_UNKNOWN;
-    for(uint8_t h = 0; h < TSF_DRIFT_HIST; h++)
-        e.drift_hist[h] = TSF_DRIFT16_UNKNOWN;
-}
-
-bool tsfRatePoint(const TsfEntry& e, uint64_t* tsfUs, uint64_t* unixUs) {
-    if(e.rate_span == TSF_RATE_NONE)
-        return false;
-    const uint64_t spanUs = (uint64_t)e.rate_span * TSF_RATE_UNIT_US;
-    *unixUs = tsfUnixUs(e) - spanUs;
-    *tsfUs = e.tsf_us - (uint64_t)((int64_t)spanUs + e.rate_dev_us);
-    return true;
-}
-
-void tsfClearRate(TsfEntry& e) {
-    e.rate_span = TSF_RATE_NONE;
-    e.rate_dev_us = 0;
-}
-
-// Messpunkt (absolut) als Abstand zum Bezug e speichern. Die Zeitspanne wird auf TSF_RATE_UNIT_US abgerundet,
-// der Zählerstand bleibt exakt (rate_dev_us bezieht sich auf die gerundete Spanne): ≤ 2 µs auf ≥ 2 h.
-// Passt die Spanne nicht (nur bei > 2,4 h, gespeichert wird höchstens 2 h), gibt es keinen Messpunkt.
-static void setRate(TsfEntry& e, uint64_t rateTsf, uint64_t rateUnix) {
-    const uint64_t span = (tsfUnixUs(e) - rateUnix) / TSF_RATE_UNIT_US;
-    if(span >= TSF_RATE_NONE) {
-        tsfClearRate(e);
-        return;
-    }
-    e.rate_span = (uint32_t)span;
-    e.rate_dev_us = (int32_t)((int64_t)(e.tsf_us - rateTsf) - (int64_t)(span * TSF_RATE_UNIT_US));
+uint32_t tsfDriftSdPpb(const TsfEntry& e) {
+    const double v = decSd(e.sd_drift, SD_DRIFT_MIN) * 1e9;
+    return v >= 4e9 ? 4000000000u : (uint32_t)lround(v);
 }
 
 uint64_t tsfEstimateUnixUs(const TsfEntry& e, uint64_t tsfNow) {
     const int64_t d = (int64_t)(tsfNow - e.tsf_us);
-    int64_t real = d;
-    const int32_t drift = tsfDriftPpb(e);
-    if(drift != TSF_DRIFT_UNKNOWN)
-        real = d - d / 1000 * (int64_t)drift / 1000000; // d·(1 − drift); /1000 zuerst gegen Überlauf
+    // Zählerlauf in echte Zeit: d / (1 + Gang) ≈ d · (1 − Gang); double reicht (Fehler < 1 µs)
+    const int64_t real = d - (int64_t)llround((double)d * driftOf(e));
     return tsfUnixUs(e) + (uint64_t)real;
 }
 
-bool tsfUpdateDrift(const TsfEntry& old, TsfEntry& neu, int64_t* measuredPpb, uint64_t* spanUs) {
-    neu.drift = old.drift;
-    memcpy(neu.drift_hist, old.drift_hist, sizeof(neu.drift_hist)); // Verlauf bleibt erhalten
-    uint64_t rateTsf, rateUnix;
-    const uint64_t neuUnix = tsfUnixUs(neu);
-    if(!tsfRatePoint(old, &rateTsf, &rateUnix) || neu.tsf_us < rateTsf || neuUnix <= rateUnix)
-        return false; // kein Messpunkt oder Router neu gestartet → neuer Messpunkt (neu = jetzt)
-    const uint64_t span = neuUnix - rateUnix;
-    if(span < TSF_DRIFT_MIN_SPAN_US) {
-        setRate(neu, rateTsf, rateUnix); // Abstand noch zu kurz: alten Messpunkt behalten
-        return false;
+uint64_t tsfCounterMismatchUs(const TsfEntry& e, uint64_t tsfUs, uint64_t unixUs) {
+    // erwarteter Zähler = Zähler beim Bezug + seither vergangene Zeit (beides kann kleiner sein: Neustart)
+    const int64_t expected = (int64_t)e.tsf_us + ((int64_t)unixUs - (int64_t)tsfUnixUs(e));
+    const int64_t d = (int64_t)tsfUs - expected;
+    return (uint64_t)(d < 0 ? -d : d);
+}
+
+// Phase neu auf die Messung setzen (Unsicherheit = NTP), Gang und dessen Unsicherheit behalten
+static void resetPhase(TsfEntry& e, uint64_t tsfUs, uint64_t unixUs, double p11) {
+    tsfSetRef(e, tsfUs, unixUs);
+    setP(e, R_NTP, 0, p11);
+    clearChecks(e);
+}
+
+uint8_t tsfKalmanStep(TsfEntry& e, uint64_t tsfUs, uint64_t unixUs, float* nis) {
+    double p00, p01, p11;
+    getP(e, p00, p01, p11);
+    if(tsfUs < e.tsf_us) { // Router neu gestartet: gleicher Quarz → Gang bleibt
+        resetPhase(e, tsfUs, unixUs, p11);
+        return TSF_KF_RESTART;
     }
-    const int64_t tsfSpan = (int64_t)(neu.tsf_us - rateTsf);
-    const int64_t measured = (tsfSpan - (int64_t)span) * 1000 / (int64_t)(span / 1000000ULL); // ppb
-    if(measured > TSF_DRIFT_MAX_PPB || measured < -TSF_DRIFT_MAX_PPB)
-        return false; // unplausibel → nicht übernehmen, neuer Messpunkt
-    const int32_t oldPpb = tsfDriftPpb(old);
-    tsfSetDriftPpb(neu, oldPpb == TSF_DRIFT_UNKNOWN ? (int32_t)measured : (int32_t)((oldPpb + measured) / 2));
-    // Messung vorne in den Verlauf schieben (wird mit der Liste im Flash gespeichert)
-    memmove(&neu.drift_hist[1], &neu.drift_hist[0], (TSF_DRIFT_HIST - 1) * sizeof(neu.drift_hist[0]));
-    neu.drift_hist[0] = toStep(measured);
-    if(measuredPpb)
-        *measuredPpb = measured;
-    if(spanUs)
-        *spanUs = span;
-    return true;
+    const int64_t dcUs = (int64_t)(tsfUs - e.tsf_us);
+    const int64_t dtUs = (int64_t)unixUs - (int64_t)tsfUnixUs(e);
+    if(dtUs <= 0)
+        return TSF_KF_REJECTED; // Uhr nicht weitergelaufen (z. B. derselbe Moment): nichts zu lernen
+    const double dt = dtUs * 1e-6;
+    const double d = driftOf(e);
+
+    // Vorhersage: φ wächst um d·dt, die Unsicherheit um das Prozessrauschen (Gang-Zufallsweg)
+    p00 += 2 * dt * p01 + dt * dt * p11 + Q_PER_S * dt * dt * dt / 3;
+    p01 += dt * p11 + Q_PER_S * dt * dt / 2;
+    p11 += Q_PER_S * dt;
+    const double nu = (dcUs - dtUs) * 1e-6 - d * dt; // Innovation: Messung − Vorhersage der Phase (s)
+    const double S = p00 + R_NTP;
+
+    // Ausrutscher: zu weit weg oder unplausibel → verwerfen; die erste Abweichung merken
+    const bool implausible = fabs(nu) > TSF_KF_MAX_PPM * 1e-6 * dt + 0.05;
+    if(fabs(nu) > TSF_KF_GATE * sqrt(S) || implausible) {
+        if(e.rej_n == 0) {
+            const int64_t mins = dtUs / 60000000LL;
+            const long ms = lround(nu * 1000.0);
+            e.rej_min = (uint16_t)(mins > 65535 ? 65535 : mins);
+            e.rej_ms = (int16_t)(ms > 32767 ? 32767 : ms < -32767 ? -32767 : ms);
+        }
+        if(++e.rej_n < TSF_KF_REJECT_RUN)
+            return TSF_KF_REJECTED;
+        // Dreimal in Folge: Was ist falsch? Gleich gebliebene Abweichung = Phase gesprungen, gewachsene = Gang falsch
+        const double t1 = e.rej_min * 60.0, nu1 = e.rej_ms / 1000.0;
+        const bool clipped = e.rej_ms == 32767 || e.rej_ms == -32767 || e.rej_min == 65535;
+        const double span = dt - t1;
+        const double noise = 6 * sqrt(2 * R_NTP);
+        if(!clipped && fabs(nu - nu1) < noise + 5e-6 * span) {
+            resetPhase(e, tsfUs, unixUs, p11);
+            return TSF_KF_PHASE_RESET;
+        }
+        double dNew = d, pd;
+        if(!clipped && span > 3600) {
+            dNew = d + (nu - nu1) / span;
+            pd = 1e-12 + (noise / span) * (noise / span);
+        } else {
+            pd = (TSF_KF_INIT_SD_PPM * 1e-6) * (TSF_KF_INIT_SD_PPM * 1e-6);
+        }
+        if(fabs(dNew) > TSF_KF_MAX_PPM * 1e-6) {
+            dNew = 0;
+            pd = (TSF_KF_INIT_SD_PPM * 1e-6) * (TSF_KF_INIT_SD_PPM * 1e-6);
+        }
+        setDrift(e, dNew);
+        resetPhase(e, tsfUs, unixUs, pd);
+        return TSF_KF_DRIFT_RESET;
+    }
+    e.rej_n = 0;
+
+    // Gangänderung: CUSUM der normierten Innovationen in beide Richtungen
+    uint8_t flags = TSF_KF_UPDATED;
+    const double u = nu / sqrt(S);
+    double gp = e.cusum_p / 10.0 + u - TSF_KF_CUSUM_K, gn = e.cusum_n / 10.0 - u - TSF_KF_CUSUM_K;
+    gp = gp > 0 ? gp : 0;
+    gn = gn > 0 ? gn : 0;
+    if(gp > TSF_KF_CUSUM_H || gn > TSF_KF_CUSUM_H) {
+        p11 += (TSF_KF_OPEN_PPM * 1e-6) * (TSF_KF_OPEN_PPM * 1e-6); // Gang wieder offen: schnell nachführen
+        gp = gn = 0;
+        flags |= TSF_KF_CHANGE;
+    }
+    e.cusum_p = (uint8_t)lround(gp * 10 > 255 ? 255 : gp * 10);
+    e.cusum_n = (uint8_t)lround(gn * 10 > 255 ? 255 : gn * 10);
+
+    // Update: neue Phase als Bezug (Uhrzeit beim Zählerstand tsfUs), neuer Gang, neue Kovarianz
+    const double K0 = p00 / S, K1 = p01 / S;
+    const int64_t corrUs = (int64_t)llround((d * dt + K0 * nu) * 1e6); // Phase: Vorhersage + Anteil der Innovation
+    const uint64_t refUnix = (uint64_t)((int64_t)tsfUnixUs(e) + dcUs - corrUs);
+    setDrift(e, d + K1 * nu);
+    const double n00 = (1 - K0) * p00, n01 = (1 - K0) * p01, n11 = p11 - K1 * p01;
+    setP(e, n00, n01, n11 > 1e-24 ? n11 : 1e-24);
+    tsfSetRef(e, tsfUs, refUnix);
+    if(nis)
+        *nis = (float)(nu * nu / S);
+    return flags;
+}
+
+void tsfRebase(TsfEntry& e, uint64_t tsfUs, uint64_t unixUs, uint32_t sdUs, bool forgetDrift) {
+    double p00, p01, p11;
+    getP(e, p00, p01, p11);
+    tsfSetRef(e, tsfUs, unixUs);
+    const double sp = sdUs * 1e-6 > TSF_KF_SIGMA_S ? sdUs * 1e-6 : TSF_KF_SIGMA_S;
+    if(forgetDrift) {
+        setDrift(e, 0);
+        p11 = (TSF_KF_INIT_SD_PPM * 1e-6) * (TSF_KF_INIT_SD_PPM * 1e-6);
+    }
+    setP(e, sp * sp, 0, p11);
+    clearChecks(e);
+}
+
+uint32_t tsfReachS(const TsfEntry& e, double nisScale) {
+    if(!tsfDriftKnown(e))
+        return 0;
+    double p00, p01, p11;
+    getP(e, p00, p01, p11);
+    const double k = nisScale > 1 ? nisScale : 1;
+    const double lim = (TSF_REACH_ERR_S / 2) * (TSF_REACH_ERR_S / 2); // 2 σ = Grenze
+    auto var = [&](double T) { return k * (p00 + 2 * T * p01 + T * T * p11) + Q_PER_S * T * T * T / 3; };
+    double lo = 0, hi = 3.15e8; // höchstens ~10 Jahre
+    if(var(hi) < lim)
+        return (uint32_t)hi;
+    if(var(lo) >= lim)
+        return 1;
+    for(int i = 0; i < 60; i++) {
+        const double mid = (lo + hi) / 2;
+        (var(mid) < lim ? lo : hi) = mid;
+    }
+    return (uint32_t)lo;
 }
 
 bool tsfSameRouter(uint64_t tsfA, int64_t monoA, uint64_t tsfB, int64_t monoB) {
@@ -133,7 +244,7 @@ bool tsfSameRouter(uint64_t tsfA, int64_t monoA, uint64_t tsfB, int64_t monoB) {
 static bool keepFirst(const TsfEntry& a, const TsfEntry& b) {
     if(a.gen != b.gen)
         return a.gen < b.gen;
-    const bool da = a.drift != TSF_DRIFT16_UNKNOWN, db = b.drift != TSF_DRIFT16_UNKNOWN;
+    const bool da = tsfDriftKnown(a), db = tsfDriftKnown(b);
     if(da != db)
         return da;
     return a.rssi >= b.rssi;
@@ -213,31 +324,4 @@ uint8_t tsfFallbackChannels(const TsfEntry* entries, uint8_t count, uint8_t firs
             out[n++] = ch;
     }
     return n;
-}
-
-uint8_t tsfCheckError(int32_t* offUs, uint32_t* spanS, uint8_t n, uint32_t* errMs, uint32_t* spanOut) {
-    if(n == 0 || n > MAX_TSF_ENTRIES)
-        return 0;
-    int32_t sorted[MAX_TSF_ENTRIES];
-    memcpy(sorted, offUs, n * sizeof(int32_t));
-    std::sort(sorted, sorted + n);
-    const int64_t first = sorted[n / 2];
-    // Ausreißer wie im Fallback aussortieren (Router mit springendem Zähler): offUs/spanS zusammenschieben
-    uint8_t k = 0;
-    for(uint8_t i = 0; i < n; i++) {
-        const int64_t d = (int64_t)offUs[i] - first;
-        if(d > TSF_CHECK_OUTLIER_US || d < -TSF_CHECK_OUTLIER_US)
-            continue;
-        offUs[k] = offUs[i];
-        spanS[k] = spanS[i];
-        k++;
-    }
-    if(k < 3)
-        return k;
-    std::sort(offUs, offUs + k);
-    std::sort(spanS, spanS + k);
-    const int32_t med = offUs[k / 2];
-    *errMs = (uint32_t)((med < 0 ? -(int64_t)med : (int64_t)med) / 1000);
-    *spanOut = spanS[k / 2];
-    return k;
 }

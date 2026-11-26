@@ -1,6 +1,7 @@
 // Host-Tests der reinen Rechenlogik (lib/lamp_logic): nächste Weckzeit, Deep-Sleep-Dauer, TSF-Gang, Ereignis-Ringpuffer,
 // Anmeldung im Heimnetz.
 // Ausführen: ./test/native/run.sh (baut mit g++ und startet die Tests; Exit-Code 1 bei Fehlern).
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -247,13 +248,13 @@ static TsfEntry tsfEntry(uint64_t tsf, uint64_t unixUs) {
 
 static void tsf_entry_is_compact() {
     CHECK_EQ(sizeof(TsfEntry), 32u);
+    CHECK_EQ(sizeof(TsfCheck), 8u);
     TsfEntry e = tsfEntry(1, 2);
     CHECK_EQ(e.channel, 6);
-    CHECK_EQ(tsfDriftPpb(e), TSF_DRIFT_UNKNOWN);
-    tsfSetDriftPpb(e, -13684); // auf 10 ppb gerundet
-    CHECK_EQ(tsfDriftPpb(e), -13680);
-    tsfSetDriftPpb(e, 200000); // Grenze der Plausibilität passt noch hinein
-    CHECK_EQ(tsfDriftPpb(e), 200000);
+    CHECK_EQ(tsfDriftPpb(e), TSF_DRIFT_UNKNOWN); // neu: Gang unbekannt (Unsicherheit 100 ppm)
+    CHECK(!tsfDriftKnown(e));
+    CHECK(tsfDriftSdPpb(e) > 99000 && tsfDriftSdPpb(e) < 101000);
+    CHECK_EQ(tsfReachS(e, 1.0), 0u);
     TsfEntry g;
     tsfInitEntry(g, TSF_BSSID, 1, 2, -60, 1, 40); // Generation hat 4 Bit
     CHECK_EQ(g.gen, TSF_GEN_MAX);
@@ -280,61 +281,163 @@ static void tsf_estimate_without_and_with_drift() {
     // ohne Gang: Zählerdifferenz = Zeitdifferenz
     CHECK_EQ(tsfEstimateUnixUs(e, T0 + 3600000000ULL) - U0, 3600000000LL);
     // Router-Zähler 10 ppm zu schnell: nach 1 h Zähler 36 ms mehr → echte Zeit 36 ms weniger
-    tsfSetDriftPpb(e, 10000);
+    e.drift_cppb = 1000000; // 10 ppm in 0,01 ppb
     CHECK_EQ(tsfEstimateUnixUs(e, T0 + 3600000000ULL) - U0, 3600000000LL - 36000);
 }
 
-static void tsf_drift_measured_after_two_hours() {
-    const uint64_t T0 = 5000000000ULL, U0 = 1795000000ULL * 1000000ULL;
-    TsfEntry old = tsfEntry(T0, U0);
-    // 3 h später, Zähler 20 ppm zu schnell
-    const uint64_t span = 3ULL * 3600 * 1000000;
-    TsfEntry neu = tsfEntry(T0 + span + span / 50000, U0 + span);
-    int64_t measured = 0;
-    uint64_t spanUs = 0;
-    CHECK(tsfUpdateDrift(old, neu, &measured, &spanUs));
-    CHECK_EQ(measured, 20000);
-    CHECK_EQ(tsfDriftPpb(neu), 20000);
-    CHECK_EQ(tsfHistPpb(neu, 0), 20000);
-    CHECK_EQ(spanUs, span);
-    uint64_t rt, ru; // neuer Messpunkt = der neue Bezug selbst
-    CHECK(tsfRatePoint(neu, &rt, &ru));
-    CHECK_EQ(rt, neu.tsf_us);
-    CHECK_EQ(ru, tsfUnixUs(neu));
+// --- Kalman-Filter (Szenarien wie test/sim/tsf_gang_sim.py) ---
+
+// Router-Zähler mit Gang ppm (ab stepAt Tagen + stepPpm), ab jumpAt Tagen um jumpUs versetzt, ab restartAt neu
+struct KfWorld {
+    double ppm = -12.0;
+    double stepAt = -1, stepPpm = 0;
+    double jumpAt = -1;
+    int64_t jumpUs = 0;
+    double restartAt = -1;
+    uint64_t c0 = 5000000000000ULL; // läuft seit ~58 Tagen
+    uint64_t u0 = 1795000000ULL * 1000000ULL;
+    uint64_t counter(double t) const {
+        const double day = 86400.0;
+        double c = t * (1 + ppm * 1e-6);
+        if(stepAt >= 0 && t > stepAt * day)
+            c += (t - stepAt * day) * stepPpm * 1e-6;
+        int64_t us = (int64_t)llround(c * 1e6);
+        if(jumpAt >= 0 && t > jumpAt * day)
+            us += jumpUs;
+        if(restartAt >= 0 && t > restartAt * day) // neu gestartet: Zähler ab 0, gleicher Quarz (gleicher Gang)
+            return (uint64_t)llround((t - restartAt * day) * (1 + ppm * 1e-6) * 1e6);
+        return c0 + (uint64_t)us;
+    }
+};
+
+// Reproduzierbares Normalrauschen (eigener Zufallsgenerator, unabhängig von der Plattform)
+static uint64_t g_kfRng = 88172645463325252ULL;
+static double kfGauss() {
+    auto next = [] {
+        g_kfRng ^= g_kfRng << 13;
+        g_kfRng ^= g_kfRng >> 7;
+        g_kfRng ^= g_kfRng << 17;
+        return ((g_kfRng >> 11) + 0.5) / 9007199254740992.0;
+    };
+    const double a = next(), b = next();
+    return sqrt(-2 * log(a)) * cos(6.283185307179586 * b);
 }
 
-static void tsf_drift_too_short_keeps_old_point() {
-    const uint64_t T0 = 5000000000ULL, U0 = 1795000000ULL * 1000000ULL;
-    TsfEntry old = tsfEntry(T0, U0);
-    // nur 1 h (+ 0,5 ms), Zähler 20 ppm zu schnell
-    const uint64_t s1 = 3600000501ULL; // ungerade µs: Rundung auf 2 µs
-    TsfEntry neu = tsfEntry(T0 + s1 + s1 / 50000, U0 + s1);
-    CHECK(!tsfUpdateDrift(old, neu, nullptr, nullptr));
-    CHECK_EQ(tsfDriftPpb(neu), TSF_DRIFT_UNKNOWN);
-    uint64_t rt, ru; // alter Messpunkt bleibt für eine längere Messung: Zähler exakt, Zeit auf 2 µs genau
-    CHECK(tsfRatePoint(neu, &rt, &ru));
-    CHECK_EQ(rt, T0);
-    CHECK(ru >= U0 && ru - U0 < TSF_RATE_UNIT_US);
-    // weitere 2 h später: gemessen über die ganzen 3 h ab dem alten Messpunkt
-    const uint64_t s2 = 3ULL * 3600 * 1000000;
-    TsfEntry later = tsfEntry(T0 + s2 + s2 / 50000, U0 + s2);
-    int64_t measured = 0;
-    CHECK(tsfUpdateDrift(neu, later, &measured, nullptr));
-    CHECK(measured >= 19999 && measured <= 20001);
+// Ein Abgleich zur echten Zeit t (s) mit NTP-Fehler errS (+ 3 ms Rauschen)
+static uint8_t kfFeed(TsfEntry& e, const KfWorld& w, double t, double errS = 0) {
+    const double ntp = t + errS + 0.003 * kfGauss();
+    return tsfKalmanStep(e, w.counter(t), w.u0 + (uint64_t)llround(ntp * 1e6), nullptr);
 }
 
-static void tsf_drift_implausible_or_restart_rejected() {
-    const uint64_t T0 = 5000000000ULL, U0 = 1795000000ULL * 1000000ULL;
-    const uint64_t span = 3ULL * 3600 * 1000000;
-    TsfEntry old = tsfEntry(T0, U0);
-    TsfEntry fast = tsfEntry(T0 + span + span / 1000, U0 + span); // 1000 ppm → unplausibel
-    CHECK(!tsfUpdateDrift(old, fast, nullptr, nullptr));
-    TsfEntry restarted = tsfEntry(1000, U0 + span); // Zähler kleiner → Router neu gestartet
-    CHECK(!tsfUpdateDrift(old, restarted, nullptr, nullptr));
-    TsfEntry rebased = old; // kein Messpunkt (nach Neu-Basieren) → keine Messung
-    tsfClearRate(rebased);
-    TsfEntry neu = tsfEntry(T0 + span + span / 50000, U0 + span);
-    CHECK(!tsfUpdateDrift(rebased, neu, nullptr, nullptr));
+// Neuer Eintrag zur Zeit 0 und Abgleiche alle 5 h bis zum Tag days; zählt die Ergebnisse
+static TsfEntry kfRun(const KfWorld& w, double days, int* counts = nullptr, double glitchAt = -1, double glitchS = 0) {
+    g_kfRng = 88172645463325252ULL;
+    TsfEntry e;
+    tsfInitEntry(e, TSF_BSSID, w.counter(0), w.u0, -60, 6, 0);
+    for(double t = 5 * 3600.0; t <= days * 86400.0; t += 5 * 3600.0) {
+        const uint8_t r = kfFeed(e, w, t, (glitchAt >= 0 && fabs(t - glitchAt) < 1) ? glitchS : 0);
+        if(counts) {
+            counts[r & 0x0f]++;
+            if(r & TSF_KF_CHANGE)
+                counts[5]++;
+        }
+    }
+    return e;
+}
+
+static double driftPpm(const TsfEntry& e) {
+    return e.drift_cppb * 1e-5; // 0,01 ppb → ppm
+}
+
+// Stabiler Gang: Schätzung wird mit der Zeit sehr genau, Reichweite lang, keine Fehlalarme
+static void tsf_kf_stable_converges() {
+    KfWorld w;
+    int n[6] = {};
+    const TsfEntry e = kfRun(w, 20, n);
+    CHECK(fabs(driftPpm(e) - (-12.0)) < 0.02);
+    CHECK(tsfDriftKnown(e));
+    std::printf("    Gang %.4f ppm ± %u ppb, Reichweite %u Tage\n", driftPpm(e), tsfDriftSdPpb(e),
+                tsfReachS(e, 1.0) / 86400);
+    CHECK(tsfDriftSdPpb(e) < 60);
+    CHECK(tsfReachS(e, 1.0) > 60u * 86400);
+    CHECK_EQ(n[TSF_KF_REJECTED] + n[TSF_KF_PHASE_RESET] + n[TSF_KF_DRIFT_RESET], 0);
+    // Uhrzeit aus dem Bezug: 7 Tage später auf wenige ms genau
+    const double t = 27 * 86400.0;
+    const int64_t err = (int64_t)tsfEstimateUnixUs(e, w.counter(t)) - (int64_t)(w.u0 + (uint64_t)(t * 1e6));
+    CHECK(err > -30000 && err < 30000);
+}
+
+// Einzelner Ausrutscher (800 ms) wird verworfen und ändert den Gang nicht
+static void tsf_kf_rejects_glitch() {
+    KfWorld w;
+    TsfEntry e = kfRun(w, 10);
+    const int32_t before = e.drift_cppb;
+    CHECK_EQ(kfFeed(e, w, 10.2 * 86400, 0.8), TSF_KF_REJECTED);
+    CHECK_EQ(e.drift_cppb, before);
+    CHECK_EQ(kfFeed(e, w, 10.4 * 86400) & 0x0f, TSF_KF_UPDATED);
+    CHECK_EQ(e.rej_n, 0);
+    // unplausibel (1000 ppm über 5 h = 18 s) wird ebenso verworfen
+    CHECK_EQ(kfFeed(e, w, 10.6 * 86400, 18.0), TSF_KF_REJECTED);
+}
+
+// Ausrutscher ganz am Anfang (der zweite Abgleich): Der falsche Start-Gang wird erkannt und korrigiert
+static void tsf_kf_glitch_at_start_heals() {
+    KfWorld w;
+    int n[6] = {};
+    const TsfEntry e = kfRun(w, 12, n, 5 * 3600.0, 0.75);
+    CHECK(n[TSF_KF_DRIFT_RESET] >= 1);
+    CHECK(fabs(driftPpm(e) - (-12.0)) < 0.1);
+}
+
+// Zählersprung (+300 ms, Router stellt TSF nach): dreimal verworfen, dann Phase neu — der Gang bleibt.
+// (Sprünge im Bereich der NTP-Unschärfe, z. B. 50 ms, gleicht der Filter dagegen sanft aus.)
+static void tsf_kf_phase_jump_keeps_drift() {
+    KfWorld w;
+    w.jumpAt = 10.1;
+    w.jumpUs = 300000;
+    int n[6] = {};
+    const TsfEntry e = kfRun(w, 14, n);
+    CHECK_EQ(n[TSF_KF_PHASE_RESET], 1);
+    CHECK_EQ(n[TSF_KF_DRIFT_RESET], 0);
+    CHECK(fabs(driftPpm(e) - (-12.0)) < 0.05);
+}
+
+// Gang ändert sich um +0,5 ppm (Heizung an): CUSUM erkennt es, der Filter zieht nach
+static void tsf_kf_detects_drift_change() {
+    KfWorld w;
+    w.stepAt = 10;
+    w.stepPpm = 0.5;
+    int n[6] = {};
+    const TsfEntry e = kfRun(w, 14, n);
+    CHECK(n[5] >= 1); // Änderung erkannt
+    CHECK(fabs(driftPpm(e) - (-11.5)) < 0.15);
+}
+
+// Router-Neustart (Zähler kleiner): Phase neu, Gang bleibt (gleicher Quarz)
+static void tsf_kf_restart_keeps_drift() {
+    KfWorld w;
+    TsfEntry e = kfRun(w, 10);
+    const int32_t before = e.drift_cppb;
+    w.restartAt = 10.1;
+    CHECK_EQ(kfFeed(e, w, 10.2 * 86400), TSF_KF_RESTART);
+    CHECK_EQ(e.drift_cppb, before);
+    CHECK(tsfDriftKnown(e));
+    // Zwei Abgleiche kurz hintereinander (z. B. von Hand) richten keinen Schaden an
+    CHECK_EQ(kfFeed(e, w, 10.4 * 86400) & 0x0f, TSF_KF_UPDATED);
+    CHECK_EQ(kfFeed(e, w, 10.4 * 86400 + 10) & 0x0f, TSF_KF_UPDATED);
+    CHECK(fabs(driftPpm(e) - (-12.0)) < 0.05);
+}
+
+// Neu basieren im Fallback: Gang bleibt, außer bei einem Ausreißer
+static void tsf_kf_rebase() {
+    KfWorld w;
+    TsfEntry e = kfRun(w, 10);
+    const int32_t before = e.drift_cppb;
+    tsfRebase(e, w.counter(11 * 86400.0), w.u0 + (uint64_t)(11 * 86400.0 * 1e6), 50000, false);
+    CHECK_EQ(e.drift_cppb, before);
+    CHECK(tsfDriftKnown(e));
+    tsfRebase(e, w.counter(12 * 86400.0), w.u0 + (uint64_t)(12 * 86400.0 * 1e6), 50000, true);
+    CHECK(!tsfDriftKnown(e));
 }
 
 static void tsf_same_router_by_counter() {
@@ -387,25 +490,19 @@ static void tsf_fallback_channel_order() {
     CHECK_EQ(out[12], 13);
 }
 
-static void tsf_check_error_uses_median() {
-    // Ein Router mit springendem Zähler (16 s) bestimmt nicht das Ergebnis: Median der übrigen
-    int32_t off[5] = {40000, -20000, 16000000, 30000, 25000};
-    uint32_t span[5] = {24000, 24000, 24400, 18000, 24000};
-    uint32_t err = 0, sp = 0;
-    CHECK_EQ(tsfCheckError(off, span, 5, &err, &sp), 5); // 16 s liegt noch innerhalb von 30 s
-    CHECK_EQ(err, 30u);
-    CHECK_EQ(sp, 24000u);
-    // Weit daneben (> 30 s vom Median) fällt ganz heraus
-    int32_t off2[4] = {-50000, 31000000, -10000, -30000};
-    uint32_t span2[4] = {3600, 3600, 3600, 3600};
-    CHECK_EQ(tsfCheckError(off2, span2, 4, &err, &sp), 3);
-    CHECK_EQ(err, 30u);
-    // Zu wenige Router: kein Ergebnis
-    int32_t off3[2] = {1000, 2000};
-    uint32_t span3[2] = {10, 10};
-    err = 7;
-    CHECK_EQ(tsfCheckError(off3, span3, 2, &err, &sp), 2);
-    CHECK_EQ(err, 7u);
+// Haupt- und Gastnetz mit gleicher Kennung, aber getrennten Zählern: Der Eintrag gehört zu dem WLAN, dessen
+// Zähler zum gespeicherten Bezug passt (Bezug + vergangene Zeit), nicht zum zuerst gehörten
+static void tsf_counter_mismatch_picks_same_clock() {
+    const uint64_t DAY = 86400ULL * 1000000ULL, HOUR = 3600ULL * 1000000ULL;
+    const uint64_t U0 = 1795000000ULL * 1000000ULL;
+    TsfEntry e = tsfEntry(5 * DAY, U0);              // Hauptnetz: läuft seit 5 Tagen
+    const uint64_t now = U0 + 2 * HOUR;               // Snapshot 2 h später
+    const uint64_t mainTsf = 5 * DAY + 2 * HOUR + 40; // gleiche Uhr, 40 µs Gang
+    const uint64_t guestTsf = 1 * HOUR;               // Gastnetz: eigener Zähler, seit 1 h
+    CHECK_EQ(tsfCounterMismatchUs(e, mainTsf, now), 40u);
+    CHECK(tsfCounterMismatchUs(e, guestTsf, now) > 4 * DAY);
+    // Router neu gestartet: beide Zähler klein, der Abstand bleibt trotzdem definiert (kein Überlauf)
+    CHECK(tsfCounterMismatchUs(e, 10, now) > 5 * DAY);
 }
 
 // --- Ereignis-Ringpuffer ---
@@ -579,14 +676,18 @@ int main() {
     RUN(tsf_entry_is_compact);
     RUN(tsf_ref_rounding_keeps_exact_time);
     RUN(tsf_estimate_without_and_with_drift);
-    RUN(tsf_drift_measured_after_two_hours);
-    RUN(tsf_drift_too_short_keeps_old_point);
-    RUN(tsf_drift_implausible_or_restart_rejected);
+    RUN(tsf_kf_stable_converges);
+    RUN(tsf_kf_rejects_glitch);
+    RUN(tsf_kf_glitch_at_start_heals);
+    RUN(tsf_kf_phase_jump_keeps_drift);
+    RUN(tsf_kf_detects_drift_change);
+    RUN(tsf_kf_restart_keeps_drift);
+    RUN(tsf_kf_rebase);
     RUN(tsf_same_router_by_counter);
     RUN(tsf_remove_stored_duplicates);
     RUN(tsf_beacon_channel_from_ds_element);
     RUN(tsf_fallback_channel_order);
-    RUN(tsf_check_error_uses_median);
+    RUN(tsf_counter_mismatch_picks_same_clock);
     RUN(ring_gap_is_counter_minutes);
     RUN(ring_overflow_keeps_newest);
     RUN(ring_time_jump_for_long_gap);

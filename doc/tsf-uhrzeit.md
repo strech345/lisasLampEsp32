@@ -28,12 +28,12 @@ Uhrzeit jetzt = Uhrzeit damals + (Zähler jetzt − Zähler damals)
 |---|---|
 | **Beacon-Erfassung** | Beacons mitschneiden (Promiscuous-Modus), je BSSID ein Zählerstand — nacheinander auf mehreren Kanälen, wenn die Lampe den Kanal wechseln darf (siehe 3.2) |
 | **Router** | ein Gerät mit einem TSF-Zähler. Sendet es mehrere WLANs (z. B. Gastnetz), laufen ihre Zähler mit demselben Quarz und zählen **einmal** (`tsfSameRouter()`: Zähler- und Empfangsabstand gleich bis auf 100 ms — die Zähler der WLANs eines Routers sind oft um einige ms versetzt, gemessen 3, 34 und 51 ms). Doppel in der gespeicherten Liste entfernt `tsfRemoveDuplicates()` schon beim Laden |
-| **Bezugspunkt** | pro Router gespeichert: Zählerstand + Uhrzeit zum selben Moment, Kanal, Gang (`TsfEntry`, 32 Byte, bis 24 Router, im Flash). „AP“ meint in dieser Datei immer einen Router |
+| **Bezugspunkt** | pro Router gespeichert: Zählerstand + Uhrzeit zum selben Moment, Kanal, Gang samt Unsicherheit (`TsfEntry`, 32 Byte, bis 24 Router, im Flash). „AP“ meint in dieser Datei immer einen Router |
 | **Snapshot** | Beacon-Erfassung direkt nach einem **erfolgreichen** NTP-Abgleich → neue Bezugspunkte aus echter Zeit |
 | **Fallback** | Beacon-Erfassung nach einem **gescheiterten** NTP-Versuch → Uhrzeit aus den Bezugspunkten berechnen |
 | **Generation** | Herkunft eines Bezugspunkts: **0** = Uhrzeit aus NTP; **n** = aus einer TSF-Berechnung (neu basiert), höchstens eine Stufe über den dabei verwendeten Bezügen. Nur zur Information |
 | **Gang (Drift)** | wie viel schneller (+) oder langsamer (−) der Zähler eines APs gegenüber echter Zeit läuft, in ppm (Millionstel). Quarze von APs liegen typisch bei ±5…±25 ppm |
-| **Messpunkt** | ein NTP-genauer Bezugspunkt, ab dem der Gang des APs gemessen wird |
+| **Gang-Filter** | Kalman-Filter je Router: schätzt aus allen NTP-Snapshots Phase (Zählerstand − Uhrzeit) und Gang samt Unsicherheit, verwirft Ausrutscher, erkennt Zählersprünge und Gangänderungen (4.1, [plan-gangmessung.md](plan-gangmessung.md)) |
 | **Gangkorrektur** | bekannte Gangabweichung aus der Zählerdifferenz herausrechnen |
 | **Neu basieren** | einem AP einen neuen Bezugspunkt geben, wenn der alte unbrauchbar ist (Neustart, Ausreißer) |
 
@@ -46,9 +46,9 @@ Bei **jedem** Versuch, die Uhr per NTP zu stellen (automatisch nach dem Sync-Int
 
 ```
 NTP-Versuch über das Heimnetz
- ├─ Erfolg ──► Snapshot:  1. Genauigkeitstest (TSF gegen NTP)
- │                        2. Gang messen (falls Messpunkt ≥ 2 h alt)
- │                        3. Bezugspunkte erneuern (Generation 0)
+ ├─ Erfolg ──► Snapshot:  1. je bekanntem Router ein Schritt des Gang-Filters
+ │                           (Prüfungen, gefilterter Bezug, Generation 0)
+ │                        2. neue Router aufnehmen, Reichweite zusammenfassen
  │                        → danach Heimnetz aus
  └─ Fehlschlag ──► Fallback: Uhrzeit aus den Bezugspunkten berechnen,
    (Router nicht           neu gestartete APs / Ausreißer neu basieren
@@ -100,7 +100,7 @@ Beispiel mit Sync-Intervall 10 h (Standard: 5 h, höchstens 12 h):
 ```
 08:00  wach, NTP ok
        ├─ Uhr stimmt
-       ├─ Snapshot: jeder gehörte AP → Bezug Gen. 0, Gang unbekannt, Messpunkt 08:00
+       ├─ Snapshot: jeder gehörte AP → Bezug Gen. 0, Gang unbekannt (±100 ppm)
        └─ Heimnetz aus → Deep Sleep bis 18:00
 
 08:00–18:00  Schlaf
@@ -112,17 +112,16 @@ Beispiel mit Sync-Intervall 10 h (Standard: 5 h, höchstens 12 h):
        │
        ├─ NTP ok
        │    ├─ Uhr stimmt wieder (Protokoll „NTP sync: drift …“ zeigt die Schlaf-Drift)
-       │    ├─ Snapshot: Genauigkeitstest (ohne Gang nach 10 h ≈ ±0,2–0,9 s)
-       │    │            Gang messen (Messpunkt 08:00, 10 h ≥ 2 h) → ab jetzt mit Gangkorrektur
-       │    │            Bezüge neu: Gen. 0, Messpunkt 18:00
+       │    ├─ Snapshot: Gang-Filter je AP: Gang jetzt auf ≈ ±0,4 ppm bekannt → ab jetzt mit Gangkorrektur
+       │    │            Bezüge neu (gefiltert), Gen. 0
        │    └─ Heimnetz aus → Deep Sleep (nächster Abgleich nach syncIntervalMin)
        │
        └─ NTP scheitert (1 min ohne Antwort oder Router nicht erreichbar)
             ├─ Fallback: 2 s Beacons, je AP Schätzung = Bezugszeit + Zählerdifferenz
             │    (noch ohne Gangkorrektur → je AP ≈ 0,2–0,9 s daneben)
             ├─ ≥ 3 brauchbare APs → Median wird die Uhrzeit: < 1 s statt ≈ 9 min daneben
-            │    neu gestartete APs / Ausreißer → Bezug Gen. 1, Messpunkt ungültig
-            │    alle anderen: Bezug und Messpunkt (08:00) bleiben → Gang beim nächsten NTP-Erfolg
+            │    neu gestartete APs / Ausreißer → Bezug Gen. 1 (Gang bleibt bzw. bei Ausreißern vergessen)
+            │    alle anderen: Bezug bleibt → der Filter lernt beim nächsten NTP-Erfolg weiter
             ├─ < 3 APs → Uhr bleibt wie sie ist (RC-Drift bleibt drin)
             └─ Heimnetz aus → Deep Sleep (nächster Versuch nach syncRetryMin)
 ```
@@ -145,32 +144,34 @@ Zuerst werden die gehörten BSSIDs zu **Routern** zusammengefasst (gleicher Zäh
 Router bleibt der gespeicherte Eintrag (dessen BSSID); weitere gespeicherte Einträge desselben Routers werden
 entfernt. Für jeden gehörten Router, in dieser Reihenfolge:
 
-1. **Genauigkeitstest** — nur für schon gespeicherte APs mit Generation 0 und ohne Neustart:
-   `Abweichung = berechnete TSF-Zeit − NTP-Zeit`. Ausgewertet wie im Fallback: Ausreißer (> 30 s vom
-   Median) fallen weg, Ergebnis ist der **Median** der übrigen — so weit hätte die TSF-Uhrzeit
-   danebengelegen —, dazu das mittlere Alter der Bezüge und die Zahl der APs (mindestens 3, sonst bleibt der
-   vorige Test stehen). Ein einzelner Router mit springendem Zähler verdirbt den Wert so nicht
-   (`tsfCheckError()`).
-2. **Gang messen** — liegt der Messpunkt (der NTP-Snapshot, ab dem gemessen wird) mindestens 2 h echte
-   Zeit zurück und hat der Router seitdem nicht neu gestartet. Deep Sleep oder Stromausfall dazwischen
-   stören nicht: Beide Endpunkte sind NTP-Zeiten, der Messpunkt liegt im Flash.
+1. **Gang-Filter** (`tsfKalmanStep()`, Verfahren und Begründung in [plan-gangmessung.md](plan-gangmessung.md),
+   Simulation `test/sim/tsf_gang_sim.py`). Messung: `z = Zählerstand − NTP-Zeit` beim Empfang des Beacons.
+   Zustand je Router: Phase φ (steckt im Bezug), Gang d und ihre Unsicherheiten (Kovarianz P).
    ```
-   Gang = (Zählerlauf seit Messpunkt − echte Zeit seit Messpunkt) / echte Zeit seit Messpunkt
-   neuer Gang = Mittel aus bisherigem und gemessenem Gang (beim ersten Mal: der gemessene)
+   Vorhersage   φ ← φ + d·Δt,  P wächst um das Prozessrauschen (Gang darf sich um 0,04 ppm/√Tag ändern)
+   Innovation   ν = z − φ,     S = P₀₀ + σ²   (σ = 10 ms angenommene NTP-Unschärfe)
+   Update       φ ← φ + K₀·ν,  d ← d + K₁·ν,  K = P·[1,0]ᵀ / S
    ```
-   Werte über ±200 ppm sind unplausibel und werden verworfen. Unter 2 h wird nicht gemessen, weil
-   NTP selbst um einige ms schwankt (5 ms auf 30 min wären schon ±3 ppm Messfehler).
-
-   **Messpunkt** = der NTP-Snapshot, ab dem gemessen wird (`rate_tsf_us`/`rate_unix_us`):
-   - Snapshot **< 2 h** nach dem Messpunkt → keine Messung, der **alte Messpunkt bleibt stehen**. Häufige
-     Snapshots (z. B. „Uhr jetzt synchronisieren“) schaden also nicht; gemessen wird beim ersten Snapshot
-     ≥ 2 h danach.
-   - Snapshot **≥ 2 h** danach → Messung, dieser Snapshot wird der neue Messpunkt.
-   - Fallbacks verschieben den Messpunkt nicht (Messungen über einen Internet-Ausfall hinweg gehen also).
-   - Neu von vorn: Nach Neu-Basieren im Fallback (Zeit nur aus TSF) ist der Messpunkt ungültig, der
-     nächste Snapshot setzt einen neuen. Hat der AP neu gestartet oder war der Wert unplausibel, wird der
-     aktuelle Snapshot zum neuen Messpunkt. Gemessen wird jeweils frühestens 2 h später.
-3. **Bezugspunkt erneuern** — Zählerstand + NTP-Zeit, Generation 0. Unbekannte APs kommen dazu; ist
+   Je länger die Lampe NTP hat, desto kleiner die Unsicherheit des Gangs — der Filter merkt sich alle
+   Snapshots, nicht nur die letzten zwei. Prüfungen in dieser Reihenfolge:
+   - **Neustart:** Zähler kleiner als im Bezug → Phase neu, Gang bleibt (gleicher Quarz).
+   - **Ausrutscher:** `|ν| > 6·√S` oder mehr als 200 ppm (+ 50 ms) → Messung verworfen, Zustand bleibt. Ein
+     einzelner falscher NTP-Wert verdirbt den Gang also nicht mehr.
+   - **Dreimal in Folge verworfen:** Ist die Abweichung gleich geblieben (Zählersprung, dauerhaft falsche
+     Zeitquelle), wird nur die Phase neu gesetzt; ist sie mit der Zeit gewachsen, war der **Gang** falsch (z. B.
+     aus einem Ausrutscher ganz am Anfang) → neu aus dem Anstieg, Unsicherheit wieder offen.
+   - **Gangänderung (CUSUM):** Weichen die Innovationen dauerhaft in eine Richtung ab (Summe von `ν/√S − 0,25`
+     über 3), hat sich der Gang geändert (Heizung, Jahreszeit) → Unsicherheit um 0,5 ppm öffnen, der Filter
+     zieht in wenigen Abgleichen nach.
+   Der Bezug wird mit der **gefilterten** Phase gespeichert (nicht mit dem einzelnen NTP-Wert). Schnelle
+   Abgleiche hintereinander („Uhr jetzt synchronisieren“) schaden nicht: Sie bringen wenig neue Information
+   und werden entsprechend schwach gewichtet. Ein Gang gilt als **bekannt**, sobald seine Unsicherheit unter
+   5 ppm liegt — nach dem zweiten Snapshot (bei 5 h Abstand ≈ ±0,8 ppm, danach mit jedem Snapshot weniger).
+2. **Zusammenfassung** (`summarizeSnapshot()`): Ehrlichkeit des Modells = geglättetes Mittel von `ν²/S` (≈ 1:
+   die Annahmen stimmen; darüber wird die Unsicherheit entsprechend hochskaliert) und **Reichweite** = Median
+   über die Router mit bekanntem Gang, wann deren vorhergesagte Unsicherheit (2 σ, mit Prozessrauschen) 15 s
+   erreicht (`tsfReachS()`). Mindestens 3 Router, sonst bleibt die vorige Zusammenfassung.
+3. **Neue Router aufnehmen** — Zählerstand + NTP-Zeit, Generation 0, Gang unbekannt. Ist
    die Liste voll (24), verdrängen sie den schwächsten Eintrag (Signalstärke + Laufzeit des Routers, ein
    bekannter Gang zählt mehr als jede Laufzeit). Verdrängt werden nur Einträge, die diesmal **nicht gehört**
    wurden, obwohl auf ihrem Kanal gelauscht wurde: gerade bezogene Router und Router auf nicht abgehörten
@@ -195,11 +196,11 @@ entfernt. Für jeden gehörten Router, in dieser Reihenfolge:
 3. **Ausreißer** aussortieren: Schätzungen, die mehr als 30 s vom Median **aller** Schätzungen abliegen.
 4. Bleiben mindestens 3 übrig, wird ihr **Median** die neue Uhrzeit. Angezeigt wird die größte
    Abweichung einer verwendeten Schätzung von diesem Median.
-5. **Neu basieren** mit der gerade berechneten Uhrzeit:
-   - neu gestartete APs: Generation = höchste verwendete + 1, **Gang bleibt** (gleicher Quarz),
-     Messpunkt ungültig;
+5. **Neu basieren** mit der gerade berechneten Uhrzeit (`tsfRebase()`, Unsicherheit der Phase = größte
+   Abweichung der verwendeten Schätzungen):
+   - neu gestartete APs: Generation = höchste verwendete + 1, **Gang bleibt** (gleicher Quarz);
    - Ausreißer: ebenso, aber **Gang verworfen** (womöglich ein anderes Gerät, z. B. Router getauscht).
-   Alle anderen Bezüge bleiben unverändert.
+   Alle anderen Bezüge bleiben unverändert. Ohne NTP lernt der Filter nichts — es gibt keine echte Zeit.
 
 ---
 
@@ -219,39 +220,29 @@ Zur Einordnung: **1 ppm über 1 h = 3,6 ms**. +12 ppm über 5 h ergibt also 12 �
 
 ### Schritt 1 — Mo 08:00, NTP erfolgreich → erster Snapshot
 
-Die Liste ist leer. Alle fünf APs bekommen einen Bezugspunkt (Generation 0), Messpunkt = jetzt,
-Gang noch **unbekannt**. Kein Genauigkeitstest (nichts zum Vergleichen).
+Die Liste ist leer. Alle fünf APs bekommen einen Bezugspunkt (Generation 0), Gang noch **unbekannt**
+(Unsicherheit ±100 ppm).
 
-| AP | Generation | Gang | Messpunkt |
-|---|---|---|---|
-| A–E | 0 | unbekannt | Mo 08:00 |
+| AP | Generation | Gang |
+|---|---|---|
+| A–E | 0 | unbekannt |
 
-### Schritt 2 — Mo 13:00, NTP erfolgreich → Snapshot mit Gangmessung
+### Schritt 2 — Mo 13:00, NTP erfolgreich → Snapshot, erster Filterschritt
 
-**1. Genauigkeitstest** (Bezüge 5 h alt, ohne Gangkorrektur, weil der Gang noch unbekannt ist):
+Ohne Gangkorrektur läge die TSF-Zeit nach 5 h so daneben: A +216 ms, B −144, C +54, D +360, E −270 ms.
 
-| AP | TSF-Zeit liegt daneben |
-|---|---|
-| A | +216 ms |
-| B | −144 ms |
-| C | +54 ms |
-| D | +360 ms |
-| E | −270 ms |
+**Gang-Filter:** Bei unbekanntem Gang ist die vorhergesagte Phase sehr unsicher, die Messung zählt also voll.
+Beispiel A: Zähler lief 5 h + 216 ms, also 216 ms / 18 000 s = **+12 ppm**; Unsicherheit aus zweimal 10 ms
+NTP-Unschärfe über 5 h ≈ **±0,8 ppm**. Ebenso B −8, C +3, D +20, E −15. Keine Prüfung schlägt an (bei
+unbekanntem Gang ist alles bis 200 ppm plausibel). Bezüge neu: gefiltert, Generation 0, Zeit 13:00.
 
-→ Median der fünf: **+54 ms nach 5 h** (5 APs) — so weit hätte der Fallback danebengelegen.
-
-**2. Gang messen:** Die Messpunkte sind 5 h alt (≥ 2 h). Beispiel A: Zähler lief 5 h + 216 ms, also
-216 ms / 18 000 s = **+12 ppm**. Ebenso B −8, C +3, D +20, E −15.
-
-**3. Bezüge erneuern:** alle Generation 0 mit Zeit 13:00, Messpunkt 13:00.
-
-| AP | Generation | Gang | Messpunkt |
-|---|---|---|---|
-| A | 0 | +12 ppm | Mo 13:00 |
-| B | 0 | −8 ppm | Mo 13:00 |
-| C | 0 | +3 ppm | Mo 13:00 |
-| D | 0 | +20 ppm | Mo 13:00 |
-| E | 0 | −15 ppm | Mo 13:00 |
+| AP | Generation | Gang |
+|---|---|---|
+| A | 0 | +12 ± 0,8 ppm |
+| B | 0 | −8 ± 0,8 ppm |
+| C | 0 | +3 ± 0,8 ppm |
+| D | 0 | +20 ± 0,8 ppm |
+| E | 0 | −15 ± 0,8 ppm |
 
 ### Schritt 3 — Mo 18:00, Internet weg → NTP scheitert → erster Fallback
 
@@ -277,11 +268,11 @@ Schätzungen (5 h seit dem Bezug, Gangkorrektur angewendet), angegeben als Fehle
   Anzeige: „Letzte Berechnung: ✓ 3 APs mit NTP-Bezug, max. Abweichung ±9 ms“.
 - **Neu basieren** mit dieser Uhrzeit (18:00):
 
-| AP | Generation | Gang | Messpunkt | Grund |
-|---|---|---|---|---|
-| A, B, D | 0 (unverändert) | wie bisher | Mo 13:00 | verwendet, Bezug bleibt |
-| C | **1** | +3 ppm (bleibt) | ungültig | Neustart, gleicher Quarz |
-| E | **1** | **unbekannt** | ungültig | Ausreißer, evtl. anderes Gerät |
+| AP | Generation | Gang | Grund |
+|---|---|---|---|
+| A, B, D | 0 (unverändert) | wie bisher | verwendet, Bezug bleibt |
+| C | **1** | +3 ppm (bleibt) | Neustart, gleicher Quarz |
+| E | **1** | **unbekannt** | Ausreißer, evtl. anderes Gerät |
 
 Ohne Gangkorrektur hätte A hier +216 ms, D +360 ms geliefert — der Median läge bei +216 ms daneben.
 
@@ -315,22 +306,28 @@ größte Abweichung ±1 156 ms.
 
 ### Schritt 5 — Di 12:00, Internet wieder da → Snapshot
 
-1. **Genauigkeitstest** (nur Generation 0: A, B, D; Bezüge 23 h alt, mit Gangkorrektur):
-   A +33 ms, B −25 ms, D −41 ms → Median **−25 ms nach 23 h** (3 APs)
-2. **Gang nachmessen** (Messpunkt Mo 13:00, 23 h ≥ 2 h): A misst +12,4 → neu (12 + 12,4)/2 = **+12,2**;
-   B −8,3 → **−8,15**; D +19,5 → **+19,75**. C und E haben keinen gültigen Messpunkt → Gang bleibt
-   (C +3, E unbekannt), Messpunkt startet jetzt.
-3. **Bezüge erneuern:** alle fünf wieder Generation 0, Zeit 12:00.
+Gang-Filter je AP (Vorhersage ab dem jeweiligen Bezug, dann Update):
 
-| AP | Generation | Gang | Messpunkt |
-|---|---|---|---|
-| A | 0 | +12,2 ppm | Di 12:00 |
-| B | 0 | −8,15 ppm | Di 12:00 |
-| C | 0 | +3 ppm | Di 12:00 |
-| D | 0 | +19,75 ppm | Di 12:00 |
-| E | 0 | unbekannt | Di 12:00 — wird beim nächsten Snapshot (≥ 2 h) gemessen |
+- **A, B, D** (Bezug Mo 13:00, 23 h): Die Vorhersage mit dem bisherigen Gang liegt A +33 ms, B −25 ms,
+  D −41 ms daneben — gut innerhalb von 6·√S, also eingerechnet. Der Gang rückt Richtung der Wahrheit
+  (A → ≈ +12,4, B → ≈ −8,3, D → ≈ +19,5 ppm), die Unsicherheit sinkt auf ≈ ±0,2 ppm (zwei Abschnitte,
+  insgesamt 28 h).
+- **C** (neu basiert Mo 18:00, Gen. 1): Phase aus dem Fallback mit dessen Unsicherheit, Gang +3 ppm bleibt
+  Startwert; die Messung über 18 h korrigiert beides.
+- **E** (Gang unbekannt): wie in Schritt 2 — erste Gangmessung über 18 h, ≈ −0,4 ± 0,2 ppm.
+- **Zusammenfassung:** Ehrlichkeit des Modells und Reichweite neu (Median der Router mit bekanntem Gang).
 
-Damit ist alles wieder auf NTP verankert; eine neue Ausfallphase beginnt mit frischen Bezügen.
+| AP | Generation | Gang |
+|---|---|---|
+| A | 0 | ≈ +12,4 ± 0,2 ppm |
+| B | 0 | ≈ −8,3 ± 0,2 ppm |
+| C | 0 | ≈ +3,2 ± 0,2 ppm |
+| D | 0 | ≈ +19,5 ± 0,2 ppm |
+| E | 0 | ≈ −0,4 ± 0,2 ppm |
+
+Damit ist alles wieder auf NTP verankert; der Filter hat aus der Ausfallphase sogar gelernt (längere
+Strecke = genauerer Gang). Hätte einer der Router in der Zwischenzeit einen Zählersprung gehabt, wären
+seine Messungen verworfen und nach drei Snapshots nur die Phase neu gesetzt worden.
 
 ---
 
@@ -339,7 +336,8 @@ Damit ist alles wieder auf NTP verankert; eine neue Ausfallphase beginnt mit fri
 | Fehlerquelle | Größe | Wird sie größer, je öfter TSF rechnet? |
 |---|---|---|
 | Gang der AP-Quarze (ohne Korrektur) | 5–25 ppm → 0,4–2 s pro Tag | nein, wächst nur mit der Zeit seit dem Bezug |
-| Restabweichung nach Gangkorrektur (Temperatur) | typisch < 1 ppm → < 90 ms pro Tag | nein, ebenso |
+| Restabweichung nach Gangkorrektur (NTP-Rauschen, Temperatur) | mit dem Gang-Filter nach Tagen < 0,05 ppm → < 5 ms pro Tag; Gangänderungen bis zur Erkennung mehr | nein, ebenso |
+| einzelner falscher NTP-Wert | bis Sekunden | — wird vom Gang-Filter verworfen |
 | Neu basierte Bezüge | Rechenfehler der Berechnung, die sie erzeugt hat | nein: jede Berechnung rechnet absolut, der Median dämpft |
 | Snapshot mit ungenauer Uhrzeit | beliebig | — ausgeschlossen (Snapshot nur direkt nach NTP) |
 
@@ -347,9 +345,9 @@ Damit ist alles wieder auf NTP verankert; eine neue Ausfallphase beginnt mit fri
 
 Für die Gangkorrektur spielt es **keine Rolle**, wie schnell oder langsam die eigene Uhr läuft:
 
-- **Gangmessung:** Beide Endpunkte sind NTP-Zeiten (jeder Snapshot folgt direkt auf einen
-  NTP-Abgleich). Was die eigene Uhr dazwischen tut — auch 1,5 % RC-Drift im Deep Sleep — geht nicht ein.
-  Gemessen wird deshalb auch über Deep Sleep und Stromausfall hinweg (Messpunkt liegt im Flash); ein
+- **Gang-Filter:** Jede Messung ist eine NTP-Zeit (jeder Snapshot folgt direkt auf einen NTP-Abgleich).
+  Was die eigene Uhr dazwischen tut — auch 1,5 % RC-Drift im Deep Sleep — geht nicht ein. Gelernt wird
+  deshalb auch über Deep Sleep und Stromausfall hinweg (der Filterzustand liegt im Flash); ein
   32-kHz-Quarz ändert daran nichts. Eine Messung **ohne** NTP gegen die eigene Uhr brächte nichts: Der
   Quarz der Lampe (±20 ppm und mehr, temperaturabhängig) ist nicht genauer als die der Router — gemessen
   würde nur der Unterschied beider Quarze.
@@ -361,11 +359,12 @@ Für die Gangkorrektur spielt es **keine Rolle**, wie schnell oder langsam die e
 
 ### 6.2 Simulation
 
-Eine Simulation (8 APs, 7 Tage ohne NTP, alle 5 h eine Berechnung, zufällige Neustarts) ergab ohne
-Gangkorrektur ≈ 2,6 s Fehler nach 7 Tagen, mit Gangkorrektur ≈ 1,1 s. Der Fehler wächst mit der Zeit
-seit dem letzten NTP, nicht mit der Zahl der Berechnungen. Die Rechenfunktionen `estimateUnixUs()` und
-`updateDrift()` wurden zusätzlich auf dem PC mit dem Original-Code getestet: ein AP mit +12 ppm wird nach
-5 h exakt als 12 000 ppb erkannt; 24 h später liegt die TSF-Zeit ohne Korrektur 1 036 ms, mit 0 ms daneben.
+`test/sim/tsf_gang_sim.py` vergleicht das frühere Verfahren (Gang in 2-h-Abschnitten, (alt + neu) / 2) mit dem
+Gang-Filter über 15 Szenarien (stabil, schlechtes NTP, Tag/Nacht, Gangsprung, Jahreszeit, Ausrutscher, falsche
+Zeitquelle, Zählersprung, Neustart, Internet-Ausfall, 120 Tage gemischt). Ergebnis (95 % der Fälle, 30 Tage
+ohne NTP): stabil 41 ms statt 526 ms, mit 3 % NTP-Ausrutschern 42 ms statt 44 s, 120 Tage gemischt 490 ms statt
+1,4 s; bei Gangänderungen gleich gut oder besser. Tabelle und Abwägungen: [plan-gangmessung.md](plan-gangmessung.md).
+Die Host-Tests (`test/native`) schicken dieselben Szenarien durch die C++-Funktion `tsfKalmanStep()`.
 
 ---
 
@@ -377,45 +376,61 @@ seit dem letzten NTP, nicht mit der Zahl der Berechnungen. Die Rechenfunktionen 
   nach einer Verbindung mit einem Router mit Länderangabe passt der Treiber sie an).
 - **Router-Zusammenfassung** über den Zähler: Starten zwei verschiedene Router auf 0,1 s genau gleichzeitig
   (z. B. nach einem Stromausfall), zählen sie als einer — dann fehlt nur ein Router in der Liste.
-- **Gang erst nach zwei Snapshots** mit mindestens 2 h Abstand bekannt; vorher rechnet sie ohne Korrektur.
+- **Gang erst nach zwei Snapshots** bekannt (Unsicherheit < 5 ppm); vorher rechnet sie ohne Korrektur. Danach
+  wird er mit jedem Snapshot genauer.
 - **Uhrzeit-Auflösung:** NTP selbst schwankt um einige ms; genauer als das kann auch TSF nicht werden.
-- **Liste im Flash** (NVS-Schlüssel `tsfData6`, 24 × 32 Byte): übersteht Neustarts, Deep Sleep und
-  Stromausfall. Bei Formatänderungen der Firmware beginnt sie neu (keine Migration; der alte Schlüssel
-  wird gelöscht). Kompakt gespeichert: Gang in 10 ppb (`int16`), Messpunkt als Abstand zum Bezug
-  (2-µs-Schritte + Zählerabweichung), Kanal und Generation (0–15) je 4 Bit, Zählerstand in 48 Bit
+- **Liste im Flash** (NVS-Schlüssel `tsfData7`, 24 × 32 Byte): übersteht Neustarts, Deep Sleep und
+  Stromausfall. Bei Formatänderungen der Firmware beginnt sie neu (keine Migration; die alten Schlüssel
+  werden gelöscht). Kompakt gespeichert: Gang in 0,01 ppb (`int32`), Unsicherheiten von Phase und Gang
+  logarithmisch in je 16 Bit, Korrelation 8 Bit, CUSUM-Summen, erste verworfene Abweichung (Minuten, ms),
+  Kanal und Generation (0–15) je 4 Bit, Zählerstand in 48 Bit
   (≈ 8,9 Jahre Router-Laufzeit; Router mit größerem Zähler nimmt die Erfassung nicht an), Uhrzeit in ms ab
   2020 in 40 Bit (bis 2054) — beim Speichern wird der Zählerstand um denselben Rundungsrest (< 1 ms)
   mitverschoben, das Paar bleibt also µs-genau —, vom Router nur die letzten 3 Bytes der BSSID (die ersten 3
   nennen den Hersteller; zwei Router mit gleichen letzten 3 Bytes in Reichweite sind sehr unwahrscheinlich,
-  ein Fehlgriff fiele als Ausreißer > 30 s heraus). Hinter den Einträgen steht im selben Wert das Ergebnis
-  des letzten Genauigkeitstests (12 Byte: Fehler, mittleres Alter, Anzahl Router; erkannt an der Länge), damit
-  die Eignung auch nach Deep Sleep oder Stromausfall bekannt bleibt. Die Zeit des letzten Snapshots wird
-  nicht gespeichert, sondern abgeleitet: der neueste NTP-Bezug (Generation 0) der Liste.
-- **Eignung ohne NTP** (Einstellungen, in der Zusammenfassung oben, eine Angabe für alle Router, dahinter der Genauigkeitstest umgerechnet pro Tag, z. B. „±181 ms/Tag“): hochgerechnet aus dem
-  Genauigkeitstest beim letzten Snapshot (`checkErrMs` = Median wie im Fallback, nach `checkSpanS` = mittleres
-  Alter der Bezüge), wie lange es dauert, bis die Uhr um 15 s danebenliegen kann. Erst ab 1 h mittlerem
-  Alter hochgerechnet, vorher steht „noch offen“ (bei kurzem NTP-Intervall bleibt es also offen). Grob und eher vorsichtig:
-  Die feste NTP-Unschärfe wird mit hochgerechnet. Router-Neustarts
-  begrenzen das nicht direkt (sie werden neu bezogen, solange genug andere weiterlaufen).
+  ein Fehlgriff fiele als Ausreißer > 30 s heraus). Mehrere WLANs **eines** Routers haben dagegen oft dieselben
+  letzten 3 Bytes (Gastnetz `2E:91:AB:BC:10:70` neben `2C:91:AB:BC:10:70`): Sie treffen beim Snapshot denselben
+  Eintrag, der nur einmal bezogen und nicht als Doppel gelöscht wird (bis 11/2026 flog er jedes Mal raus und
+  bekam so nie einen Gang). Meist teilen sich solche WLANs den Zähler (eine Uhr im Funkchip). Laufen sie doch
+  getrennt (z. B. Repeater mit ähnlichem Adressschema), nehmen Snapshot und Fallback den
+  Beacon, dessen Zähler zum gespeicherten Bezug passt (Bezug + vergangene Zeit, `tsfCounterMismatchUs`) —
+  sonst spränge der Eintrag je nach Empfangsreihenfolge zwischen zwei Uhren und bekäme nie einen Gang. Hinter den Einträgen steht im selben Wert die
+  Zusammenfassung des letzten Snapshots (8 Byte: Reichweite, Ehrlichkeit des Modells, Anzahl Router; erkannt an
+  der Länge), damit die Restgültigkeit auch nach Deep Sleep oder Stromausfall bekannt bleibt. Die Zeit des letzten Snapshots wird
+  nicht gespeichert, sondern abgeleitet: der neueste NTP-Bezug (Generation 0) der Liste. Sichern und
+  Einspielen über die serielle Befehlszeile: `tsf` gibt den Wert als Base64 aus, `tsf add`/`tsf load` spielt
+  ihn ein (`scripts/lampe-tsf backup|restore`, auch beim Werksreset nach den Hardware-Tests).
+- **Ohne NTP noch gültig** (Einstellungen, in der Zusammenfassung oben, eine Angabe für alle Router): die
+  Reichweite des letzten Snapshots (`reachS`, aus der Unsicherheit des Gang-Filters je Router, Median, 2 σ bis
+  15 s) abzüglich der Zeit seit dem letzten Snapshot (`lastSnapshotMs`), also die Restzeit ab jetzt. Beispiel:
+  2 Monate Reichweite, seit 3 Monaten kein NTP → „abgelaufen seit ~4 Wochen“. Mit NTP erneuert jeder Snapshot
+  die Bezüge, die Anzeige bleibt dann nahe der vollen Reichweite. „Noch offen“ steht, bis mindestens 3 Router
+  einen bekannten Gang haben (zweiter Snapshot). Rechnet das Modell zu optimistisch (Ehrlichkeitswert `nis`
+  über 100), wird die Reichweite entsprechend gekürzt. Router-Neustarts begrenzen sie nicht direkt (sie werden
+  neu bezogen, solange genug andere weiterlaufen).
 - **Springende Router-Zähler:** Normalerweise läuft der TSF-Zähler eines Routers frei (nur seine
-  Systemuhr gleicht er per NTP ab). Mesh-Repeater oder Treiber können ihn aber verstellen; dann wird der
-  Gang mal zu hoch, mal zu niedrig gemessen. Mittelwert und Median dämpfen das nur. Zur Beobachtung
-  speichert jeder Bezugspunkt seine **letzten 3 Gangmessungen** (`drift_hist`, im Flash) — sichtbar unter
-  Einstellungen → Synchronisation → TSF → „Gespeicherte Router“ (eine Zeile je Router: Kanal, Bezug NTP
-  oder Stufe n, Laufzeit des Routers beim Bezug, verwendeter Gang in ppm und pro Tag, die letzten drei Messungen). Springen die Werte eines APs,
-  wäre der nächste Schritt: Gang nur verwenden, wenn die letzten zwei Messungen bis auf ±2 ppm übereinstimmen.
+  Systemuhr gleicht er per NTP ab). Mesh-Repeater oder Treiber können ihn aber verstellen. Sprünge über das
+  NTP-Rauschen hinaus (≳ 60 ms) verwirft der Gang-Filter und setzt nach drei Snapshots die Phase neu; kleinere
+  gleicht er sanft aus. Sichtbar unter Einstellungen → Synchronisation → TSF → „Gespeicherte Router“ (eine Zeile
+  je Router: Kanal, Bezug NTP oder Stufe n, Laufzeit des Routers beim Bezug, Gang in ppm und pro Tag, seine
+  Unsicherheit) und im seriellen Log (7.1).
 
-## 7.1 Gangmessungen beobachten
+## 7.1 Gang-Filter beobachten
 
-Jede Gangmessung landet (a) im Bezugspunkt im Flash, (b) als Eintrag „TSF: Gang gemessen“ (ohne Werte) im
-Ereignisprotokoll und (c) mit allen Werten als Zeile im seriellen Log:
+Nach jedem Snapshot steht eine Zusammenfassung im seriellen Log (im Ereignisprotokoll ohne Werte als „TSF: Gang
+der Zugangspunkte aktualisiert“), Besonderheiten je Router zusätzlich als eigene Zeile:
 
 ```
-TSF: drift 3a:4f:c1 +12.40ppm 5h avg +12.20
-           └ BSSID   └ gemessen └ Dauer └ gemittelt (verwendet)
+TSF: kf 18 ok, 1 verworfen, 0 Sprung, 0 Gang neu, 0 Neustart, 0 Aenderung; nis 0.92, Reichweite 240 d (12 APs)
+TSF: kf 3a:4f:c1 verworfen (1.)        Ausrutscher: Messung nicht eingerechnet
+TSF: kf 3a:4f:c1 Zaehlersprung         dreimal verworfen, Abweichung gleich → Phase neu, Gang bleibt
+TSF: kf 3a:4f:c1 Gang neu -12.18ppm    dreimal verworfen, Abweichung gewachsen → Gang war falsch
+TSF: kf 3a:4f:c1 Neustart              Zähler kleiner → Phase neu, Gang bleibt
+TSF: kf 3a:4f:c1 Gangaenderung +0.31ppm  CUSUM: Gang hat sich geändert, Filter zieht nach
 ```
 
-Neustart eines APs: Verlauf bleibt (gleicher Quarz). Ausreißer: Verlauf wird geleert (womöglich anderes Gerät).
+`nis` um 1 heißt: Die Annahmen (NTP ±10 ms, Gang ändert sich um 0,04 ppm/√Tag) passen zu den echten Routern.
+Liegt er dauerhaft deutlich darüber, sollten die Konstanten in `tsf_math.h` angepasst werden.
 
 ---
 
@@ -426,13 +441,14 @@ Neustart eines APs: Verlauf bleibt (gleicher Quarz). Ausreißer: Verlauf wird ge
 | Erfassung starten/stoppen | `startCapture()`, `stopCapture()`, `beaconRxCallback()` |
 | Kanalplan, Kanalwechsel | `buildPlan()`, `tuneToPlan()`, `channelSwitchAllowed()`; Reihenfolge im Fallback `tsfFallbackChannels()` |
 | Router zusammenfassen | `groupByRouter()` → `tsfSameRouter()`; Kanal aus dem Beacon `tsfBeaconChannel()` |
-| Snapshot verarbeiten | `processSnapshot()` → `checkAgainstSystemTime()`, `updateDrift()` |
-| Fallback rechnen | `processFallback()` |
+| Snapshot verarbeiten | `processSnapshot()` → `kalmanStep()` → `tsfKalmanStep()` (Gang-Filter), `summarizeSnapshot()` → `tsfReachS()` |
+| Fallback rechnen | `processFallback()`, neu basieren mit `tsfRebase()` |
 | TSF-Zeit eines Bezugs mit Gangkorrektur | `tsfEstimateUnixUs()` (`lib/lamp_logic/tsf_math.cpp`, Host-Tests) |
 | Auslöser nach NTP-Erfolg / -Fehlschlag | `onNtpSynced()` / `requestTsfFallback()` (aus `wifi_controller.cpp`) |
 | Status für die Weboberfläche | `getTsfStatusJson()` → `/get_tsf_fallback` |
 
-Protokoll-Meldungen: „TSF: Genauigkeit N APs, max. ±X ms“ (Test), „TSF: Snapshot …“ (neue Bezüge),
-„TSF: Zeit gesetzt, N APs (NTP-Bezug | abgeleitet, Stufe n) max. ±X ms“ (Fallback), „TSF: zu wenige APs“,
-„TSF: Gang AP …xx:xx:xx gemessen … ppm über … h, verwendet … ppm“ (Gangmessung). Nur seriell:
+Protokoll-Meldungen: „TSF: Gang der Zugangspunkte aktualisiert“ (Zusammenfassung des Gang-Filters), „TSF:
+Messung eines Zugangspunkts verworfen oder Gang neu gesetzt“, „TSF: Snapshot …“ (neue Bezüge), „TSF: Zeit gesetzt,
+N APs (NTP-Bezug | abgeleitet, Stufe n) max. ±X ms“ (Fallback), „TSF: zu wenige APs“. Werte nur seriell (7.1);
+außerdem:
 „TSF: N Beacons, M Router auf K Kanaelen, D Doppel entfernt“ (Snapshot), „TSF: K Kanaele abgehoert“ (Fallback).
