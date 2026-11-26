@@ -93,6 +93,8 @@ scripts/lampe-cmd net                           # Kanal/Adresse von Hotspot und 
 scripts/lampe-cmd ap on                         # Hotspot ein (wie langer Druck)
 scripts/lampe-cmd tune; scripts/lampe-cmd tune? # WLAN-Optimierung starten, Ergebnis abholen
 scripts/lampe-cmd factory_reset                 # vollständiger Werksreset (ganze NVS-Partition, RTC-Daten)
+scripts/lampe-tsf backup [datei]                # TSF-Router (Liste, Gang, Reichweite) in Datei sichern
+scripts/lampe-tsf restore [datei]               # … und wieder einspielen (Standard: tsf-backup.b64)
 ```
 
 Jede Antwort ist eine Zeile `@<befehl> <JSON oder Text>` bzw. `@err <Text>`. Längere Antworten kommen in
@@ -162,6 +164,7 @@ rig test -f                     # beim ersten Fehler abbrechen
 | `test_api_system` | Name der Lampe, Party-Tage, Hotspot-Laufzeit und Abgleich-Intervalle mit Grenzen, maskiertes Passwort startet den Hotspot nicht neu, LED-Anzahl, Status-LED per Option aus (der Adapter misst: kein Blinken) und wieder an, unbekannte Option | wird wiederhergestellt |
 | `test_wecker` | Wecker für die nächste Minute per API → löst aus (Log, Push Zustand „Wecker“) → kurzer Druck stoppt ihn (~70 s) | wird wiederhergestellt |
 | `test_heimnetz` | Lampe im **Testnetz** des Adapters (Hotspot + Heimnetz auf einem Kanal); **NTP vom Adapter** stellt die Uhr (±2 s zum PC, Bezug `ntp`), eine um 10 min verstellte Uhr wird korrigiert (gemessene Abweichung +10 min); über die Heimnetz-Adresse: Seite offen, API 401, Login falsch/richtig, Token (auch falsch), `/get_net_info` mit `via: home`, `/events?token=`, Werkzeuge 409, 404; WLAN-Test der Lampe (richtig → ok, falsches Passwort, unbekanntes Netz); Testnetz kurz weg → Lampe verbindet neu; Schalter „Heimnetz mit dem Hotspot“ aus/ein; Hotspot aus → Heimnetz aus (~4 min) | Test-Config über die Befehlszeile, danach `restore` |
+| `test_tsf` | Liste mit bekannter Zusammenfassung (Reichweite, nis) per `tsf add`/`tsf load` einspielen, ausgelesen = eingespielt; nach dem Neustart nennt die Startmeldung dieselben Werte aus dem Flash (ohne Netz und NTP) | spielt die ursprüngliche Liste zurück |
 | `test_neustart` | Werte ändern, `POST /restart`, Hotspot neu öffnen: Werte erhalten, Neustartgrund `software`, Protokoll übersteht den Neustart, danach „Neustart: Software“ und „Start“ | Neustart; Werte werden wiederhergestellt |
 
 - **Am Ende des Testlaufs wird die Lampe einmal vollständig zurückgesetzt** (über die Befehlszeile
@@ -169,7 +172,11 @@ rig test -f                     # beim ersten Fehler abbrechen
   `secrets.h`) — auch wenn nur einzelne Tests laufen oder einer abbricht (`reset_lamp_at_exit()` in
   `lamp_rig.py`, angemeldet beim ersten Lampentest, ausgeführt per `atexit`). Dazwischen wird nicht
   zurückgesetzt, um den Flash der Lampe zu schonen; die Testklassen schreiben nur geänderte Werte zurück.
-  Szenen, Wecker, Einstellungen, TSF-Bezüge und Messwerte der eigenen Lampe sind nach einem Testlauf weg.
+  Szenen, Wecker, Einstellungen und Messwerte der eigenen Lampe sind nach einem Testlauf weg. Ausnahme: Die
+  TSF-Bezüge (gelernte Router mit Gang, Zusammenfassung) sichert `reset_lamp_at_exit()` **vor dem
+  ersten Test** per `tsf` und spielt sie nach dem Reset mit `tsf add`/`tsf load` wieder ein — neu lernen dauerte
+  Tage. Bewusst nicht der Stand vom Ende: Die Tests gleichen gegen den NTP-Server des Adapters ab, dessen Zeit
+  nicht die echte ist; daraus gemessene Gänge waren falsch (−110 statt −5 ppm).
   Gemessen bei der ganzen Suite: 1 Löschung und ≈ 35 Schreibvorgänge (vorher mit Reset nach jeder Datei: 9 und 85).
 - Schläft die Lampe, weckt die Basisklasse sie mit einem kurzen Druck (wird beim Aufwachen ignoriert).
 - **API-Tests** erben von `HotspotTest` ([`lamp_rig.py`](../test/hw/lamp_rig.py)): Hotspot bei Bedarf per

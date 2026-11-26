@@ -12,3 +12,5 @@ include/secrets.h
 platformio_override.ini
 rig.local.toml
 .DS_Store
+# TSF-Sicherung der Lampe (scripts/lampe-tsf)
+tsf-backup*.b64

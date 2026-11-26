@@ -53,20 +53,53 @@ def lamp_console(rig: Rig, line: str, timeout: float = 8.0) -> str:
     raise AssertionError(f"Lampe: keine Antwort auf {tag}")
 
 
-def factory_reset_lamp(rig: Rig) -> None:
+def tsf_backup(rig: Rig) -> str:
+    """TSF-Bezugspunkte der Lampe als Base64 (Befehlszeile "tsf"); "" = keine oder Lampe antwortet nicht."""
+    try:
+        data = lamp_console(rig, "tsf")
+    except (TimeoutError, AssertionError):
+        return ""
+    return data if re.fullmatch(r"[A-Za-z0-9+/=]+", data) else ""
+
+
+def tsf_restore(rig: Rig, data: str) -> None:
+    """Spielt eine Sicherung aus tsf_backup() ein: stückweise ("tsf add", eine Zeile ≤ 512 Zeichen), dann
+    "tsf load". Läuft gerade eine Beacon-Erfassung, wird kurz gewartet und nochmal versucht."""
+    lamp_console(rig, "tsf clear")
+    for i in range(0, len(data), 300):
+        lamp_console(rig, "tsf add " + data[i:i + 300])
+    for attempt in range(5):
+        try:
+            lamp_console(rig, "tsf load")
+            return
+        except AssertionError:
+            if attempt == 4:
+                raise
+            time.sleep(2)
+
+
+def wake_lamp(rig: Rig) -> None:
+    """Weckt die Lampe, falls sie schläft (UART im Deep Sleep taub): kurzer Druck, Start abwarten."""
+    try:
+        lamp_console(rig, "time", timeout=3)
+    except (TimeoutError, AssertionError):
+        seq = rig.mark("Lampe wecken")
+        rig.press("encoder_sw", 150)
+        rig.wait(r"Initialized nach", after=seq, timeout=20, src=["uart0"])
+        time.sleep(1.0)
+
+
+def factory_reset_lamp(rig: Rig, tsf: str = "") -> None:
     """Setzt die Lampe vollständig zurück (Befehlszeile factory_reset: ganze NVS-Partition, RTC-Daten, Neustart)
-    und wartet, bis sie fertig gestartet ist und der Abgleich mit dem Standard-Heimnetz vorbei ist."""
+    und wartet, bis sie fertig gestartet ist und der Abgleich mit dem Standard-Heimnetz vorbei ist.
+    tsf: Sicherung der TSF-Bezugspunkte (tsf_backup) von VOR den Tests, wird danach wieder eingespielt — nicht
+    die am Ende: Tests gleichen gegen den NTP-Server des Adapters ab, dessen Zeit nicht die echte ist; daraus
+    gemessene Gänge wären falsch (gesehen: −110 statt −5 ppm)."""
     try:
         rig.wifi_off()  # Adapter aus Hotspot/Testnetz, damit nichts an der alten Verbindung hängt
     except RigError:
         pass
-    try:
-        lamp_console(rig, "time", timeout=3)
-    except (TimeoutError, AssertionError):  # schläft (UART im Deep Sleep taub): kurz drücken weckt sie
-        seq = rig.mark("Lampe wecken für den Reset")
-        rig.press("encoder_sw", 150)
-        rig.wait(r"Initialized nach", after=seq, timeout=20, src=["uart0"])
-        time.sleep(1.0)
+    wake_lamp(rig)
     seq = rig.mark("Lampe vollständig zurücksetzen")
     lamp_console(rig, "factory_reset")
     rig.wait(r"Initialized nach", after=seq, timeout=30, src=["uart0"])
@@ -74,9 +107,12 @@ def factory_reset_lamp(rig: Rig) -> None:
         rig.wait(r"STA off|Deep sleep", after=seq, timeout=70, src=["uart0"])
     except TimeoutError:
         pass
+    if tsf:
+        tsf_restore(rig, tsf)
 
 
 _final_reset_registered = False
+_tsf_before = ""  # TSF-Sicherung vom Beginn des Testlaufs (vor dem ersten Test)
 
 
 def _final_reset() -> None:
@@ -87,8 +123,10 @@ def _final_reset() -> None:
             print("\nLampe NICHT zurückgesetzt: Test-Adapter nicht verbunden", file=sys.stderr)
             return
         rig.up()
-        factory_reset_lamp(rig)
-        print("\nLampe vollständig zurückgesetzt (factory_reset)", file=sys.stderr)
+        factory_reset_lamp(rig, _tsf_before)
+        print("\nLampe vollständig zurückgesetzt (factory_reset" +
+              (", TSF-Router vom Testbeginn eingespielt)" if _tsf_before else ", TSF-Router NICHT gesichert)"),
+              file=sys.stderr)
     except Exception as e:  # noqa: BLE001 — beim Programmende nur melden
         print(f"\nFEHLER: Lampe nicht zurückgesetzt: {e}", file=sys.stderr)
     finally:
@@ -96,12 +134,17 @@ def _final_reset() -> None:
         rig.close()
 
 
-def reset_lamp_at_exit() -> None:
+def reset_lamp_at_exit(rig: Rig) -> None:
     """Meldet einmal pro Testlauf den vollständigen Reset für das Ende an (nach allen Tests, auch wenn nur
     einzelne laufen oder einer abbricht). Dazwischen wird nicht zurückgesetzt — das spart Schreibvorgänge im
-    Flash der Lampe."""
-    global _final_reset_registered
+    Flash der Lampe. Vorher, noch vor dem ersten Test, werden die TSF-Bezugspunkte gesichert."""
+    global _final_reset_registered, _tsf_before
     if not _final_reset_registered:
+        try:
+            wake_lamp(rig)
+            _tsf_before = tsf_backup(rig)
+        except (TimeoutError, AssertionError, RigError):
+            _tsf_before = ""
         atexit.register(_final_reset)
         _final_reset_registered = True
 
@@ -121,7 +164,7 @@ class LampTest(unittest.TestCase):
             cls.rig.close()
             raise unittest.SkipTest("Test-Adapter nicht verbunden (rig status)")
         cls.rig.up()  # UART der Lampe öffnen, Status-LED und RDS-Strom überwachen
-        reset_lamp_at_exit()  # am Ende aller Tests: Lampe vollständig zurücksetzen
+        reset_lamp_at_exit(cls.rig)  # TSF jetzt sichern; am Ende aller Tests: Lampe vollständig zurücksetzen
 
     @classmethod
     def tearDownClass(cls):
