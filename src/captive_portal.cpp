@@ -141,7 +141,7 @@ void setUpWebserver(AsyncWebServer& server, const IPAddress& localIP, const std:
             // Handler bereits im Request‑Callback aufgerufen werden, sonst bekommt
             // der Client nie eine Antwort.
             server.on(
-                r.uri, r.method,
+                r.uri, static_cast<WebRequestMethod>(r.method),
                 // Request‑Callback – wird sofort ausgeführt, wenn kein Body kommt
                 [r](AsyncWebServerRequest* request) {
                     if(request->contentLength() == 0 && checkPostHeaders(request, r.open)) {
@@ -195,7 +195,7 @@ void setUpWebserver(AsyncWebServer& server, const IPAddress& localIP, const std:
                     }
                 });
         } else {
-            server.on(r.uri, r.method, [r](AsyncWebServerRequest* request) {
+            server.on(r.uri, static_cast<WebRequestMethod>(r.method), [r](AsyncWebServerRequest* request) {
                 if(!checkAccess(request, r.open))
                     return;
                 markActivity(request);

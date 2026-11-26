@@ -234,7 +234,7 @@ typedef void (*GenericStateUpdateCallback)(StateChangeType type, void* data);
 // Bilder, /login); alle anderen brauchen im Heimnetz ein Token (auth.h), über den Hotspot nie
 struct Route {
     const char* uri;
-    int method;
+    int method; // HTTP_GET / HTTP_POST (WebRequestMethod; captive_portal.cpp castet für server.on)
     void (*handler)(AsyncWebServerRequest*, const String&);
     bool open = false;
 };

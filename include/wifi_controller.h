@@ -2,6 +2,7 @@
 #define WIFI_CONTROLLER_H
 
 #include <ESPAsyncWebServer.h>
+#include <WiFi.h> // WiFiEvent_t, WiFiEventInfo_t (kommen seit ESPAsyncWebServer 3.12 nicht mehr über dessen Header)
 #include <functional>
 #include <vector>
 #include "types.h"

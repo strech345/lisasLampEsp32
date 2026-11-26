@@ -120,6 +120,18 @@ class WlanTest(LampTest):
         lines = self.rig.sse("/events", seconds=3)
         self.assertIn("event: hello", lines)
 
+    def test_5a_push_verbindung_oft_trennen(self):
+        """Push-Clients, die sich trennen, bringen die Lampe nicht zum Absturz (ESPAsyncWebServer 3.6.0 griff beim
+        Abmelden auf einen gelöschten Listeneintrag zu — Absturz im Messlauf über das Heimnetz, 26.11.2026)."""
+        self._ensure_joined()
+        seq = self.rig.mark("SSE oft öffnen und schließen")
+        for _ in range(10):
+            self.rig.sse_open("/events")
+            self.rig.sse_close()
+        crashes = [e.text for e in self.rig.log(seq, ["uart0"]) if "Guru Meditation" in e.text or "rst:0x" in e.text]
+        self.assertEqual(crashes, [], "Lampe ist abgestürzt")
+        self.assertEqual(self.rig.http("GET", "/ping")[0], 200)
+
 
     def test_6_einwahl_dauer(self):
         """Mehrfach neu einwählen: Einwahl höchstens JOIN_MAX_S, Weboberfläche danach höchstens
