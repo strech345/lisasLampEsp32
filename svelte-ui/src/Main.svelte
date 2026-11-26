@@ -1,6 +1,7 @@
 <!-- Hauptseite: Farbe, Gute-Nacht-/Wecker-Dauer und Alarmliste. -->
 <script>
-  import { onMount } from "svelte";
+  import { onMount, onDestroy } from "svelte";
+  import { getJson } from "./lib/api.js";
   import { online } from "./stores/connectionStore.js";
   import AlarmTable from "./components/AlarmTable.svelte";
   import LightSets from "./components/LightSets.svelte";
@@ -57,8 +58,39 @@
     if (value !== null) configStore.updateDuration("alarmDuration", value);
   }
 
+  // --- Heimnetz-Zugang nach dem langen Druck (GET /get_net_info, sta.home): Nur über den Hotspot geöffnet zeigt die
+  // Seite oben, ob die Lampe zusätzlich mit dem Heimnetz verbunden ist (dann mit Link auf ihre Heimnetz-Adresse)
+  // oder warum nicht. Solange die Lampe sucht bzw. sich anmeldet (höchstens ≈ 8 s) alle 1,5 s, sonst alle 10 s.
+  let net = null;
+  let netTimer = null;
+
+  async function loadNet() {
+    try {
+      net = await getJson("/get_net_info", { background: true });
+    } catch {
+      // Anzeige behält den letzten Stand
+    }
+    const busy = net && (net.sta.home === "searching" || net.sta.home === "connecting");
+    netTimer = setTimeout(loadNet, busy ? 1500 : 10000);
+  }
+
+  // Anmeldung abgelehnt: 15/202/204 = Schlüsselaustausch gescheitert (meist Passwort falsch), 2 = Anmeldung
+  // abgelaufen (oft schwaches Signal)
+  function homeReasonText(reason, _t) {
+    if ([15, 202, 204].includes(reason)) return _t("main.home.reasonPw");
+    if (reason === 2) return _t("main.home.reasonWeak");
+    return reason ? _t("main.home.reasonCode", { r: reason }) : "";
+  }
+
+  $: home = net && net.via === "hotspot" ? net.sta.home : "off";
+
   onMount(() => {
     configStore.load();
+    loadNet();
+  });
+
+  onDestroy(() => {
+    if (netTimer) clearTimeout(netTimer);
   });
 
   // Prop: Navigation zur Einstellungsseite
@@ -84,6 +116,20 @@
     <p class="muted" style="display: block;">
       {$t("main.welcome")}
     </p>
+
+    {#if home && home !== "off"}
+      <!-- Heimnetz-Zugang: nur über den Hotspot geöffnet (über das Heimnetz ist die Seite ja schon dort) -->
+      <p class="home-state home-{home}" role="status">
+        {#if home === "searching" || home === "connecting"}
+          {$t("main.home." + home)}
+        {:else if home === "connected"}
+          {$t("main.home.connected")} <a href={"http://" + net.sta.ip + "/"}>{net.sta.ip}</a>
+        {:else}
+          {$t("main.home." + home)}{#if home !== "not_found" && homeReasonText(net.sta.reason, $t)}&nbsp;({homeReasonText(net.sta.reason, $t)}){/if}
+          <small>{$t("main.home.retryHint")}</small>
+        {/if}
+      </p>
+    {/if}
 
     <MessageAlert />
 
@@ -133,6 +179,28 @@
 </main>
 
 <style>
+  /* Heimnetz-Zustand: grün verbunden, grau während Suche/Anmeldung, orange nur Hotspot */
+  .home-state {
+    margin: 0 0 var(--pico-spacing);
+    padding: 0.5rem 0.75rem;
+    border-radius: var(--pico-border-radius, 0.25rem);
+    border-left: 4px solid #888;
+    background: rgba(128, 128, 128, 0.12);
+  }
+  .home-state small {
+    display: block;
+    opacity: 0.8;
+  }
+  .home-connected {
+    border-left-color: #2e8b57;
+    background: rgba(46, 139, 87, 0.12);
+  }
+  .home-not_found,
+  .home-failed,
+  .home-lost {
+    border-left-color: #d9822b;
+    background: rgba(217, 130, 43, 0.12);
+  }
   /* Blaue Knöpfe bleiben in jedem Zustand gleich blau: kein dunkleres Blau bei Hover/Fokus/Klick
      (auf dem Handy bliebe das nach dem Antippen „hängen“). Fokusring nur bei Tastaturbedienung. */
   :global(.btn-blue:not(:disabled)),

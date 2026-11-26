@@ -98,7 +98,8 @@ export const mockFetch = (url, options) => {
         resolve({ ok: true, json: () => Promise.resolve({
           via: mockParam("home") ? "home" : "hotspot", loginRequired: true,
           ap: { on: true, ip: "4.3.2.1", ch: 6, bw: 40, bwDefault: 20 },
-          sta: { on: true, connected: true, ip: "192.168.178.42", ch: 6, bw: 20, bwDefault: 40 },
+          sta: { on: true, connected: true, ip: "192.168.178.42", ch: 6, bw: 20, bwDefault: 40,
+                 home: new URLSearchParams(window.location.search).get("homeState") || "connected", reason: 15 },
         }) });
       } else if (url.includes("/get_config")) {
         resolve({

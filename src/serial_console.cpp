@@ -66,6 +66,9 @@ static String netJson() {
     sta["ch"] = n.staCh;
     sta["bw"] = n.staBw;               // genutzte Bandbreite 20/40 (aktuell bzw. zuletzt, 0 = unbekannt)
     sta["bwDefault"] = n.staBwDefault; // „Standard“ des Treibers 20/40 (0 = noch nicht ermittelt)
+    // Heimnetz-Zugang der Sitzung: off | searching | connecting | connected | not_found | failed | lost
+    sta["home"] = homeStateName(n.home);
+    sta["reason"] = n.homeReason; // failed/lost: Trennungsgrund des WLAN-Treibers (0 = keiner)
     String out;
     serializeJson(doc, out);
     return out;
