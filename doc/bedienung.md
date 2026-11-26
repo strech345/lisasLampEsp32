@@ -59,6 +59,21 @@ Die Wirkung hängt vom aktuellen Zustand ab (Details: [zustaende.md](zustaende.m
   danach; das Gerät bleibt danach angemeldet, bis das Hotspot-Passwort geändert wird. Hotspot und Heimnetz
   senden dabei auf demselben Kanal (dem des Routers). Geht der Hotspot aus, trennt die Lampe auch das
   Heimnetz.
+  - Ablauf: Die Lampe sucht zuerst den Router (auf dem zuletzt bekannten Kanal, sonst einmal auf allen Kanälen,
+    zusammen höchstens etwa 2,5 s), startet dann den Hotspot auf dessen Kanal und meldet sich höchstens 5 s lang
+    an. Gemessen: Router da → Hotspot nach 0,4 s, Heimnetz nach 1,6 s; Router auf anderem Kanal → 2,6 s bzw. 3,7 s.
+  - Klappt das nicht (Router aus oder außer Reichweite, Passwort falsch, Verbindung bricht später ab), läuft bis
+    zum **nächsten langen Druck** nur der Hotspot. Die Lampe versucht es in der Zwischenzeit nicht erneut und
+    wechselt den Kanal des Hotspots nicht — er bleibt so ungestört erreichbar.
+  - Den Kanal des Routers lernt die Lampe bei jeder Verbindung neu (auch beim automatischen Zeitabgleich).
+  - Wird die Einstellung bei laufendem Hotspot eingeschaltet oder werden die Heimnetz-Daten gespeichert, verbindet
+    die Lampe sofort — aber nur, wenn der Router auf dem Kanal des Hotspots sendet; sonst beim nächsten langen Druck.
+  - Solange der Hotspot läuft, wartet der automatische Zeitabgleich ohne Heimnetz-Verbindung bis danach.
+  - **Anzeige in der Weboberfläche:** Über den Hotspot geöffnet zeigt die Hauptseite oben, wie es um das Heimnetz
+    steht: „Heimnetz wird gesucht …“ bzw. „Verbindung wird aufgebaut …“ (grau), „Heimnetz verbunden – die Lampe ist
+    auch erreichbar unter 192.168.…“ mit Link (grün) oder „Heimnetz nicht gefunden / Anmeldung gescheitert
+    (Passwort falsch?) / Verbindung verloren – nur Hotspot“ mit dem Hinweis auf den nächsten langen Druck
+    (orange). Die Seite fragt das während der Suche alle 1,5 s ab, danach alle 10 s (`/get_net_info`, `sta.home`).
 - Kurzer gelber Blitz als Bestätigung, danach läuft ein **blauer Komet** über die Pixel, bis sich ein
   Gerät verbindet (am Hotspot oder über das Heimnetz). Dann kehrt die Lampe in ihren vorherigen Zustand
   zurück (aus bleibt aus).

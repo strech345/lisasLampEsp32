@@ -18,7 +18,7 @@ _Stand: November 2026 · Code: `src/lamp_state.cpp`, Enum `LampState` in `includ
 | `LAMP_STATE_CELEBRATION` | 7 | Feier-Modus | Regenbogen, Helligkeit 7 |
 | `LAMP_STATE_SYS_ERROR` | 8 | Systemfehler: keine gültige Uhrzeit | ganze Lampe rot, Nutzer-Helligkeit |
 | `LAMP_STATE_SYS_WARNING` | 9 | Systemwarnung: Zeit veraltet | ganze Lampe gelb, Nutzer-Helligkeit |
-| `LAMP_STATE_AP_WAITING` | 10 | Hotspot an, noch kein Gerät verbunden | blauer Komet (läuft von vorn nach hinten, Schweif wird dunkler), Stufe 5 |
+| `LAMP_STATE_AP_WAITING` | 10 | Hotspot an (oder Lampe sucht nach dem langen Druck noch den Router), noch kein Gerät verbunden | blauer Komet (läuft von vorn nach hinten, Schweif wird dunkler), Stufe 5 |
 
 Kurze Hinweise nutzen die Nutzer-Helligkeit, bei ausgeschalteter Lampe Stufe 7 (damit sie sichtbar sind),
 und werden wie Systemwarnungen immer statisch angezeigt (ohne „Atmen“).
@@ -88,4 +88,5 @@ Timer-Wakeup für den Zeitabgleich) nicht erneut.
 
 Gedrückt halten + drehen wechselt in jedem Zustand das Szene (siehe [bedienung.md](bedienung.md)).
 Langer Druck (2 s, ohne Drehen) schaltet in jedem Zustand das WLAN mit Hotspot ein (kurzer gelber Hinweis, danach der
-blaue Komet bis sich ein Gerät verbindet). „Hotspot abbrechen“ lässt das Heimnetz verbunden.
+blaue Komet bis sich ein Gerät verbindet, am Hotspot oder über das Heimnetz). „Hotspot abbrechen“ schaltet auch den
+Heimnetz-Zugang aus; nur ein Zeitabgleich, der schon vor dem langen Druck lief, darf noch fertig werden.

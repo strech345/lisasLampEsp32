@@ -2,6 +2,21 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **Heimnetz mit dem Hotspot: Hotspot bleibt bei jedem Router-Zustand erreichbar:** Nach dem langen Druck sucht
+  die Lampe zuerst den Router (zuletzt bekannter Kanal, sonst einmal alle Kanäle), startet den Hotspot gleich auf
+  dessen Kanal und meldet sich höchstens 5 s gezielt an (Kanal + Router-Adresse, keine Wiederholungen der
+  Bibliothek). Scheitert das (Router aus, Passwort falsch, Verbindung weg), läuft bis zum nächsten langen Druck
+  nur der Hotspot, ohne neue Versuche und ohne Kanalwechsel. Vorher versuchte die Lampe es gestaffelt alle 1–10 min
+  erneut, jedes Mal mit mehreren Suchen auf allen Kanälen, und die TSF-Erfassung sprang danach über die Kanäle —
+  der Hotspot war dabei jeweils Sekunden lang kaum zu finden. Zeitabgleich und TSF-Erfassung warten jetzt bis zum
+  Ende der Sitzung; der Zeitabgleich beginnt seine Suche auf dem zuletzt bekannten Router-Kanal. Gemessen: Router
+  da → Hotspot 0,4 s, Heimnetz 1,6 s; anderer Kanal → 2,6 s / 3,7 s; falsches Passwort → aufgegeben nach 5,3 s.
+  Neue Ereignisse „Heimnetz nicht gefunden, nur Hotspot“ und „Anmeldung am Heimnetz gescheitert, nur Hotspot“.
+  Die Hauptseite zeigt über den Hotspot oben den Stand des Heimnetzes (sucht, verbunden mit Link auf die
+  Heimnetz-Adresse, oder nicht gefunden / Passwort falsch? / verloren — nur Hotspot); `/get_net_info` liefert dazu
+  `sta.home` und `sta.reason`.
+  Hardware-Tests: `test_sitzung`, jeder Test mit harter Zeitgrenze (30 s).
+
 - **TSF: Gang-Filter (Kalman) statt Messung in 2-h-Abschnitten:** Je Router werden Phase und Gang samt
   Unsicherheit aus allen NTP-Snapshots geschätzt; Ausrutscher (falscher NTP-Wert) werden verworfen, Zählersprünge
   und Gangänderungen erkannt, ein falscher Start-Gang korrigiert sich selbst. Simulation über 15 Szenarien

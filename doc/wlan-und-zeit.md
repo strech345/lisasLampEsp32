@@ -27,26 +27,51 @@ Start aus.
 Einstellbar unter **WLAN → Hotspot → Heimnetz mit dem Hotspot verbinden** (`homeWithHotspot`, **Standard aus** — dann verhält sich alles wie vor dem Heimnetz-Zugang: Hotspot allein,
 Oberfläche im Heimnetz gesperrt (403), ein laufender Abgleich trennt wie geplant;
 darunter der Hinweis auf den gemeinsamen Kanal). Ausschalten trennt ein bestehendes Heimnetz neben dem Hotspot
-sofort (`homeWithHotspotChanged()`, ein laufender Abgleich darf fertig werden); Einschalten verbindet sofort bei
-laufendem Hotspot von selbst (`homeRetryLoop()`).
+sofort (`homeWithHotspotChanged()`, ein laufender Abgleich darf fertig werden); Einschalten verbindet bei
+laufendem Hotspot sofort — nur auf dessen Kanal (`homeReconnectOnApChannel()`, Probe), sonst ab dem nächsten
+langen Druck.
 Ist es an, bleibt die Lampe mit dem Heimnetz verbunden, solange der Hotspot läuft. Die Weboberfläche ist dann auch unter
 ihrer Heimnetz-Adresse erreichbar (Einstellungen → WLAN zeigt sie unter dem SSID-Feld als Link). Geht der
 Hotspot aus (Laufzeit, „kein Gerät“, Drehknopf), geht das Heimnetz mit aus (`apOff()` →
-`dropStaAfterSync()`); nur ein Abgleich, der gerade läuft, darf noch fertig werden.
+`dropStaAfterSync()`); nur ein Abgleich, der schon vor dem langen Druck lief, darf noch fertig werden — der
+NTP-Versuch der Sitzung selbst endet mit ihr (`s_syncOfSession`).
+
+**Bediensitzung** (`s_session`, `homeLoop()`): Der lange Druck startet eine Sitzung, sie endet mit dem Hotspot.
+Alles, was früher am Hotspot hing (Heimnetz-Zugang, Anmeldung über das Heimnetz, Abschaltregeln, Komet), hängt
+an ihr; der Hotspot ist nur ein Teil davon (`s_sessionAp`, ein späterer Modus „nur Heimnetz“ ließe ihn weg).
+Ablauf mit Heimnetz-Zugang — der Hotspot startet erst, wenn der Kanal feststeht, und wechselt ihn danach nicht:
+
+1. **Probe** (`HOME_PROBE`): aktive Suche nur auf dem zuletzt bekannten Router-Kanal (`NetLast.staCh`, 150 ms).
+   Gefunden wird Heimnetz oder Ersatz-WLAN (stärkstes Signal).
+2. **Suche** (`HOME_SCAN`): nicht gefunden oder Kanal unbekannt → einmal alle Kanäle (120 ms je Kanal, ≈ 2,3 s).
+   Lässt sich die Suche nicht starten (Treiber noch „im Verbindungsaufbau“), wird sie bis 1 s lang neu versucht.
+3. **Hotspot** auf dem Kanal des gefundenen Routers, sonst auf dem beim Start gewählten Kanal (`s_wifiChannel`).
+4. **Anmeldung** (`HOME_CONNECT`) mit Kanal und Router-Adresse (BSSID), ohne Suche und ohne die Wiederholungen der
+   Arduino-Bibliothek (`setAutoReconnect(false)`), höchstens 5 s (`HOME_CONNECT_MS`). Lehnt der Router ab, wird
+   innerhalb dieser Zeit auf demselben Kanal neu versucht (schwaches Signal lehnt oft einmal ab), außer bei
+   Grund 201 (Router weg — dann suchte der Treiber auf allen Kanälen).
+5. Verbunden (`HOME_UP`): NTP über diese Verbindung (Zeitlimit `STA_SYNC_TIMEOUT_MS`).
+
+Scheitert ein Schritt oder geht die Verbindung später verloren, wird die Heimnetz-Schnittstelle abgeschaltet
+(`homeStop()`, Ereignisse „Heimnetz nicht gefunden / Anmeldung gescheitert / Heimnetz verloren, nur Hotspot“)
+und bis zum nächsten langen Druck **nicht** neu versucht — jeder Versuch hieße Suche, die den Hotspot-Kanal
+verlässt. Läuft beim langen Druck gerade ein Abgleich, übernimmt die Sitzung dessen Verbindung (verbunden) bzw.
+bricht seinen Verbindungsaufbau ab und sucht selbst. Während der Sitzung warten der automatische Zeitabgleich
+(`checkWifiStart()`, danach gleich nachgeholt, falls fällig) und die TSF-Erfassung (`wifiSessionActive()`,
+`tsfCancelCapture()` verwirft beim Start eine laufende) bis zu ihrem Ende; ein Abgleich von Hand ohne Heimnetz-
+Verbindung wird dann nicht ausgeführt. Gemessen (Test-ESP, `test/hw/test_sitzung.py`): Router da → Hotspot 0,4 s,
+Adresse 1,6 s; anderer Kanal → 2,6 s / 3,7 s; Router aus → Hotspot 2,6 s; falsches Passwort → aufgegeben nach 5,3 s.
 
 - **Abgleich nebenbei:** Jede Verbindung mit dem Heimnetz fragt NTP (`GOT_IP`). Beim Heimnetz-Zugang bleibt
-  die Verbindung danach bestehen; der TSF-Snapshot lauscht dann nur auf dem aktuellen Kanal. Antwortet NTP
-  nicht, zählt der Abgleich als gescheitert (TSF-Fallback), die Verbindung bleibt trotzdem.
+  die Verbindung danach bestehen; der TSF-Snapshot (bzw. nach gescheitertem NTP der TSF-Fallback) wartet bis
+  zum Ende der Sitzung und darf dann den Kanal wechseln (das Heimnetz wird dafür nur getrennt, danach
+  abgeschaltet). Antwortet NTP nicht, zählt der Abgleich als gescheitert, die Verbindung bleibt trotzdem.
 - **Verbindung weg oder Aufbau gescheitert:** Die Heimnetz-Schnittstelle wird ganz abgeschaltet (APSTA → AP),
   der Hotspot läuft allein weiter. Eingeschaltet, aber unverbunden störte sie die Anmeldung am Hotspot
   (gemessen 24.11.2026 mit unerreichbarem Heimnetz: 5 von 8 Einwahlen, ohne Schnittstelle 12 von 12).
-  `homeRetryLoop()` schaltet sie für jeden neuen Versuch wieder dazu, solange der Hotspot läuft:
-  nach einem Verlust nach 1 min, nach gescheiterten Versuchen in Folge nach 1, 2, 5, dann alle 10 min
-  (`HOME_RETRY_MIN`). Hängt ein Gerät am Hotspot oder hing es in den letzten 30 s (`HOME_IDLE_MS`, z. B. Handy
-  wählt sich gerade neu ein), gibt es keinen neuen Versuch — jeder sucht einige Sekunden
-  auf allen Kanälen, der Hotspot ist dann kaum erreichbar (auch direkt nach dem Hotspot-Start, solange das
-  Heimnetz unerreichbar ist). Ein Verlust nach erfolgreichem Abgleich zählt nicht als gescheiterter
-  Abgleich (Ereignis „Heimnetz verloren, neuer Versuch folgt“).
+  Neu versucht wird erst mit dem nächsten langen Druck (früher gestaffelt alle 1–10 min mit Suche auf allen
+  Kanälen — der Hotspot war dabei jedes Mal einige Sekunden kaum erreichbar). Ein Verlust zählt nicht als
+  gescheiterter Abgleich.
 - **Bedienung über das Heimnetz** zählt wie am Hotspot: echte Anfragen verlängern die Hotspot-Laufzeit
   (`noteWebActivity()`), jede Anfrage (auch Polling) gilt für die 1-min-Regel als Gerät (`noteHomeRequest()`)
   und beendet die Warte-Animation der Lampe.
@@ -58,27 +83,23 @@ Hotspot aus (Laufzeit, „kein Gerät“, Drehknopf), geht das Heimnetz mit aus 
 
 **Ein gemeinsamer Funkkanal:** Der ESP32-C3 hat nur ein Funkteil. Im APSTA-Modus laufen Hotspot und
 Heimnetz deshalb zwangsläufig auf **demselben Kanal** – den bestimmt der Router. Damit der Hotspot nicht
-beim Verbinden umziehen muss (Geräte am Hotspot verlören dabei kurz die Verbindung), startet er mit Heimnetz
-gleich auf dem zuletzt bekannten Kanal des Routers (`NetLast`, NVS `netLast1`). Liegt der Router auf einem
+umziehen muss (Geräte am Hotspot verlören dabei kurz die Verbindung), sucht die Sitzung den Router, bevor der
+Hotspot startet, und startet ihn gleich auf dessen Kanal (siehe Bediensitzung). Liegt der Router auf einem
 stark belegten Kanal, ist auch der Hotspot schlechter zu finden — die Oberfläche weist unter
-**WLAN → Hotspot** darauf hin. Ist der Kanal noch unbekannt, zieht der Hotspot beim Verbinden um (z. B. von
-dem beim Start gewählten Kanal 11 auf 6). Für Hardware-Tests heißt das: nach einem Neustart erst den
+**WLAN → Hotspot** darauf hin. Für Hardware-Tests heißt das: nach einem Neustart erst den
 Abgleich abwarten ([testrig.md](testrig.md), `wait_boot_done()`).
 
 Kanal und Adresse beider Netze liefert `/get_net_info` (aktuell, oder die zuletzt bekannten, wenn ein Netz
 aus ist); die Oberfläche zeigt sie unter Hotspot-Name bzw. Heimnetz-SSID.
 
 **Ein gemeinsamer Funkkanal:** Der ESP32-C3 hat nur ein Funkteil. Im APSTA-Modus laufen Hotspot und
-Heimnetz deshalb zwangsläufig auf **demselben Kanal** – den bestimmt der Router. Verbindet sich die Lampe
-mit dem Heimnetz, zieht der Hotspot auf dessen Kanal um (z. B. von dem beim Start gewählten Kanal 11 auf 6).
-Geräte am Hotspot verlieren dabei kurz die Verbindung (Beacon-Timeout) und müssen sich neu einwählen.
-Das passiert bei jedem Abgleich, auch direkt nach dem Start. Nach dem Abgleich bleibt der Hotspot auf dem
-neuen Kanal. Für Hardware-Tests heißt das: nach einem Neustart erst den Abgleich abwarten
-([testrig.md](testrig.md), `wait_boot_done()`).
+Heimnetz deshalb zwangsläufig auf **demselben Kanal** – den bestimmt der Router. Während einer Sitzung
+startet deshalb kein Zeitabgleich, der den Router erst suchen müsste (er wartet bis zum Ende der Sitzung).
 
 Nach dem Speichern der WLAN-Einstellungen startet nur der betroffene Modus neu (`web_commands.cpp`):
 geänderter Hotspot-Name/-Passwort → `restartAccessPoint()` (nur wenn er läuft); geänderte externe WLANs →
-`restartStaSync()` (neuer Abgleich mit den neuen Daten).
+`restartStaSync()` (neuer Abgleich mit den neuen Daten; während einer Sitzung nur auf dem Kanal ihres Hotspots,
+bzw. eine neue Suche, wenn der Hotspot noch nicht läuft).
 
 | Einstellung | Wert |
 |---|---|
@@ -159,11 +180,12 @@ Verbindung zum externen WLAN verloren
   ├─ bis zu 3 Wiederholungen (der WLAN-Stack verbindet selbst neu)
   ├─ danach: Fallback-WLAN, falls eingetragen
   ├─ sonst: syncFailed() → TSF-Fallback rechnet → Heimnetz aus
-  │         (Hotspot läuft: bleibt an, homeRetryLoop() versucht es nach 1 min erneut)
   └─ nächster Versuch nach syncRetryMin (checkWifiStart)
+  (Der Treiber beginnt jede Suche auf dem zuletzt bekannten Router-Kanal und findet ihn dort meist sofort.)
 
-Heimnetz-Zugang, Abgleich schon fertig (z. B. Router neu gestartet)
-  └─ sofort trennen, nach 1 min neu verbinden (homeRetryLoop), kein gescheiterter Abgleich
+Bediensitzung (Hotspot nach langem Druck)
+  └─ Heimnetz-Schnittstelle aus, bis zum nächsten langen Druck nur Hotspot — kein Neuverbinden, kein
+     gescheiterter Abgleich
 ```
 
 Jede Trennung steht im Ereignisprotokoll („Verbindung zum Heimnetz verloren“); den Grund des WLAN-Treibers

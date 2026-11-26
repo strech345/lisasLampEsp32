@@ -163,7 +163,8 @@ rig test -f                     # beim ersten Fehler abbrechen
 | `test_api_config` | Szene wechseln (Log + Push `lamp`), Szene am Drehknopf → Push `log` und Eintrag per `?since=lastSeq`, eigene Farbe (Log zeigt genau diese Farbe), 1…6 Szenen, Helligkeit nicht per API, Dauern/Geschwindigkeit (Push `config`), Wecker speichern, 13 ungültige Eingaben → 400 und unverändert | wird wiederhergestellt |
 | `test_api_system` | Name der Lampe, Party-Tage, Hotspot-Laufzeit und Abgleich-Intervalle mit Grenzen, maskiertes Passwort startet den Hotspot nicht neu, LED-Anzahl, Status-LED per Option aus (der Adapter misst: kein Blinken) und wieder an, unbekannte Option | wird wiederhergestellt |
 | `test_wecker` | Wecker für die nächste Minute per API → löst aus (Log, Push Zustand „Wecker“) → kurzer Druck stoppt ihn (~70 s) | wird wiederhergestellt |
-| `test_heimnetz` | Lampe im **Testnetz** des Adapters (Hotspot + Heimnetz auf einem Kanal); **NTP vom Adapter** stellt die Uhr (±2 s zum PC, Bezug `ntp`), eine um 10 min verstellte Uhr wird korrigiert (gemessene Abweichung +10 min); über die Heimnetz-Adresse: Seite offen, API 401, Login falsch/richtig, Token (auch falsch), `/get_net_info` mit `via: home`, `/events?token=`, Werkzeuge 409, 404; WLAN-Test der Lampe (richtig → ok, falsches Passwort, unbekanntes Netz); Testnetz kurz weg → Lampe verbindet neu; Schalter „Heimnetz mit dem Hotspot“ aus/ein; Hotspot aus → Heimnetz aus (~4 min) | Test-Config über die Befehlszeile, danach `restore` |
+| `test_heimnetz` | Lampe im **Testnetz** des Adapters (Hotspot + Heimnetz auf einem Kanal); **NTP vom Adapter** stellt die Uhr (±2 s zum PC, Bezug `ntp`), eine um 10 min verstellte Uhr wird korrigiert (gemessene Abweichung +10 min); über die Heimnetz-Adresse: Seite offen, API 401, Login falsch/richtig, Token (auch falsch), `/get_net_info` mit `via: home`, `/events?token=`, Werkzeuge 409, 404; WLAN-Test der Lampe (richtig → ok, falsches Passwort, unbekanntes Netz); Schalter „Heimnetz mit dem Hotspot“ aus/ein; Hotspot aus → Heimnetz aus | Test-Config über die Befehlszeile, danach `restore` |
+| `test_sitzung` | Langer Druck bei jedem Router-Zustand (Zeiten aus dem seriellen Log): Router da → Hotspot ≤ 5 s, Adresse ≤ 10 s, beide auf dem Kanal des Routers; Router auf anderem Kanal → Suche, Hotspot gleich auf dem neuen Kanal (nur ein `softAP`); Router aus → nur Hotspot, Einwahl klappt; falsches Passwort → aufgegeben nach ≤ 5 s Anmeldung, Einwahl klappt; Verbindung bricht ab → nur Hotspot. Danach jeweils 3 s: Kanal fest, kein neuer Versuch (≈ 1 min) | Test-Config wie `test_heimnetz` (ohne TSF-Erfassung), danach `restore` |
 | `test_tsf` | Liste mit bekannter Zusammenfassung (Reichweite, nis) per `tsf add`/`tsf load` einspielen, ausgelesen = eingespielt; nach dem Neustart nennt die Startmeldung dieselben Werte aus dem Flash (ohne Netz und NTP) | spielt die ursprüngliche Liste zurück |
 | `test_neustart` | Werte ändern, `POST /restart`, Hotspot neu öffnen: Werte erhalten, Neustartgrund `software`, Protokoll übersteht den Neustart, danach „Neustart: Software“ und „Start“ | Neustart; Werte werden wiederhergestellt |
 
@@ -193,8 +194,13 @@ rig test -f                     # beim ersten Fehler abbrechen
 - **Uhrzeit ohne Internet:** Ist die Uhr der Lampe nicht synchron, stellt `HotspotTest` sie vor der Einwahl
   per NTP über das Testnetz (`ensure_clock_synced()`: backup → Testnetz + NTP → `sync` → restore). So laufen
   auch die Uhr- und Wecker-Tests im Testaufbau, statt übersprungen zu werden.
-- Nach dem Hotspot-Start sucht die Lampe einige Sekunden das Heimnetz (alle Kanäle); eine Einwahl in den
-  Hotspot scheitert so lange. `wait_home_attempt()` wartet das ab (`HotspotTest.connect`, `test_wlan`).
+- Mit Heimnetz-Zugang sucht die Lampe nach dem langen Druck erst den Router (bis ≈ 2,5 s) und meldet sich dann
+  höchstens 5 s an; `wait_home_attempt()` wartet das ab (`HotspotTest.connect`, `test_wlan`).
+- **Zeitgrenze:** Jeder Test (setUp + Test + tearDown) bricht nach `LampTest.TEST_MAX_S` (30 s) mit
+  `TestTooSlow` ab, statt minutenlang zu warten (`time_limit()` in `lamp_rig.py`). Tests sollen Sekunden dauern;
+  braucht einer wirklich länger, setzt seine Klasse die Grenze ausdrücklich höher und begründet es
+  (`test_wecker`: 90 s, der Wecker löst erst zur nächsten Minute aus). Beim Entwickeln nur die betroffenen Tests
+  starten: `rig test test_sitzung.SitzungTest.test_04_falsches_passwort`.
 - Nach einem Neustart erst `wait_boot_done()`: Ein Druck während des Starts zählt als Aufweck-Druck und
   wird ignoriert, und der Uhrzeit-Abgleich übers Heimnetz verlegt den Hotspot auf dessen Kanal.
 - **Beobachtung:** Wird innerhalb von ~30 ms nach dem Trennen eines Geräts (Start der Hotspot-Animation)
