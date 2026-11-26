@@ -2,6 +2,20 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **Webserver-Bibliothek gewechselt, Absturz beim Trennen von Push-Clients behoben:** `mathieucarbou/ESPAsyncWebServer
+  3.6.0` griff beim Abmelden eines SSE-Clients auf einen gelöschten Listeneintrag zu und brachte die Lampe zum
+  Absturz — oft beim Messlauf über das Heimnetz (die offene Seite verbindet sich bei jedem Mess-Schritt neu).
+  Jetzt `esp32async/ESPAsyncWebServer 3.12.1` mit `esp32async/AsyncTCP 3.5.0` (der gepflegte Nachfolger).
+  Regressionstest `test_wlan` test_5a (Push-Verbindung 10× auf und zu).
+
+- **Messlauf auch über das Heimnetz, mit Seitensperre:** „Messlauf starten“ geht jetzt auch, wenn die Seite über
+  das Heimnetz offen ist; die Lampe ist dort währenddessen (3–5 min) nicht erreichbar und verbindet danach wieder,
+  die Seite wartet ohne Fehlermeldung und zeigt dann die Ergebnisse. Während jedes Messlaufs sperrt ein Overlay mit
+  Spinner und Schritt („Teste x/y …“) die Einstellungsseite.
+
+- **Abmelden im Heimnetz:** Einstellungen → Persönlich zeigt über das Heimnetz einen Knopf **Abmelden** (nur
+  dieses Gerät). Das Passwortfeld der Anmeldung hat einen Augen-Knopf zum Anzeigen des Passworts.
+
 - **Heimnetz mit dem Hotspot: Hotspot bleibt bei jedem Router-Zustand erreichbar:** Nach dem langen Druck sucht
   die Lampe zuerst den Router (zuletzt bekannter Kanal, sonst einmal alle Kanäle), startet den Hotspot gleich auf
   dessen Kanal und meldet sich höchstens 5 s gezielt an (Kanal + Router-Adresse, keine Wiederholungen der

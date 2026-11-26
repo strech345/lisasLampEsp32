@@ -75,7 +75,12 @@ Adresse 1,6 s; anderer Kanal → 2,6 s / 3,7 s; Router aus → Hotspot 2,6 s; fa
 - **Bedienung über das Heimnetz** zählt wie am Hotspot: echte Anfragen verlängern die Hotspot-Laufzeit
   (`noteWebActivity()`), jede Anfrage (auch Polling) gilt für die 1-min-Regel als Gerät (`noteHomeRequest()`)
   und beendet die Warte-Animation der Lampe.
-- **WLAN-Suche, -Test und -Optimierung** trennen kurz das Heimnetz und gehen deshalb nur über den Hotspot
+- **WLAN-Optimierung über das Heimnetz** geht: Die Lampe ist dort während des Laufs (3–5 min) nicht erreichbar,
+  danach verbindet die Sitzung sie wieder auf dem Kanal des Hotspots (`endTool()` → `homeReconnectOnApChannel()`);
+  das Ende des Laufs zählt als Bedienung (Hotspot-Laufzeit). Die Oberfläche fragt weiter ab, unterdrückt so lange
+  die Meldung „Verbindung verloren“ (`expectedOffline`) und zeigt danach die Tabelle. Behält der Router die
+  Adresse nicht bei, kommt die Seite nicht zurück (dann über den Hotspot öffnen).
+- **WLAN-Suche und -Test** trennen kurz das Heimnetz und gehen deshalb nur über den Hotspot
   (im Heimnetz 409, die Oberfläche sperrt die Knöpfe und sagt warum).
 - **Nur mit Hotspot:** Ist die Lampe ohne Hotspot im Heimnetz (automatischer Zeitabgleich), beantwortet sie
   dort keine Anfragen (403).

@@ -215,11 +215,11 @@ POSTs ohne Nutzdaten senden `{}`.
 | `/trigger_ntp_sync` | POST | NTP von Hand: `requestTimeSync()` verbindet bei Bedarf das Heimnetz und fragt NTP; 409 ohne gespeichertes Heimnetz; scheitert NTP, läuft wie immer der TSF-Fallback (Ergebnis über `/get_system_info` → `clock.ntpAt`/`tsfAt`) |
 | `/trigger_rds_sync` | POST | RDS von Hand: `requestRdsSync()` startet sofort einen Suchlauf, unabhängig von Zeitplan und NTP-Stand; 409, wenn RDS aus oder kein Modul da ist (Ergebnis über `clock.rdsAt`, `rdsNextInS` = 0 solange er läuft) |
 | `/search_rtc_crystal` | POST | 32-kHz-Quarz suchen (≤ 2 s in `rtcCrystalLoop()`; Ergebnis über `/get_rtc_crystal`: `searching` false = fertig, dann `available`, `freqHz`); 409, wenn der Quarz schon Taktquelle ist |
-| `/trigger_wifi_scan` | POST | WLAN-Suche starten (409 wenn Suche/Test läuft oder die Anfrage übers Heimnetz kam — Suche, Test und Optimierung trennen kurz das Heimnetz) |
+| `/trigger_wifi_scan` | POST | WLAN-Suche starten (409 wenn Suche/Test läuft oder die Anfrage übers Heimnetz kam — Suche und Test trennen kurz das Heimnetz) |
 | `/get_wifi_scan` | GET | `{"status":"idle\|running\|done\|failed","networks":[{ssid,rssi,secure}]}`, stärkstes zuerst, max. 20 |
 | `/test_wifi` | POST | `{"slot":1\|2,"ssid":…,"password":…}` Verbindungstest; `******` = gespeichertes Passwort des Feldes |
 | `/get_wifi_test` | GET | `{"status":"idle\|running\|done","result":"ok\|wrong_password\|not_found\|timeout\|failed"}` |
-| `/trigger_wifi_tune` | POST | Messlauf der WLAN-Optimierung mit dem gespeicherten externen WLAN starten (14 Sendeleistungen × HT20/HT40, je 1 Versuch); 409 = Suche/Test/Optimierung läuft |
+| `/trigger_wifi_tune` | POST | Messlauf der WLAN-Optimierung mit dem gespeicherten externen WLAN starten (14 Sendeleistungen × HT20/HT40, je 1 Versuch); 409 = Suche/Test/Optimierung läuft. Auch über das Heimnetz: Die Lampe ist dort während des Laufs nicht erreichbar und verbindet danach wieder (Sitzung, auf dem Kanal des Hotspots); die Oberfläche fragt `/get_wifi_tune` einfach weiter ab |
 | `/get_wifi_tune` | GET | `{"status":"idle\|running\|done","result":"none\|done\|no_network","step","total","runs","ch" (Router-Kanal des letzten bzw. laufenden Laufs),"combos":[{tx (dBm), bw (20\|40), ok, tries, ms (Mittel bis zur IP), rssi (Mittel), reason (letzter Fehlergrund), loss (Ping-Verlust Router %, -1 = nie gepingt), ping (ms), best (Empfehlung), HT40 mit Handy-Phasen zusätzlich apOk, apTries, apLoss, apPing, apKbps}], phone}`, summiert über alle Läufe (NVS `wifiTune1`), nur Kombinationen mit Versuchen |
 | `/clear_wifi_tune` | POST | gesammelte Messwerte löschen (neuer Standort); 409 = Lauf aktiv |
 | `/wifi_speedtest?n=<Byte>` | GET | Testdaten (Standard 32 KB, 1–256 KB, nie gecacht) für die Handy-Phase der Optimierung; die Lampe zählt während eines Laufs mit und pingt den Abrufer an, sonst ohne Wirkung |
@@ -238,10 +238,13 @@ Schutz bietet das Hotspot-Passwort (`src/auth.cpp`, Prüfung in `checkAccess()` 
 - **Über das Heimnetz, Hotspot mit Passwort:** App-Routen, `/events` und `/update` nur mit gültigem Token im
   Header `X-Lamp-Token` (`/events`: Parameter `?token=`, EventSource kann keine Header setzen), sonst
   401 `{"status":"auth"}`. Das Token holt die Oberfläche einmal mit dem Hotspot-Passwort über `/login` und
-  speichert es im `localStorage` (`svelte-ui/src/lib/api.js`, Seite `Login.svelte`). Es ist unbegrenzt gültig
+  speichert es im `localStorage` (`svelte-ui/src/lib/api.js`, Seite `Login.svelte`, Passwort per Augen-Knopf
+  sichtbar). Es ist unbegrenzt gültig
   (128 Bit Zufall, NVS `authTok1` mit SHA-256 des Passworts): Ändert sich das Hotspot-Passwort (auch durch
   Werksreset oder zurückgesetzte Einstellungen), entsteht ein neues und alle Geräte sind abgemeldet.
   Vergleiche laufen in gleichbleibender Zeit, nach 5 falschen Passwörtern ist `/login` 1 min gesperrt.
+  **Abmelden** (Einstellungen → Persönlich, nur über das Heimnetz sichtbar): vergisst das Token nur auf diesem
+  Gerät (`logout()` in `api.js`) und zeigt die Anmeldung; andere Geräte bleiben angemeldet.
 - **Über das Heimnetz, Hotspot ohne Passwort:** wie am Hotspot, ohne Anmeldung (dann kann jeder im Heimnetz
   und in Funkreichweite alles ändern).
 - Offen sind immer: Seite, Bilder, `/login` (`Route::open`) und die Captive-Portal-Weiterleitungen.
