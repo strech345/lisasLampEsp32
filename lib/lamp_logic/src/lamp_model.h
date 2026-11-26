@@ -88,5 +88,18 @@ struct TsfEntry {
 };
 static_assert(sizeof(TsfEntry) == 32, "TsfEntry liegt binär im NVS: Größe bewusst ändern (neuer NVS-Schlüssel)");
 
+// Ergebnis des Genauigkeitstests beim letzten Snapshot (TSF-Uhrzeit aus den alten Bezügen gegen NTP).
+// Liegt als Anhang hinter den TsfEntry-Einträgen im selben NVS-Wert ("tsfData6"), damit es Deep Sleep und
+// Stromausfall übersteht; ein Wert ohne Anhang (Länge durch 32 teilbar) heißt: noch kein Test.
+// Die Zeit des letzten Snapshots braucht keinen Platz: Sie ist der neueste NTP-Bezug (gen 0) der Liste.
+struct TsfCheck {
+    uint32_t errMs; // so weit hätte der Fallback danebengelegen (Median der Router, ohne Ausreißer)
+    uint32_t spanS; // mittleres Alter der verglichenen Bezüge (s)
+    uint8_t  aps;   // Anzahl verglichener Router (0 = noch kein Test)
+    uint8_t  pad[3];
+};
+static_assert(sizeof(TsfCheck) == 12 && sizeof(TsfCheck) % sizeof(TsfEntry) != 0,
+              "TsfCheck wird an der Länge des NVS-Werts erkannt: darf kein Vielfaches von TsfEntry sein");
+
 
 #endif // LAMP_MODEL_H

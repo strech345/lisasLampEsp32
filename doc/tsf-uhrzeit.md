@@ -387,10 +387,14 @@ seit dem letzten NTP, nicht mit der Zahl der Berechnungen. Die Rechenfunktionen 
   2020 in 40 Bit (bis 2054) — beim Speichern wird der Zählerstand um denselben Rundungsrest (< 1 ms)
   mitverschoben, das Paar bleibt also µs-genau —, vom Router nur die letzten 3 Bytes der BSSID (die ersten 3
   nennen den Hersteller; zwei Router mit gleichen letzten 3 Bytes in Reichweite sind sehr unwahrscheinlich,
-  ein Fehlgriff fiele als Ausreißer > 30 s heraus).
+  ein Fehlgriff fiele als Ausreißer > 30 s heraus). Hinter den Einträgen steht im selben Wert das Ergebnis
+  des letzten Genauigkeitstests (12 Byte: Fehler, mittleres Alter, Anzahl Router; erkannt an der Länge), damit
+  die Eignung auch nach Deep Sleep oder Stromausfall bekannt bleibt. Die Zeit des letzten Snapshots wird
+  nicht gespeichert, sondern abgeleitet: der neueste NTP-Bezug (Generation 0) der Liste.
 - **Eignung ohne NTP** (Einstellungen, in der Zusammenfassung oben, eine Angabe für alle Router, dahinter der Genauigkeitstest umgerechnet pro Tag, z. B. „±181 ms/Tag“): hochgerechnet aus dem
   Genauigkeitstest beim letzten Snapshot (`checkErrMs` = Median wie im Fallback, nach `checkSpanS` = mittleres
-  Alter der Bezüge), wie lange es dauert, bis die Uhr um 15 s danebenliegen kann. Grob und eher vorsichtig:
+  Alter der Bezüge), wie lange es dauert, bis die Uhr um 15 s danebenliegen kann. Erst ab 1 h mittlerem
+  Alter hochgerechnet, vorher steht „noch offen“ (bei kurzem NTP-Intervall bleibt es also offen). Grob und eher vorsichtig:
   Die feste NTP-Unschärfe wird mit hochgerechnet. Router-Neustarts
   begrenzen das nicht direkt (sie werden neu bezogen, solange genug andere weiterlaufen).
 - **Springende Router-Zähler:** Normalerweise läuft der TSF-Zähler eines Routers frei (nur seine

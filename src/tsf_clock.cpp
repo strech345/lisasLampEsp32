@@ -44,14 +44,21 @@ static uint8_t g_storedCount = 0;
 // g_storedEntries beim Snapshot/Rebase; der Handler liest nur diese Kopie unter dem Mutex.
 static TsfEntry s_pubEntries[MAX_TSF_ENTRIES];
 static uint8_t s_pubCount = 0;
+static TsfCheck s_pubCheck = {};
 static StaticSemaphore_t s_pubMutexBuf;
 static SemaphoreHandle_t s_pubMutex = xSemaphoreCreateMutexStatic(&s_pubMutexBuf);
 
-// Kopiert die Bezugspunkte für den Webserver (nach jeder Änderung in loop() aufrufen)
+// Genauigkeitstest beim letzten Snapshot: TSF-Zeit aus den bisherigen Bezugspunkten gegen die (per NTP gestellte)
+// Systemzeit. Zeigt, wie weit TSF seit dem vorigen Snapshot höchstens danebengelegen hätte. Wird mit den
+// Bezugspunkten im Flash gespeichert (übersteht Deep Sleep und Stromausfall); aps = 0: noch kein Test.
+static TsfCheck g_check = {};
+
+// Kopiert Bezugspunkte und Genauigkeitstest für den Webserver (nach jeder Änderung in loop() aufrufen)
 static void publishEntries() {
     xSemaphoreTake(s_pubMutex, portMAX_DELAY);
     memcpy(s_pubEntries, g_storedEntries, sizeof(s_pubEntries));
     s_pubCount = g_storedCount;
+    s_pubCheck = g_check;
     xSemaphoreGive(s_pubMutex);
 }
 
@@ -89,18 +96,11 @@ static bool g_snapshotScheduled = false;
 static volatile bool g_fallbackTrigger = false; // Auftrag nach gescheitertem NTP-Versuch (requestTsfFallback)
 static bool g_fallbackScheduled = false;
 
-static unsigned long g_lastSnapshotMs = 0;
 static const char* g_lastCalcResult = "none"; // nur String-Literale zuweisen (wird aus dem Web-Task gelesen)
 static uint8_t g_lastCalcAps = 0;
 static uint32_t g_lastCalcDeviationMs = 0; // mittlere Abweichung der AP-Schätzungen vom Median
 static uint32_t g_lastCalcMaxDevMs = 0;    // größte Abweichung einer AP-Schätzung vom Median (schlechtester Fall)
 static uint8_t g_lastCalcGen = 0;          // Generation der verwendeten Bezüge (0 = nur NTP-Anker)
-
-// Genauigkeitstest beim Snapshot: TSF-Zeit aus den bisherigen Bezugspunkten gegen die (per NTP gestellte)
-// Systemzeit. Zeigt, wie weit TSF seit dem vorigen Snapshot höchstens danebengelegen hätte.
-static uint8_t g_checkAps = 0;       // Anzahl verwendeter APs (0 = noch kein Test)
-static uint32_t g_checkErrMs = 0;    // so weit hätte der Fallback danebengelegen (Median, ohne Ausreißer)
-static uint32_t g_checkSpanS = 0;    // mittleres Alter der verglichenen Bezugspunkte (s)
 
 // Läuft im WiFi-Task (nicht in einer ISR) für jedes empfangene Management-Frame; filtert auf
 // Beacon-Frames und speichert pro AP (BSSID) genau einen TSF-Wert, RSSI und Empfangszeitpunkt
@@ -362,9 +362,9 @@ static void checkAgainstSystemTime(uint8_t count) {
     const uint8_t aps = tsfCheckError(offUs, spanS, n, &errMs, &span);
     if(aps < 3)
         return; // zu wenig vergleichbar (z. B. erster Snapshot) → vorigen Test stehen lassen
-    g_checkAps = aps;
-    g_checkErrMs = errMs;
-    g_checkSpanS = span;
+    g_check.aps = aps; // gespeichert wird mit den Bezugspunkten am Ende des Snapshots
+    g_check.errMs = errMs;
+    g_check.spanS = span;
     char msg[52];
     snprintf(msg, sizeof(msg), "TSF: check %u APs +-%lums %lus", (unsigned)aps, (unsigned long)errMs,
              (unsigned long)span);
@@ -535,9 +535,8 @@ static void processSnapshot() {
         }
     }
 
-    saveTsfEntries(g_storedEntries, g_storedCount);
-    publishEntries();
-    g_lastSnapshotMs = millis();
+    saveTsfEntries(g_storedEntries, g_storedCount, g_check);
+    publishEntries(); // Zeit des Snapshots = neuester NTP-Bezug der Liste (siehe getTsfStatusJson)
 
     char msg[52];
     snprintf(msg, sizeof(msg), "TSF: snapshot %d new, %d replaced, %d total", newAdded, updated, g_storedCount);
@@ -625,7 +624,7 @@ static void processFallback() {
     }
 
     if(channelMoved) {
-        saveTsfEntries(g_storedEntries, g_storedCount);
+        saveTsfEntries(g_storedEntries, g_storedCount, g_check);
         publishEntries();
     }
 
@@ -705,7 +704,7 @@ static void processFallback() {
             if(rebaseOutlier[i])
                 tsfClearDrift(e);
         }
-        saveTsfEntries(g_storedEntries, g_storedCount);
+        saveTsfEntries(g_storedEntries, g_storedCount, g_check);
         publishEntries();
         char msg[52];
         snprintf(msg, sizeof(msg), "TSF: %d entries rebased", rebaseCount);
@@ -730,19 +729,19 @@ static void processFallback() {
 void initTsfClock(const SystemSettings* settings, WiFiTestTracker* tracker) {
     g_settings = settings;
     g_tracker = tracker;
-    g_storedCount = loadTsfEntries(g_storedEntries, MAX_TSF_ENTRIES);
+    g_storedCount = loadTsfEntries(g_storedEntries, MAX_TSF_ENTRIES, g_check);
     // Doppel desselben Routers (mehrere WLANs, z. B. aus einem Stand mit zu enger Erkennung) gleich entfernen
     const uint8_t before = g_storedCount;
     g_storedCount = tsfRemoveDuplicates(g_storedEntries, g_storedCount);
     if(g_storedCount != before) {
-        saveTsfEntries(g_storedEntries, g_storedCount);
+        saveTsfEntries(g_storedEntries, g_storedCount, g_check);
         serialPrintf("TSF: %u Doppel entfernt", (unsigned)(before - g_storedCount));
     }
     publishEntries();
 
-    char msg[52];
-    snprintf(msg, sizeof(msg), "TSF: Init, %d APs geladen", g_storedCount);
-    serialPrint(msg);
+    // Mit dem gespeicherten Genauigkeitstest (aus dem Flash, übersteht Stromausfall; Hardware-Test test_tsf liest das)
+    serialPrintf("TSF: Init, %d APs geladen, Test %u APs +-%lums %lus", g_storedCount, (unsigned)g_check.aps,
+                 (unsigned long)g_check.errMs, (unsigned long)g_check.spanS);
 }
 
 // Wird nach erfolgreicher NTP-Synchronisation aufgerufen; löst neuen Snapshot aus
@@ -848,12 +847,24 @@ String getTsfStatusJson() {
     xSemaphoreTake(s_pubMutex, portMAX_DELAY);
     memcpy(entries, s_pubEntries, sizeof(entries));
     const uint8_t count = s_pubCount;
+    const TsfCheck check = s_pubCheck;
     xSemaphoreGive(s_pubMutex);
 
     JsonDocument doc;
     doc["enabled"] = g_settings != nullptr && g_settings->tsfFallbackEnabled;
     doc["storedAps"] = count;
-    doc["lastSnapshotMs"] = g_lastSnapshotMs > 0 ? (unsigned long)(millis() - g_lastSnapshotMs) : 0;
+    // Letzter Snapshot: Jeder Snapshot setzt alle gehörten Router auf einen frischen NTP-Bezug (gen 0) —
+    // der neueste davon ist sein Zeitpunkt. Aus der Liste abgeleitet, übersteht also Neustart und Stromausfall.
+    // Neu basierte Einträge (gen > 0) zählen nicht: Ihre Zeit stammt aus dem Fallback. 0 = keiner bzw. Uhr ungültig.
+    uint64_t newestNtpUs = 0;
+    for(uint8_t i = 0; i < count; i++)
+        if(entries[i].gen == 0 && tsfUnixUs(entries[i]) > newestNtpUs)
+            newestNtpUs = tsfUnixUs(entries[i]);
+    struct timeval tvNow;
+    gettimeofday(&tvNow, nullptr);
+    const uint64_t nowUs = (uint64_t)tvNow.tv_sec * 1000000ULL + (uint64_t)tvNow.tv_usec;
+    doc["lastSnapshotMs"] = newestNtpUs > 0 && nowUs >= MIN_VALID_EPOCH_US && nowUs > newestNtpUs
+                                ? (unsigned long)((nowUs - newestNtpUs) / 1000ULL) : 0UL; // ms her
     doc["lastCalcResult"] = g_lastCalcResult;
     doc["lastCalcAps"] = g_lastCalcAps;
     doc["lastCalcDeviationMs"] = g_lastCalcDeviationMs;
@@ -890,9 +901,9 @@ String getTsfStatusJson() {
                 h.add(tsfHistPpb(e, k));
     }
     // Genauigkeitstest beim letzten Snapshot (checkAps = 0: noch keiner)
-    doc["checkAps"] = g_checkAps;
-    doc["checkErrMs"] = g_checkErrMs;
-    doc["checkSpanS"] = g_checkSpanS;
+    doc["checkAps"] = check.aps;
+    doc["checkErrMs"] = check.errMs;
+    doc["checkSpanS"] = check.spanS;
 
     String out;
     serializeJson(doc, out);

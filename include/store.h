@@ -40,12 +40,15 @@ time_t loadLastKnownTime();
 void saveCrashText(const char* text);
 void loadCrashText(char* buf, size_t len);
 
-bool saveTsfEntries(const TsfEntry* entries, uint8_t count);
-
 // Messwerte der WLAN-Optimierung (NVS-Schlüssel "wifiTune1"): summiert über alle Läufe bis zum Löschen
 bool saveWifiTuneStats(const WifiTuneStats& stats);
 void loadWifiTuneStats(WifiTuneStats& stats);
-uint8_t loadTsfEntries(TsfEntry* entries, uint8_t maxCount);
+
+// TSF-Bezugspunkte (NVS-Schlüssel "tsfData6"): count Einträge, dahinter das Ergebnis des letzten
+// Genauigkeitstests (TsfCheck) — beides übersteht so Deep Sleep und Stromausfall
+bool saveTsfEntries(const TsfEntry* entries, uint8_t count, const TsfCheck& check);
+// Lädt bis zu maxCount Einträge (Rückgabe: Anzahl) und den Genauigkeitstest (fehlt er: aps = 0)
+uint8_t loadTsfEntries(TsfEntry* entries, uint8_t maxCount, TsfCheck& check);
 
 // Löscht die komplette NVS-Partition (alle Namensräume: Einstellungen, Konfiguration, Token, TSF, Messwerte,
 // OTA-Merker, letzte Uhrzeit, Kalibrierdaten des WLAN-Treibers). Danach sofort neu starten — bis dahin darf

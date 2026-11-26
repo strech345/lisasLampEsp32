@@ -319,10 +319,10 @@ bool loadAuthToken(char* token, size_t tokenLen, uint8_t pwHash[32]) {
 
 // "tsfData6": kompakter Eintrag je Router (32 Byte: Zähler 48 Bit, Uhrzeit in ms, 3 Byte BSSID). Ältere Stände haben ein anderes Format und
 // werden verworfen (keine Migration); der alte Schlüssel wird beim Laden gelöscht, um NVS-Platz freizugeben.
+// Hinter den Einträgen steht der Genauigkeitstest (TsfCheck, 12 Byte); erkannt an der Länge (Rest 12 bei /32).
 static const char* TSF_DATA_KEY = "tsfData6";
 static const char* TSF_DATA_KEY_OLD = "tsfData5"; // 40-Byte-Format; 960 Byte wären auch durch 32 teilbar
 
-// Speichert die TSF-Zeitstempel-Einträge (count Stück) in den Flash-Speicher
 // Messwerte der WLAN-Optimierung (summiert über alle Läufe, bis zum Löschen). "wifiTune1": Format von WifiTuneStats
 static const char* WIFI_TUNE_KEY = "wifiTune1";
 
@@ -341,15 +341,23 @@ void loadWifiTuneStats(WifiTuneStats& stats) {
     preferences.end();
 }
 
-bool saveTsfEntries(const TsfEntry* entries, uint8_t count) {
+// Speichert die TSF-Einträge (count Stück) und dahinter den Genauigkeitstest in einem Rutsch in den Flash
+bool saveTsfEntries(const TsfEntry* entries, uint8_t count, const TsfCheck& check) {
+    uint8_t buf[MAX_TSF_ENTRIES * sizeof(TsfEntry) + sizeof(TsfCheck)];
+    if (count > MAX_TSF_ENTRIES) count = MAX_TSF_ENTRIES;
+    const size_t len = count * sizeof(TsfEntry);
+    memcpy(buf, entries, len);
+    memcpy(buf + len, &check, sizeof(check));
     if (!preferences.begin(PREF_NAMESPACE, false)) return false;
-    size_t written = preferences.putBytes(TSF_DATA_KEY, entries, count * sizeof(TsfEntry));
+    size_t written = preferences.putBytes(TSF_DATA_KEY, buf, len + sizeof(check));
     preferences.end();
-    return written == count * sizeof(TsfEntry);
+    return written == len + sizeof(check);
 }
 
-// Lädt bis zu maxCount TSF-Einträge; gibt die Anzahl tatsächlich geladener Einträge zurück
-uint8_t loadTsfEntries(TsfEntry* entries, uint8_t maxCount) {
+// Lädt bis zu maxCount TSF-Einträge; gibt die Anzahl tatsächlich geladener Einträge zurück. Der
+// Genauigkeitstest steht dahinter; fehlt er (Stand vor dem Anhang: Länge durch 32 teilbar), ist check.aps = 0.
+uint8_t loadTsfEntries(TsfEntry* entries, uint8_t maxCount, TsfCheck& check) {
+    memset(&check, 0, sizeof(check));
     // Altes Format löschen (einmalig nach dem Update, danach nicht mehr vorhanden)
     if (preferences.begin(PREF_NAMESPACE, false)) {
         if (preferences.isKey(TSF_DATA_KEY_OLD)) preferences.remove(TSF_DATA_KEY_OLD);
@@ -357,15 +365,21 @@ uint8_t loadTsfEntries(TsfEntry* entries, uint8_t maxCount) {
     }
     // Preferences nur einmal öffnen: Länge und Daten in derselben Sitzung lesen
     if (!preferences.begin(PREF_NAMESPACE, true)) return 0;
-    size_t storedSize = preferences.getBytesLength(TSF_DATA_KEY);
-    if (storedSize == 0 || storedSize % sizeof(TsfEntry) != 0) {
+    const size_t storedSize = preferences.getBytesLength(TSF_DATA_KEY);
+    const size_t rest = storedSize % sizeof(TsfEntry);
+    const bool withCheck = rest == sizeof(TsfCheck);
+    uint8_t buf[MAX_TSF_ENTRIES * sizeof(TsfEntry) + sizeof(TsfCheck)];
+    if (storedSize == 0 || (rest != 0 && !withCheck) || storedSize > sizeof(buf)) {
         preferences.end();
         return 0;
     }
-    uint8_t count = storedSize / sizeof(TsfEntry);
-    if (count > maxCount) count = maxCount;
-    preferences.getBytes(TSF_DATA_KEY, entries, count * sizeof(TsfEntry));
+    preferences.getBytes(TSF_DATA_KEY, buf, storedSize);
     preferences.end();
+    uint8_t count = storedSize / sizeof(TsfEntry);
+    if (withCheck)
+        memcpy(&check, buf + count * sizeof(TsfEntry), sizeof(check));
+    if (count > maxCount) count = maxCount;
+    memcpy(entries, buf, count * sizeof(TsfEntry));
     return count;
 }
 
