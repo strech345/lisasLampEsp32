@@ -16,6 +16,8 @@ STATE_ALARM = 1                  # LAMP_STATE_ALARM in include/types.h
 
 
 class WeckerTest(HotspotTest):
+    # Ausnahme von der Standardgrenze (LampTest.TEST_MAX_S): Der Wecker löst erst zur nächsten vollen Minute aus
+    TEST_MAX_S = 90.0
 
     def test_wecker_klingelt_und_laesst_sich_stoppen(self):
         status = self.get_json("/get_status")

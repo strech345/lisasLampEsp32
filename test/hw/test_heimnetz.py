@@ -7,7 +7,7 @@ Voraussetzung: Adapter-RX der Lampe verdrahtet (C6 GPIO19 → C3 GPIO20, doc/tes
 
 Start:  rig test test_heimnetz
 Reihenfolge über die Namen test_01 … (unittest sortiert alphabetisch); die späteren Tests trennen das
-Heimnetz und verbinden es wieder.
+Heimnetz und verbinden es wieder. Verbindungsaufbau, Kanal und Verhalten bei Router-Problemen prüft test_sitzung.
 """
 
 import json
@@ -17,9 +17,8 @@ import unittest
 
 from testrig.api import RigError
 
-from lamp_rig import HeimnetzTest, TESTNET_CHANNEL
+from lamp_rig import HeimnetzTest
 
-RECONNECT_MAX_S = 90  # Verlust → neuer Versuch nach HOME_RETRY_MS (60 s) + Verbindungsaufbau
 
 
 class HeimnetzZugangTest(HeimnetzTest):
@@ -35,17 +34,6 @@ class HeimnetzZugangTest(HeimnetzTest):
 
     def _wait_log(self, pattern: str, after: int, timeout: float) -> None:
         self.rig.wait(pattern, after=after, timeout=timeout, src=["uart0"])
-
-    # -- Verbindung ---------------------------------------------------------------
-
-    def test_01_hotspot_und_heimnetz_auf_einem_kanal(self):
-        """Hotspot an, Heimnetz verbunden, beide auf dem Kanal des Testnetzes (ein Funkteil)."""
-        n = self.net()
-        self.assertTrue(n["ap"]["on"], n)
-        self.assertTrue(n["sta"]["connected"], n)
-        self.assertTrue(n["sta"]["ip"].startswith("192.168.4."), n)
-        self.assertEqual(n["sta"]["ch"], TESTNET_CHANNEL, n)
-        self.assertEqual(n["ap"]["ch"], TESTNET_CHANNEL, n)
 
     # -- Uhrzeit per NTP vom Adapter (ohne Internet) ------------------------------
 
@@ -146,17 +134,6 @@ class HeimnetzZugangTest(HeimnetzTest):
         self.wait_home_connected()
 
     # -- Trennen und Wiederverbinden ------------------------------------------------
-
-    def test_10_wiederverbinden_nach_verlust(self):
-        """Testnetz kurz weg: Die Lampe verbindet neu, sobald es wieder da ist (Hotspot läuft weiter)."""
-        seq = self.rig.mark("Testnetz aus")
-        self.net_off()
-        self._wait_log(r"STA lost|STA failed", seq, 40)
-        self.net_on()
-        seq = self.rig.mark("Testnetz wieder an")
-        self._wait_log(r"STA IP:", seq, RECONNECT_MAX_S)
-        self.assertEqual(self.home("GET", "/ping", token=self._token()), (200, "pong"))
-        self.assertTrue(self.net()["ap"]["on"])
 
     def test_11_schalter_aus_trennt_ein_verbindet(self):
         """„Heimnetz mit dem Hotspot verbinden“: aus → Heimnetz getrennt, Hotspot bleibt; ein → verbunden."""

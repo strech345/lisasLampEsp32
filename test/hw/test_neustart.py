@@ -10,6 +10,8 @@ from lamp_rig import HotspotTest
 
 
 class NeustartTest(HotspotTest):
+    # Ausnahme von der Standardgrenze (LampTest.TEST_MAX_S): Neustart samt Start-Abgleich und neuer Einwahl
+    TEST_MAX_S = 60.0
 
     def test_einstellungen_bleiben_nach_neustart(self):
         cfg_change = {"goodNightDuration": 41, "animationSpeed": 777}

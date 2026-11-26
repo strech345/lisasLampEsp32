@@ -10,8 +10,10 @@ Start:  rig test                (alle)      rig test test_wlan   (ein Modul)
 from __future__ import annotations
 
 import atexit
+import contextlib
 import json
 import re
+import signal
 import sys
 import time
 import unittest
@@ -78,6 +80,30 @@ def tsf_restore(rig: Rig, data: str) -> None:
             time.sleep(2)
 
 
+class TestTooSlow(Exception):
+    """Ein Test (oder seine Vor-/Nachbereitung) hat seine Zeitgrenze überschritten."""
+
+
+@contextlib.contextmanager
+def time_limit(seconds: float | None, what: str):
+    """Harte Zeitgrenze: Dauert der Block länger als ``seconds``, bricht er mit TestTooSlow ab (SIGALRM, nur im
+    Hauptthread). None = keine Grenze. Schützt davor, dass ein Test minutenlang auf etwas wartet."""
+    if not seconds:
+        yield
+        return
+
+    def _abort(_sig, _frame):
+        raise TestTooSlow(f"{what}: länger als {seconds:g} s — Zeitgrenze überschritten")
+
+    old = signal.signal(signal.SIGALRM, _abort)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, old)
+
+
 def wake_lamp(rig: Rig) -> None:
     """Weckt die Lampe, falls sie schläft (UART im Deep Sleep taub): kurzer Druck, Start abwarten."""
     try:
@@ -102,7 +128,7 @@ def factory_reset_lamp(rig: Rig, tsf: str = "") -> None:
     wake_lamp(rig)
     seq = rig.mark("Lampe vollständig zurücksetzen")
     lamp_console(rig, "factory_reset")
-    rig.wait(r"Initialized nach", after=seq, timeout=30, src=["uart0"])
+    rig.wait(r"Initialized nach", after=seq, timeout=15, src=["uart0"])
     try:  # Start-Abgleich mit dem Standard-Heimnetz (meist nicht erreichbar) abwarten
         rig.wait(r"STA off|Deep sleep", after=seq, timeout=70, src=["uart0"])
     except TimeoutError:
@@ -123,7 +149,8 @@ def _final_reset() -> None:
             print("\nLampe NICHT zurückgesetzt: Test-Adapter nicht verbunden", file=sys.stderr)
             return
         rig.up()
-        factory_reset_lamp(rig, _tsf_before)
+        with time_limit(100, "Zurücksetzen am Ende"):
+            factory_reset_lamp(rig, _tsf_before)
         print("\nLampe vollständig zurückgesetzt (factory_reset" +
               (", TSF-Router vom Testbeginn eingespielt)" if _tsf_before else ", TSF-Router NICHT gesichert)"),
               file=sys.stderr)
@@ -156,6 +183,14 @@ class LampTest(unittest.TestCase):
     """
 
     rig: Rig
+    # Harte Zeitgrenze (s) je Test (setUp + Test + tearDown): Tests sollen Sekunden dauern, nicht Minuten — ein
+    # hängender Test bricht ab statt zu warten. Braucht ein Test wirklich länger (Deep Sleep, Wecker), setzt seine
+    # Klasse den Wert ausdrücklich höher und begründet es dort. None = keine Grenze (nicht verwenden).
+    TEST_MAX_S: float | None = 30.0
+
+    def run(self, result=None):
+        with time_limit(self.TEST_MAX_S, self.id()):
+            return super().run(result)
 
     @classmethod
     def setUpClass(cls):
@@ -214,7 +249,7 @@ class LampTest(unittest.TestCase):
         return json.loads(cls.console("net"))
 
     @classmethod
-    def wait_home_connected(cls, timeout: float = 45.0) -> dict:
+    def wait_home_connected(cls, timeout: float = 15.0) -> dict:
         """Wartet, bis die Lampe mit dem Testnetz verbunden ist → net-Daten."""
         t0 = time.monotonic()
         while True:
@@ -228,9 +263,9 @@ class LampTest(unittest.TestCase):
     # -- Testnetz (AP des Adapters) ---------------------------------------------
 
     @classmethod
-    def net_on(cls) -> None:
+    def net_on(cls, channel: int = TESTNET_CHANNEL) -> None:
         ssid, pw = cls.rig.project.wifi_profile(TESTNET)
-        cls.rig.cmd(build("wifi", "ap", ssid, pw, TESTNET_CHANNEL), 15, log_as=f"wifi ap {ssid} *** {TESTNET_CHANNEL}")
+        cls.rig.cmd(build("wifi", "ap", ssid, pw, channel), 15, log_as=f"wifi ap {ssid} *** {channel}")
 
     @classmethod
     def net_off(cls) -> None:
@@ -273,12 +308,12 @@ class LampTest(unittest.TestCase):
 
     @classmethod
     def wait_home_attempt(cls, after: int, timeout: float = 70.0) -> None:
-        """Nach dem Hotspot-Start: Verbindet die Lampe dazu das Heimnetz, sucht sie dafür einige Sekunden auf
-        allen Kanälen — eine Einwahl in den Hotspot scheitert dann. Wartet, bis der Versuch durch ist."""
+        """Nach dem Hotspot-Start: Verbindet die Lampe dazu das Heimnetz (Suche, dann höchstens 5 s Anmeldung),
+        wartet, bis der Versuch durch ist — erst dann steht der Kanal des Hotspots fest."""
         if not any("Hotspot + STA started" in e.text for e in cls.rig.log(after, ["uart0"])):
             return
         try:
-            cls.rig.wait(r"STA IP:|STA failed", after=after, timeout=timeout, src=["uart0"])
+            cls.rig.wait(r"STA IP:|STA home|STA failed", after=after, timeout=timeout, src=["uart0"])
         except TimeoutError:
             pass
         time.sleep(1.0)
@@ -463,7 +498,12 @@ class HeimnetzTest(LampTest):
         cls.console("backup")
         cls.net_on()  # vor dem Umstellen, damit die Lampe gleich verbinden kann
         cls.rig.ntp_on()
+        cls.console("ap off")  # keine Sitzung von vorher: in ihr verbände die Lampe nur auf dem Hotspot-Kanal
         cls.console("set " + json.dumps(cls.settings_for_tests(), separators=(",", ":")))
+        # Geänderte Heimnetz-Daten verbinden verzögert neu (500 ms) — erst danach die Sitzung starten, sonst
+        # verbände sie nur auf dem Kanal ihres Hotspots (der ändert sich in der Sitzung nicht). Ein dadurch
+        # gestarteter Abgleich wird von der Sitzung übernommen bzw. abgebrochen.
+        time.sleep(0.7)
         cls.console("ap on")
         cls.ip = cls.wait_home_connected()["sta"]["ip"]
 
