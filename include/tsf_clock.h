@@ -14,8 +14,11 @@ void tsfClockLoop();
 void onNtpSynced();
 // Nach einem gescheiterten NTP-Versuch: Uhrzeit aus den Bezugspunkten berechnen (WLAN muss noch an sein)
 void requestTsfFallback();
-// true, solange ein Snapshot/Fallback angefordert ist oder die Beacon-Erfassung läuft (WLAN dann nicht umschalten)
+// true, solange ein Snapshot/Fallback angefordert ist (außer während einer Bediensitzung zurückgestellt) oder die
+// Beacon-Erfassung läuft (WLAN dann nicht umschalten)
 bool isTsfCaptureBusy();
+// Bediensitzung beginnt: laufende Erfassung abbrechen, Aufträge von vorher verwerfen (Kanal des Hotspots bleibt)
+void tsfCancelCapture();
 // Gibt den aktuellen TSF-Modul-Status als JSON-String zurück
 String getTsfStatusJson();
 // Sicherung für die Befehlszeile (tsf / tsf load): Bezugspunkte und Zusammenfassung genau wie im Flash

@@ -11,6 +11,7 @@
 // Gang je Router: Kalman-Filter mit Prüfungen auf Ausrutscher, Zählersprünge und Gangänderungen (tsfKalmanStep,
 // doc/plan-gangmessung.md); jeder NTP-Snapshot ist ein Messpunkt.
 #include "tsf_clock.h"
+#include "wifi_controller.h" // wifiSessionActive: während der Bediensitzung nicht erfassen
 #include "store.h"
 #include "debug_utils.h"
 #include "system_utils.h"
@@ -787,11 +788,27 @@ void onNtpSynced() {
     g_ntpSyncedTrigger = true;
 }
 
-// Meldet, ob ein Snapshot aussteht oder die Erfassung läuft; bei abgeschaltetem Modul nie beschäftigt
+// Meldet, ob ein Snapshot aussteht oder die Erfassung läuft; bei abgeschaltetem Modul nie beschäftigt.
+// Während einer Bediensitzung zurückgestellte Aufträge zählen nicht (sonst warteten Trennen und WLAN-Werkzeuge
+// bis zum Ende der Sitzung) — sie laufen erst danach.
 bool isTsfCaptureBusy() {
     if(g_settings == nullptr || !g_settings->tsfFallbackEnabled)
         return false;
-    return g_ntpSyncedTrigger || g_fallbackTrigger || g_captureRunning;
+    return g_captureRunning || ((g_ntpSyncedTrigger || g_fallbackTrigger) && !wifiSessionActive());
+}
+
+// Bediensitzung beginnt: laufende Erfassung (wechselt womöglich den Kanal) abbrechen und alle Aufträge von vorher
+// verwerfen — der nächste Abgleich holt sie nach. Aufträge, die während der Sitzung entstehen, bleiben bis zu
+// ihrem Ende zurückgestellt (tsfClockLoop).
+void tsfCancelCapture() {
+    if(g_captureRunning) {
+        stopCapture();
+        serialPrint("TSF: Erfassung abgebrochen (Bediensitzung)");
+    }
+    g_ntpSyncedTrigger = false;
+    g_fallbackTrigger = false;
+    g_snapshotScheduled = false;
+    g_fallbackScheduled = false;
 }
 
 // Nach einem gescheiterten NTP-Versuch: Beacons erfassen, Uhrzeit aus den Bezugspunkten berechnen und
@@ -816,6 +833,15 @@ void tsfClockLoop() {
         g_fallbackTrigger = false;
         g_snapshotScheduled = false;
         g_fallbackScheduled = false;
+        return;
+    }
+
+    // Bediensitzung: keine Erfassung starten — der Hotspot-Kanal darf sich nicht ändern, und auf ihm allein hörte
+    // sie nur wenige Router. Danach geht es weiter; die Wartezeit aufs Trennen des Heimnetzes (WAIT_STA_OFF_MS)
+    // beginnt erst mit dem Ende der Sitzung.
+    if(wifiSessionActive() && !g_captureRunning) {
+        if(g_ntpSyncedTrigger)
+            g_ntpSyncedAtMs = millis();
         return;
     }
 

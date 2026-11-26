@@ -7,17 +7,20 @@
 #include "types.h"
 #include <DNSServer.h>
 
-static const unsigned long STOP_WIFI_AFTER_MS = 1 * 60 * 1000;    // Hotspot: 1 min ohne Gerät → Hotspot aus
+static const unsigned long STOP_WIFI_AFTER_MS = 1 * 60 * 1000;    // Sitzung: 1 min ohne Gerät → Hotspot aus
 static const unsigned long STA_SYNC_TIMEOUT_MS = 1 * 60 * 1000;   // Heimnetz: Abgleich nach 1 min ohne Erfolg abbrechen
 
 void wifiLoop();                  // Muss in loop() aufgerufen werden
 void initWiFiController(const SystemSettings& settings, const std::vector<Route>& routes, WiFiTestTracker& tracker);
 
 // Hotspot und Heimnetz dürfen gleichzeitig laufen (APSTA, dann auf dem Kanal des Routers):
-// withAP=true  → Hotspot an (Web-UI erreichbar); mit eingetragenem Heimnetz wird es dazu verbunden und bleibt
-//                es, solange der Hotspot läuft (Web-UI auch über die Heimnetz-Adresse, auth.h)
-// withAP=false → Heimnetz für den NTP-Abgleich an, Hotspot bleibt wie er ist
+// withAP=true  → Bediensitzung (Drehknopf): Hotspot an (Web-UI erreichbar). Mit eingetragenem Heimnetz und
+//                „Heimnetz mit dem Hotspot“ erst den Router suchen, dann den Hotspot auf dessen Kanal starten und
+//                höchstens 5 s anmelden; scheitert das, nur Hotspot bis zum nächsten Knopfdruck (Web-UI auch über
+//                die Heimnetz-Adresse, auth.h)
+// withAP=false → Heimnetz für den NTP-Abgleich an (nicht während einer Sitzung: wartet bis zu ihrem Ende)
 void startWifi(bool withAP = true);
+bool wifiSessionActive(); // Bediensitzung läuft (TSF-Erfassung und Zeitabgleich warten bis zu ihrem Ende)
 void stopWifi();          // beides aus
 void stopAccessPoint();   // Hotspot aus, Heimnetz mit (ein laufender Zeitabgleich darf fertig werden)
 void restartAccessPoint(); // Hotspot neu starten (nur wenn er läuft), Heimnetz unberührt
@@ -29,22 +32,23 @@ struct RadioRestart {
     bool sta;
 };
 RadioRestart applyRadioSettings(bool apBwChanged, bool staBwChanged);
-void homeWithHotspotChanged(); // Einstellung homeWithHotspot geändert: aus → Heimnetz trennen (außer Abgleich läuft)
+void homeWithHotspotChanged(); // Einstellung homeWithHotspot geändert: an → in der Sitzung auf ihrem Kanal verbinden,
+                               // aus → Heimnetz trennen (außer Abgleich läuft)
 void markClockValid();    // Uhr wurde von außen gestellt (z. B. vom Gerät): Zeitpunkt für /get_status merken
 void applyNtpServer();    // SNTP auf die NTP-Server-Liste aus den Einstellungen umstellen (Start, nach Änderung)
-void requestTimeSync();   // Abgleich von Hand: Heimnetz verbinden (falls aus), sonst NTP neu anfragen
+void requestTimeSync();   // Abgleich von Hand: Heimnetz verbinden (falls aus, nicht in einer Sitzung), sonst NTP neu anfragen
 
 void handleClientRequests();  // DNS-Captive-Portal-Anfragen verarbeiten
-void checkWifiStart();        // Zeitabgleich übers Heimnetz nach nextSyncIntervalMs(), unabhängig vom Hotspot
+void checkWifiStart();        // Zeitabgleich übers Heimnetz nach nextSyncIntervalMs(); wartet während einer Sitzung
 unsigned long nextSyncIntervalMs(); // nach Erfolg syncIntervalMin, nach Fehlschlag syncRetryMin (in ms)
-bool isStaActive();           // Heimnetz gerade verbunden/im Aufbau (Abgleich, Test oder solange der Hotspot läuft)
+bool isStaActive();           // Heimnetz-Schnittstelle an (Abgleich, Test, Suche oder Heimnetz-Zugang der Sitzung)
 bool lastSyncOk();            // letzter Abgleich-Versuch erfolgreich
 long msUntilNextSync();       // Restzeit bis zum nächsten Abgleich; 0 = läuft gerade, -1 = kein Heimnetz
-void checkWifiStop();         // Hotspot und Heimnetz getrennt nach ihren Regeln abschalten
+void checkWifiStop();         // Sitzung (Hotspot) und Heimnetz getrennt nach ihren Regeln abschalten
 bool isWiFiActive();
 void noteWebActivity();       // echte Bedienung der Weboberfläche: Hotspot-Laufzeit (apTimeoutMin) neu starten
 void noteHomeRequest();       // Anfrage über das Heimnetz (auch Polling): zählt für „1 min ohne Gerät“ als Gerät
-bool homeAccessAllowed();     // Bedienung übers Heimnetz erlaubt: Schalter homeWithHotspot an und Hotspot läuft
+bool homeAccessAllowed();     // Bedienung übers Heimnetz erlaubt: Schalter homeWithHotspot an und Sitzung läuft
 
 // Kanal und Adresse von Hotspot und Heimnetz (für /get_net_info). Ist ein Netz aus, stehen die zuletzt
 // bekannten Werte drin (0 = unbekannt). IPs als uint32_t wie IPAddress.
@@ -60,10 +64,24 @@ struct NetInfo {
     uint8_t staCh;
     uint8_t staBw;        // genutzte Bandbreite zum Router 20/40 (verbunden: aktuell, sonst zuletzt; 0 = unbekannt)
     uint8_t staBwDefault; // was „Standard“ beim Treiber bedeutet: 20/40 (0 = noch nicht ermittelt)
+    uint8_t home;         // Heimnetz-Zugang der Sitzung (HomeState) — für die Anzeige in der Weboberfläche
+    uint8_t homeReason;   // HOME_ST_FAILED/LOST: Trennungsgrund des WLAN-Treibers (z. B. 15 = Passwort falsch?)
 };
+
+// Zustand des Heimnetz-Zugangs einer Bediensitzung (NetInfo::home, /get_net_info sta.home)
+enum HomeState : uint8_t {
+    HOME_ST_OFF = 0,     // keine Sitzung oder kein Heimnetz-Zugang (Einstellung aus / kein Heimnetz eingetragen)
+    HOME_ST_SEARCHING,   // Router wird gesucht (Hotspot startet danach)
+    HOME_ST_CONNECTING,  // Anmeldung läuft (höchstens 5 s)
+    HOME_ST_CONNECTED,   // verbunden, Weboberfläche auch unter der Heimnetz-Adresse
+    HOME_ST_NOT_FOUND,   // Router nicht gefunden → nur Hotspot bis zum nächsten langen Druck
+    HOME_ST_FAILED,      // Anmeldung gescheitert (homeReason) → nur Hotspot
+    HOME_ST_LOST,        // Verbindung verloren (homeReason) → nur Hotspot
+};
+const char* homeStateName(uint8_t st); // HomeState → "off" | "searching" | … (für JSON)
 NetInfo getNetInfo(); // nur aus loop()
 uint8_t wifiStatusBlinkCount(); // Status-LED: 0 = WLAN aus, 1 = Heimnetz, 2 = Hotspot, 3 = beides
-bool isApWaitingForClient();  // Hotspot an, aber noch kein Gerät verbunden
+bool isApWaitingForClient();  // Sitzung läuft (auch während der Suche), aber noch kein Gerät verbunden
 bool hasWifiClients();        // Gibt true zurück wenn mindestens ein Gerät verbunden ist
 uint32_t wifiMsgDropped();    // verworfene WLAN-Nachrichten (Queue voll) seit dem Start; sollte 0 sein
 

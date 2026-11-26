@@ -108,12 +108,14 @@ enum class Ev : uint8_t {
     WIFI_TUNE_CLEARED = 113, // "WiFi tune cleared" — WLAN-Optimierung: Messwerte gelöscht
     HOTSPOT_STARTED_WITH_STA = 114, // "Hotspot + STA started" — Hotspot gestartet, Heimnetz wird dazu verbunden
     STA_OFF_WITH_HOTSPOT = 115, // "STA off with hotspot" — Heimnetz aus, weil der Hotspot aus ist
-    STA_HOME_LOST = 116, // "STA lost, retry later" — Heimnetz verloren, solange der Hotspot läuft: neuer Versuch folgt
+    STA_HOME_LOST = 116, // "STA lost, hotspot only" — Heimnetz verloren, solange der Hotspot läuft: bis zum nächsten Knopfdruck nur Hotspot
     LOGIN_OK = 117, // "Login ok" — Anmeldung über das Heimnetz erfolgreich
     LOGIN_FAILED = 118, // "Login failed" — Anmeldung über das Heimnetz: Passwort falsch
     LOGIN_LOCKED = 119, // "Login locked" — Anmeldung über das Heimnetz kurz gesperrt (zu viele Fehlversuche)
     AUTH_TOKEN_NEW = 120, // "Auth token new" — Neues Anmelde-Token (Hotspot-Passwort neu/geändert), alle Geräte abgemeldet
     STA_OFF_SETTING = 121, // "STA off (setting)" — Heimnetz aus: „Heimnetz mit dem Hotspot verbinden“ ausgeschaltet
+    STA_HOME_NOT_FOUND = 122, // "STA home not found, hotspot only" — Hotspot-Start: Heimnetz nicht gefunden, nur Hotspot
+    STA_HOME_FAILED = 123, // "STA home failed (reason <n>), hotspot only" — Hotspot-Start: Anmeldung am Heimnetz gescheitert, nur Hotspot (Grund nur seriell)
 
     // --- 130-179 Uhr (NTP / TSF / RDS / RTC-Quarz / Browser) ---
     NTP_STALE = 130, // "NTP stale" — NTP-Abgleich seit 24 h nicht mehr erfolgt, Status zurückgenommen
