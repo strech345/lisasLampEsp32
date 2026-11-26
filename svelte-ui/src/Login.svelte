@@ -6,6 +6,7 @@
   import { t } from "./lib/i18n.js";
 
   let password = "";
+  let showPw = false; // Augen-Knopf: Passwort im Klartext zeigen
   let busy = false;
   let error = "";
 
@@ -30,7 +31,13 @@
   <p class="muted">{$t("login.text")}</p>
   <form on:submit|preventDefault={submit}>
     <label for="loginPw">{$t("login.pw")}</label>
-    <input id="loginPw" type="password" autocomplete="current-password" bind:value={password} disabled={busy} />
+    <div class="pw-wrap">
+      <input id="loginPw" type={showPw ? "text" : "password"} autocomplete="current-password" value={password}
+        on:input={(e) => (password = e.target.value)} disabled={busy} />
+      <button type="button" class="pw-toggle" aria-pressed={showPw}
+        aria-label={$t(showPw ? "login.hidePw" : "login.showPw")} title={$t(showPw ? "login.hidePw" : "login.showPw")}
+        on:click={() => (showPw = !showPw)}>{showPw ? "🙈" : "👁"}</button>
+    </div>
     {#if error}<small class="login-error">{error}</small>{/if}
     <button class="btn-blue" type="submit" disabled={busy || !password} aria-busy={busy}>{$t("login.btn")}</button>
   </form>
@@ -58,7 +65,29 @@
     color: var(--pico-del-color, #c62828);
   }
 
-  .login button {
+  .login button[type="submit"] {
     width: 100%;
+  }
+
+  /* Augen-Knopf rechts im Passwortfeld */
+  .pw-wrap {
+    position: relative;
+  }
+  .pw-wrap input {
+    padding-right: 3rem;
+  }
+  .pw-toggle {
+    position: absolute;
+    top: 0;
+    right: 0;
+    height: var(--pico-form-element-height, 2.75rem);
+    width: 2.75rem;
+    margin: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font-size: 1.1rem;
+    line-height: 1;
   }
 </style>

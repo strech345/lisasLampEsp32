@@ -4,7 +4,7 @@
   import { messageStore } from "./stores/messageStore.js";
   import CheckButton from "./components/CheckButton.svelte";
   import { WIFI_KEYS, systemStore, lampName, celebrations } from "./stores/systemStore.js";
-  import { getJson, postJson, authHeaders, downloadBytes } from "./lib/api.js";
+  import { getJson, postJson, authHeaders, downloadBytes, logout } from "./lib/api.js";
   import { isMockEnabled } from "./lib/mockData.js";
   import { limits, applyLimits } from "./stores/limitsStore.js";
   import SystemMonitor from "./components/SystemMonitor.svelte";
@@ -132,6 +132,7 @@
     loadRdsStatus();
     loadRtcCrystalStatus();
     resumeTune();
+    loadNetInfo(); // via (Hotspot/Heimnetz) und loginRequired: Abmelde-Knopf unter Persönlich, Sperren der Werkzeuge
     // Beim Verlassen Intervalle aufräumen
     return () => {
       stopRdsPolling();
@@ -1087,6 +1088,13 @@
             on:click={addPartyDay}>{$t("set.personal.add")}</button>
         </div>
         </fieldset>
+        {#if viaHome && net.loginRequired}
+          <!-- Abmelden: nur über das Heimnetz (über den Hotspot gibt es keine Anmeldung), nur dieses Gerät -->
+          <div class="logout-row">
+            <button type="button" class="btn-small" on:click={logout}>{$t("set.personal.logout")}</button>
+            <small class="hint">{$t("set.personal.logoutHint")}</small>
+          </div>
+        {/if}
       </div>
     {/if}
   </div>
@@ -2074,6 +2082,14 @@
     to {
       transform: rotate(360deg);
     }
+  }
+
+  .logout-row {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.25rem;
+    margin-top: var(--pico-spacing);
   }
 
   /* Seitensperre während des Messlaufs: deckt alles ab und fängt jeden Klick */

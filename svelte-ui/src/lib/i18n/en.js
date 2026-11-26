@@ -17,6 +17,8 @@ export default {
   "login.text": "The lamp is reachable via your home WiFi. Please enter its hotspot password once – this device will remember the login.",
   "login.pw": "Hotspot password",
   "login.btn": "Log in",
+  "login.showPw": "Show password",
+  "login.hidePw": "Hide password",
   "login.wrong": "Wrong password.",
 
   // --- Hauptseite ---
@@ -342,6 +344,8 @@ export default {
   "set.personal.remove": "Remove party day",
   "set.personal.none": "No party days.",
   "set.personal.add": "Add party day",
+  "set.personal.logout": "Log out",
+  "set.personal.logoutHint": "Logs out only this device on the home WiFi; the page asks for the hotspot password again next time. Other devices stay logged in.",
   "set.val.lampName": "The name must be 1–{max} characters long.",
   "set.val.partyDay": "A party day is invalid (day does not fit the month).",
   "set.debug.statusLed": "Status LED",

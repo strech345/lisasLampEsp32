@@ -17,6 +17,8 @@ export default {
   "login.text": "Die Lampe ist über das Heimnetz erreichbar. Bitte einmal das Passwort ihres Hotspots eingeben – danach merkt sich dieses Gerät die Anmeldung.",
   "login.pw": "Hotspot-Passwort",
   "login.btn": "Anmelden",
+  "login.showPw": "Passwort anzeigen",
+  "login.hidePw": "Passwort verbergen",
   "login.wrong": "Passwort falsch.",
 
   // --- Hauptseite ---
@@ -342,6 +344,8 @@ export default {
   "set.personal.remove": "Party-Tag entfernen",
   "set.personal.none": "Keine Party-Tage.",
   "set.personal.add": "Party-Tag hinzufügen",
+  "set.personal.logout": "Abmelden",
+  "set.personal.logoutHint": "Meldet nur dieses Gerät im Heimnetz ab; beim nächsten Aufruf fragt die Seite wieder nach dem Hotspot-Passwort. Andere Geräte bleiben angemeldet.",
   "set.val.lampName": "Der Name muss 1–{max} Zeichen lang sein.",
   "set.val.partyDay": "Ein Party-Tag ist ungültig (Tag passt nicht zum Monat).",
   "set.debug.statusLed": "Status-LED",

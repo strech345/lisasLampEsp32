@@ -125,6 +125,13 @@ export async function login(password) {
   needsLogin.set(false);
 }
 
+// Abmelden (nur dieses Gerät, nur im Heimnetz): Token vergessen und die Anmeldung zeigen. Andere Geräte bleiben
+// angemeldet — das Token gilt für alle, bis das Hotspot-Passwort geändert wird.
+export function logout() {
+  setToken("");
+  needsLogin.set(true);
+}
+
 // Prüft ob die Lampe erreichbar ist (GET /ping, max. 5 s); true/false, wirft nie (401 = erreichbar)
 export async function ping() {
   const controller = new AbortController();
