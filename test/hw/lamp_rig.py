@@ -56,12 +56,19 @@ def lamp_console(rig: Rig, line: str, timeout: float = 8.0) -> str:
 
 
 def tsf_backup(rig: Rig) -> str:
-    """TSF-Bezugspunkte der Lampe als Base64 (Befehlszeile "tsf"); "" = keine oder Lampe antwortet nicht."""
-    try:
-        data = lamp_console(rig, "tsf")
-    except (TimeoutError, AssertionError):
-        return ""
-    return data if re.fullmatch(r"[A-Za-z0-9+/=]+", data) else ""
+    """TSF-Bezugspunkte der Lampe als Base64 (Befehlszeile "tsf"); "" = keine oder Lampe antwortet nicht.
+    Schreibt die Lampe gleichzeitig eine andere Logzeile, kann die an der Antwort hängen (gesehen: „…FgA=STA Got IP“)
+    — dann bis zu dreimal neu fragen, statt die Sicherung stillschweigend als leer zu werten (sonst gingen die
+    TSF-Daten beim Werksreset am Ende verloren)."""
+    for _ in range(3):
+        try:
+            data = lamp_console(rig, "tsf")
+        except (TimeoutError, AssertionError):
+            return ""
+        if re.fullmatch(r"[A-Za-z0-9+/]*={0,2}", data) and len(data) % 4 == 0:
+            return data
+        time.sleep(0.5)
+    return ""
 
 
 def tsf_restore(rig: Rig, data: str) -> None:
