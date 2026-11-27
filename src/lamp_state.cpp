@@ -394,6 +394,12 @@ void switchLightSet(int delta) {
     logEventf(Ev::SCENE_CHANGED, "Scene %u", cfg.activeSet + 1);
 }
 
+// Lampe aus (Sleep) und kein Alert offen? Dann schaltet ein Klick sie nur ein — der Drehknopf löst ihn
+// deshalb schon beim Drücken aus, damit ein langer Druck (WLAN) die Lampe nicht erst nach 2 s einschaltet
+bool isLampSwitchedOff() {
+    return *s_lampState == LAMP_STATE_SLEEP && getActiveAlertType() == ALERT_NONE;
+}
+
 // Reagiert auf kurzen Drucktaster-Druck: je nach Zustand stoppen oder Gute-Nacht starten
 void onShortPress() {
     // Druck während der Hotspot-Animation: nur abbrechen, keine weitere Aktion (kein Blitz)

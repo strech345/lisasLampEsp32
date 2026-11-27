@@ -47,9 +47,13 @@ Die Wirkung hängt vom aktuellen Zustand ab (Details: [zustaende.md](zustaende.m
 | Feier-Modus läuft | Feier-Modus beenden (für heute) | roter Blitz |
 | Normalbetrieb | **Gute-Nacht-Modus starten** | grüner Blitz |
 
+Ist die Lampe aus (Sleep, auch im Deep Sleep), geht sie schon beim **Drücken** an, nicht erst beim Loslassen.
+Hält man weiter, startet nach 2 s zusätzlich das WLAN (siehe unten) — die Lampe bleibt dabei an.
+
 ## Drehknopf lang drücken (2 s halten, ohne Drehen)
 
 - Hotspot einschalten (Weboberfläche erreichbar); er startet noch während des Haltens nach 2 s.
+  War die Lampe aus, ist sie da schon an (sie geht beim Drücken an, auch beim Aufwecken aus dem Deep Sleep).
   Das ist der **einzige** Weg zum Hotspot — beim
   Start verbindet sich die Lampe nur mit dem Heim-WLAN.
 - Mit eingetragenem Heim-WLAN und eingeschaltetem **Heimnetz mit dem Hotspot verbinden** (Standard: an)

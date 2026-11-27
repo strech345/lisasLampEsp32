@@ -21,6 +21,9 @@ void updateLed();
 // Kurzer Tastendruck: schaltet Lampe ein/aus oder beendet aktive Modi
 void onShortPress();
 
+// true, wenn die Lampe aus ist (Sleep, kein Alert) — ein Klick schaltet sie dann nur ein
+bool isLampSwitchedOff();
+
 // Bricht den wartenden Hotspot bei einer Bedienung (Drücken/Drehen) ab: Animation und Hotspot aus;
 // sonst ohne Wirkung
 bool dismissApAnimation(); // true wenn abgebrochen wurde

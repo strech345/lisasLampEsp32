@@ -49,6 +49,8 @@ struct LampButtonState {
     unsigned long lastTimeButtonDown = 0;
     bool wasButtonDown = false;
     bool longPressHandled = false;
+    // Klick schon während des Drückens ausgelöst (Lampe war aus) bzw. Weck-Druck → beim Loslassen kein Klick
+    bool shortPressHandled = false;
 };
 
 // Drucktaster des Drehknopfs (auf Dateiebene, damit initRotaryEncoder() einen Weck-Druck ausblenden kann)
@@ -168,30 +170,42 @@ void initRotaryEncoder(byte value, RotaryEncoderCallback callback) {
     s_lastDetentPos = rotaryEncoder.readEncoder();
     serialPrintf("Encoder: Ruhepegel DT=%d CLK=%d", (int)s_restDt, (int)s_restClk);
 
-    // Knopf beim Start noch gedrückt (Aufwecken per Druck, die Lampe ist nach ~0,35 s bereit): Diesen Druck
-    // als „schon behandelt“ markieren. Sonst wertete process_button() das Loslassen als kurzen Klick →
-    // onShortPress() → Gute Nacht direkt nach dem Einschalten (bzw. nach 2 s als langer Druck → Hotspot).
+    // Knopf beim Start noch gedrückt (Aufwecken per Druck, die Lampe ist nach ~0,35 s bereit und schon an):
+    // Der Weck-Druck zählt als der Klick, der die Lampe eingeschaltet hat. Das Loslassen darf daher keinen
+    // weiteren Klick auslösen (sonst onShortPress() → Gute Nacht direkt nach dem Einschalten). Hält man
+    // weiter, startet nach 2 s wie gewohnt das WLAN (langer Druck bleibt erlaubt).
     if(rotaryEncoder.isEncoderButtonDown()) {
         s_rotaryState.wasButtonDown = true;
-        s_rotaryState.longPressHandled = true;
+        s_rotaryState.longPressHandled = false;
+        s_rotaryState.shortPressHandled = true;
         s_rotaryState.lastTimeButtonDown = millis();
-        serialPrint("Encoder: Taste beim Start gedrückt (Aufwecken) — Druck wird ignoriert");
+        serialPrint("Encoder: Taste beim Start gedrückt (Aufwecken) — Halten startet das WLAN");
     }
 }
 
 
 // Allgemeine Drucktaster-Logik: erkennt kurzen und langen Druck (ab longMs, noch während des Haltens),
 // verhindert Doppelauslösung. rotated != nullptr: wurde währenddessen gedreht, entfällt beides.
+// earlyClick != nullptr: liefert true, wenn der Klick schon beim Drücken (nach der Entprellzeit) auslösen
+// soll statt erst beim Loslassen — dann folgt beim Loslassen kein Klick mehr, der lange Druck bleibt möglich.
 void process_button(bool isDown, LampButtonState& state, RotaryEncoderEventType shortEvent,
                     RotaryEncoderEventType longEvent, unsigned long currentMillis, unsigned long longMs,
-                    bool* rotated = nullptr) {
+                    bool* rotated = nullptr, bool (*earlyClick)() = nullptr) {
     if(isDown) {
         if(!state.wasButtonDown) {
             // Taste frisch gedrückt → Zeitstempel merken
             state.lastTimeButtonDown = currentMillis;
             state.longPressHandled = false;
+            state.shortPressHandled = false;
             if(rotated)
                 *rotated = false;
+        } else if(earlyClick && !state.shortPressHandled && !state.longPressHandled && !(rotated && *rotated)
+                  && currentMillis - state.lastTimeButtonDown >= shortPressAfterMiliseconds && earlyClick()) {
+            // Entprellzeit vorbei und die Lampe ist aus → sofort einschalten wie beim Klick
+            if(_rotaryEncoderCallback) {
+                _rotaryEncoderCallback(shortEvent, 0);
+            }
+            state.shortPressHandled = true;
         } else if(!state.longPressHandled && !(rotated && *rotated)
                   && (currentMillis - state.lastTimeButtonDown >= longMs)) {
             // Langer Druck erkannt → einmal auslösen
@@ -205,7 +219,7 @@ void process_button(bool isDown, LampButtonState& state, RotaryEncoderEventType 
     }
 
     // Taste losgelassen: kurzer Druck wenn kein langer Druck stattfand und nicht gedreht wurde
-    if(state.wasButtonDown && !state.longPressHandled && !(rotated && *rotated)) {
+    if(state.wasButtonDown && !state.longPressHandled && !state.shortPressHandled && !(rotated && *rotated)) {
         // Nur ein wirklich kurzer Klick (50–500 ms) löst eine Aktion aus; länger gehalten, aber vor dem
         // langen Druck losgelassen → keine Aktion
         unsigned long held = currentMillis - state.lastTimeButtonDown;
@@ -218,9 +232,12 @@ void process_button(bool isDown, LampButtonState& state, RotaryEncoderEventType 
     state.wasButtonDown = false;
 }
 
+// Drehknopf-Taster: Ist die Lampe aus, schaltet schon das Drücken sie ein (nicht erst das Loslassen) —
+// hält man weiter, startet nach 2 s zusätzlich das WLAN
 void handle_rotary_button(unsigned long currentMillis) {
     process_button(rotaryEncoder.isEncoderButtonDown(), s_rotaryState, RotaryEncoderEventType::ShortClick,
-                   RotaryEncoderEventType::LongClick, currentMillis, rotaryLongPressMs, &s_rotatedWhileHeld);
+                   RotaryEncoderEventType::LongClick, currentMillis, rotaryLongPressMs, &s_rotatedWhileHeld,
+                   isLampSwitchedOff);
 }
 
 // Boot-Taste: kurzer Druck (ohne Funktion) und Werksreset nach 10 s; während des Haltens rotes Blinken

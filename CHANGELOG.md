@@ -48,6 +48,10 @@
   Auswahlfeld ein Quadrat in der gewählten Farbe (ohne Rahmen, gleiche Rundung wie das Feld); ein Klick darauf
   öffnet den Farbwähler. Der Auswahlpfeil bleibt links daneben.
 
+- **Langer Druck bei ausgeschalteter Lampe:** Die Lampe geht sofort beim Drücken an (wie beim kurzen Klick),
+  nach 2 s Halten startet zusätzlich das WLAN. Vorher blieb sie bis zum WLAN-Start dunkel; nach dem Aufwecken
+  aus dem Deep Sleep startete das Halten gar kein WLAN, weil der Weck-Druck komplett ignoriert wurde.
+
 - **TSF: Gang-Filter (Kalman) statt Messung in 2-h-Abschnitten:** Je Router werden Phase und Gang samt
   Unsicherheit aus allen NTP-Snapshots geschätzt; Ausrutscher (falscher NTP-Wert) werden verworfen, Zählersprünge
   und Gangänderungen erkannt, ein falscher Start-Gang korrigiert sich selbst. Simulation über 15 Szenarien
