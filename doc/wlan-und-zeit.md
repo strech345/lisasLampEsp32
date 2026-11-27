@@ -24,8 +24,8 @@ Start aus.
 
 ### Heimnetz-Zugang
 
-Einstellbar unter **WLAN → Hotspot → Heimnetz mit dem Hotspot verbinden** (`homeWithHotspot`, **Standard aus** — dann verhält sich alles wie vor dem Heimnetz-Zugang: Hotspot allein,
-Oberfläche im Heimnetz gesperrt (403), ein laufender Abgleich trennt wie geplant;
+Einstellbar unter **WLAN → Hotspot → Heimnetz mit dem Hotspot verbinden** (`homeWithHotspot`, **Standard an**; ausgeschaltet verhält sich alles wie vor dem Heimnetz-Zugang: Hotspot
+allein, Oberfläche im Heimnetz gesperrt (403), ein laufender Abgleich trennt wie geplant;
 darunter der Hinweis auf den gemeinsamen Kanal). Ausschalten trennt ein bestehendes Heimnetz neben dem Hotspot
 sofort (`homeWithHotspotChanged()`, ein laufender Abgleich darf fertig werden); Einschalten verbindet bei
 laufendem Hotspot sofort — nur auf dessen Kanal (`homeReconnectOnApChannel()`, Probe), sonst ab dem nächsten

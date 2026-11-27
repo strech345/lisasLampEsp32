@@ -2,6 +2,9 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **„Heimnetz mit dem Hotspot verbinden“ ist jetzt Standard:** Nach einem Werksreset (bzw. bei neuer Lampe) ist der
+  Heimnetz-Zugang eingeschaltet. Bestehende Einstellungen bleiben, wie sie sind.
+
 - **Kein Blitz beim Einschalten und beim WLAN-Start:** Schaltet ein Druck die Lampe aus dem Sleep ein, blitzt sie
   nicht mehr grün — das Angehen ist Rückmeldung genug. Auch der lange Druck (WLAN) blitzt nicht mehr (der gelbe
   Hinweis wirkte auf den LEDs grün); es läuft gleich der blaue Komet.
