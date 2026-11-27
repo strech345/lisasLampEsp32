@@ -2,6 +2,10 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **Kein Blitz beim Einschalten und beim WLAN-Start:** Schaltet ein Druck die Lampe aus dem Sleep ein, blitzt sie
+  nicht mehr grün — das Angehen ist Rückmeldung genug. Auch der lange Druck (WLAN) blitzt nicht mehr (der gelbe
+  Hinweis wirkte auf den LEDs grün); es läuft gleich der blaue Komet.
+
 - **Webserver-Bibliothek gewechselt, Absturz beim Trennen von Push-Clients behoben:** `mathieucarbou/ESPAsyncWebServer
   3.6.0` griff beim Abmelden eines SSE-Clients auf einen gelöschten Listeneintrag zu und brachte die Lampe zum
   Absturz — oft beim Messlauf über das Heimnetz (die offene Seite verbindet sich bei jedem Mess-Schritt neu).

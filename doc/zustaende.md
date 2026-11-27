@@ -78,7 +78,7 @@ Timer-Wakeup für den Zeitabgleich) nicht erneut.
 | Zustand | Kurzer Druck | Drehen |
 |---|---|---|
 | Normalbetrieb | → Gute Nacht (grüner Blitz) | Helligkeit ändern |
-| Sleep | → Normalbetrieb (grüner Blitz) | → Normalbetrieb mit neuer Helligkeit |
+| Sleep | → Normalbetrieb (kein Blitz) | → Normalbetrieb mit neuer Helligkeit |
 | Wecker | Wecker stoppen → Normalbetrieb (roter Blitz) | Helligkeit (wird vom Weckverlauf überschrieben) |
 | Gute Nacht | beenden → Normalbetrieb (roter Blitz) | beenden → Normalbetrieb mit neuer Helligkeit |
 | Feier-Modus | für heute beenden → Normalbetrieb (roter Blitz) | Helligkeit ändern |
@@ -87,6 +87,6 @@ Timer-Wakeup für den Zeitabgleich) nicht erneut.
 | Systemwarnung/-fehler | → Gute Nacht | → Normalbetrieb mit neuer Helligkeit |
 
 Gedrückt halten + drehen wechselt in jedem Zustand das Szene (siehe [bedienung.md](bedienung.md)).
-Langer Druck (2 s, ohne Drehen) schaltet in jedem Zustand das WLAN mit Hotspot ein (kurzer gelber Hinweis, danach der
+Langer Druck (2 s, ohne Drehen) schaltet in jedem Zustand das WLAN mit Hotspot ein (ohne Blitz gleich der
 blaue Komet bis sich ein Gerät verbindet, am Hotspot oder über das Heimnetz). „Hotspot abbrechen“ schaltet auch den
 Heimnetz-Zugang aus; nur ein Zeitabgleich, der schon vor dem langen Druck lief, darf noch fertig werden.

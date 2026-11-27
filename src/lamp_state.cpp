@@ -412,7 +412,8 @@ void onShortPress() {
     if(*s_lampState == LAMP_STATE_SLEEP) {
         serialPrint("stopping sleep mode");
         *s_lampState = LAMP_STATE_DEFAULT;
-        s_pendingFlash = COLOR_GREEN;
+        // Kein Blitz: Das Angehen der Lampe ist Rückmeldung genug — auch wenn der Druck weitergehalten wird und
+        // nach 2 s das WLAN (blauer Komet) startet
         return;
     }
     if(*s_lampState == LAMP_STATE_ALARM) {

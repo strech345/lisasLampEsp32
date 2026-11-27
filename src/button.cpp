@@ -75,10 +75,10 @@ void myRotaryEncoderCallback(RotaryEncoderEventType eventType, int16_t value) {
         onShortPress();
         break;
     case RotaryEncoderEventType::LongClick:
-        // Langer Druck (2 s, ohne Drehen): Hotspot einschalten, gelber Blitz als Bestätigung
+        // Langer Druck (2 s, ohne Drehen): Hotspot einschalten — ohne Blitz, der blaue Komet (Warte-Animation)
+        // ist Rückmeldung genug (der frühere gelbe Blitz wirkte auf den LEDs grün)
         serialPrint("LongClick Event!");
         logEventf(Ev::BUTTON_WIFI_LONG_PRESS, "WiFi started (long press)");
-        startAlert(ALERT_WARNING, 200);
         startWifi();
         break;
     case RotaryEncoderEventType::Rotate: {

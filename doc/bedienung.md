@@ -41,7 +41,7 @@ Die Wirkung hängt vom aktuellen Zustand ab (Details: [zustaende.md](zustaende.m
 | Zustand | Wirkung | Rückmeldung |
 |---|---|---|
 | Kurzer Hinweis aktiv | Hinweis beenden, vorheriger Zustand | — |
-| Sleep (Lampe aus) | Lampe einschalten | grüner Blitz |
+| Sleep (Lampe aus) | Lampe einschalten (schon beim Drücken) | keiner — die Lampe geht an |
 | Wecker läuft | Wecker stoppen | roter Blitz |
 | Gute Nacht läuft | Gute Nacht beenden | roter Blitz |
 | Feier-Modus läuft | Feier-Modus beenden (für heute) | roter Blitz |
@@ -74,7 +74,7 @@ Die Wirkung hängt vom aktuellen Zustand ab (Details: [zustaende.md](zustaende.m
     auch erreichbar unter 192.168.…“ mit Link (grün) oder „Heimnetz nicht gefunden / Anmeldung gescheitert
     (Passwort falsch?) / Verbindung verloren – nur Hotspot“ mit dem Hinweis auf den nächsten langen Druck
     (orange). Die Seite fragt das während der Suche alle 1,5 s ab, danach alle 10 s (`/get_net_info`, `sta.home`).
-- Kurzer gelber Blitz als Bestätigung, danach läuft ein **blauer Komet** über die Pixel, bis sich ein
+- Ohne Blitz läuft gleich ein **blauer Komet** über die Pixel, bis sich ein
   Gerät verbindet (am Hotspot oder über das Heimnetz). Dann kehrt die Lampe in ihren vorherigen Zustand
   zurück (aus bleibt aus).
 - Die Animation hat Vorrang vor einem Wecker; der läuft im Hintergrund weiter.
