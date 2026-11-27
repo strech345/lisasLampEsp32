@@ -1,4 +1,4 @@
-<!-- Einstellungsseite: Persönliches, WLAN/Hotspot, Energie & Uhr, Warnungen, System, Debug und Event-Log (Accordion). -->
+<!-- Einstellungsseite: Persönliches, WLAN/Hotspot, Energie & Uhr, LEDs, Töne, System, Debug und Event-Log (Accordion). -->
 <script>
   import { onMount } from "svelte";
   import { messageStore } from "./stores/messageStore.js";
@@ -103,6 +103,13 @@
   let rtcCrystalChanged = false;
   let restarting = false;
 
+  // Töne: Lautsprecher (MAX98357A an den RDS-Pins G5–G7, schließt RDS aus). Stufen 0–7 wie in der Firmware.
+  let speakerOn = false;
+  let speaker4Ohm = false;
+  let speakerPower = 3; // Belastbarkeit-Stufe → SPEAKER_WATTS
+  let volume = 3;       // Lautstärke-Stufe 0 (leise) … 7 (Grenze des Lautsprechers)
+  const SPEAKER_WATTS = [0.25, 0.5, 0.75, 1, 1.5, 2, 2.5, 3];
+
   // Persönliches: Name der Lampe und Party-Tage (eigener Speichern-Knopf)
   // Grenzen (Anzahl Party-Tage, Namenslänge, LEDs, Zeiten) kommen aus der Firmware: $limits (limitsStore.js)
   let personalName = "";
@@ -172,6 +179,10 @@
       serialLogEnabled = s.serialLogEnabled ?? true;
       eventLogEnabled = s.eventLogEnabled ?? true;
       logToUsb = s.logToUsb ?? false;
+      speakerOn = s.speakerOn ?? false;
+      speaker4Ohm = s.speaker4Ohm ?? false;
+      speakerPower = s.speakerPower ?? 3;
+      volume = s.volume ?? 3;
       personalName = s.lampName || "";
       personalDays = (s.celebrations || []).map((c) => ({ month: c.month, day: c.day }));
       personalOriginal = JSON.stringify({ n: personalName, d: personalDays });
@@ -196,6 +207,31 @@
       showError($t("set.err.saveFailed"), e);
       loadSwitches();
     }
+  }
+
+  // Schaltet den Lautsprecher ein/aus (sofort, kein Neustart); bei RDS an lehnt die Lampe mit 409 ab
+  async function handleSpeakerToggle() {
+    try {
+      await setOption("speaker", speakerOn);
+    } catch (e) {
+      showError($t("set.err.saveFailed"), e);
+      loadSwitches();
+    }
+  }
+
+  // Speichert eine Lautsprecher-Stufe (speaker4Ohm, speakerPower, volume) sofort; bei Fehler Stand neu laden
+  async function saveSpeakerField(field, value) {
+    try {
+      await postJson("/set_system_config", { [field]: value });
+    } catch (e) {
+      showError($t("set.err.saveFailed"), e);
+      loadSwitches();
+    }
+  }
+
+  // Belastbarkeit als Text in der gewählten Sprache, z. B. Stufe 0 → "0,25 W" (de) bzw. "0.25 W" (en)
+  function wattText(level, _lang) {
+    return `${SPEAKER_WATTS[level].toLocaleString(localeFor(_lang))} W`;
   }
 
   // Speichert einen Debug-Schalter; bei Fehler Stand neu laden
@@ -1461,12 +1497,15 @@
             <input
               type="checkbox"
               bind:checked={rdsClockEnabled}
-              disabled={!rdsClockEnabled && !(rdsStatus && rdsStatus.present)}
+              disabled={!rdsClockEnabled && (speakerOn || !(rdsStatus && rdsStatus.present))}
               on:change={handleRdsToggle}
             />
             {$t("set.clock.rds")}
           </label>
           <small>{$t("set.clock.rdsHint")}</small>
+          {#if speakerOn && !rdsClockEnabled}
+            <div class="fallback-status"><span>{$t("set.clock.rdsSpeakerOn")}</span></div>
+          {/if}
           {#if rdsStatus && !rdsStatus.present}
             <div class="fallback-status"><span>{$t("set.clock.rdsNone")}</span></div>
           {/if}
@@ -1590,6 +1629,61 @@
           </label>
           <small>{$t("set.debug.statusLedHint")}</small>
         </section>
+        </fieldset>
+      </div>
+    {/if}
+  </div>
+
+  <!-- Accordion: Töne (Lautsprecher an/aus, Lautstärke, 4/8 Ω, Belastbarkeit) -->
+  <div class="acc-item" class:open={openSection === "sounds"}>
+    <button class="acc-head" type="button" on:click={() => toggleSection("sounds")}>
+      <span class="acc-icon">{openSection === "sounds" ? "▾" : "▸"}</span>
+      {$t("set.acc.sounds")}
+    </button>
+    {#if openSection === "sounds"}
+      <div class="acc-body">
+        <fieldset class="plain" disabled={!$online}>
+        <section class="warnings-section group">
+          <label class="warnings-label">
+            <!-- Einschalten nur, wenn RDS aus ist (gleiche Pins); ausschalten geht immer -->
+            <input type="checkbox" bind:checked={speakerOn}
+              disabled={!speakerOn && rdsClockEnabled}
+              on:change={handleSpeakerToggle} />
+            {$t("set.sound.speaker")}
+          </label>
+          <small>{$t("set.sound.speakerHint")}</small>
+          {#if rdsClockEnabled && !speakerOn}
+            <div class="fallback-status"><span>{$t("set.sound.rdsOn")}</span></div>
+          {/if}
+        </section>
+
+        <div class="group">
+          <!-- Lautstärke: eine für alle Klänge, 8 Stufen; gespeichert beim Loslassen -->
+          <div class="nrow nrow-text">
+            <label for="volume">{$t("set.sound.volume")}<small class="std">{stdText($limits.defaults.volume + 1, "", $t)}</small></label>
+            <span class="sound-level">{volume + 1} / {SPEAKER_WATTS.length}</span>
+          </div>
+          <input id="volume" class="sound-range" type="range" min="0" max={SPEAKER_WATTS.length - 1} step="1"
+            bind:value={volume} on:change={() => saveSpeakerField("volume", volume)} />
+
+          <!-- Lautsprecher: Widerstand und Belastbarkeit ergeben die Obergrenze der Lautstärke -->
+          <div class="nrow">
+            <label for="speakerOhm">{$t("set.sound.ohm")}<small class="std">{stdText($limits.defaults.speaker4Ohm ? "4 Ω" : "8 Ω", "", $t)}</small></label>
+            <select id="speakerOhm" value={speaker4Ohm ? 4 : 8}
+              on:change={(e) => { speaker4Ohm = e.target.value === "4"; saveSpeakerField("speaker4Ohm", speaker4Ohm); }}>
+              <option value={8}>8 Ω</option>
+              <option value={4}>4 Ω</option>
+            </select>
+          </div>
+          <div class="nrow">
+            <label for="speakerPower">{$t("set.sound.power")}<small class="std">{stdText(wattText($limits.defaults.speakerPower, $lang), "", $t)}</small></label>
+            <select id="speakerPower" value={speakerPower}
+              on:change={(e) => { speakerPower = Number(e.target.value); saveSpeakerField("speakerPower", speakerPower); }}>
+              {#each SPEAKER_WATTS as _, i}<option value={i}>{wattText(i, $lang)}</option>{/each}
+            </select>
+          </div>
+          <small class="nrow-hint">{$t("set.sound.powerHint")}</small>
+        </div>
         </fieldset>
       </div>
     {/if}
@@ -2032,6 +2126,16 @@
   /* Textzeile: Bezeichnung | breites Feld (NTP-Server) */
   .nrow.nrow-text {
     grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  /* Töne: Stufe rechtsbündig neben „Lautstärke“, Regler über die ganze Breite darunter */
+  .sound-level {
+    justify-self: end;
+    font-variant-numeric: tabular-nums;
+  }
+  .sound-range {
+    width: 100%;
+    margin: 0.25rem 0 0;
   }
 
   /* Minutenzeile: Bezeichnung | Feld | Einheit (wie die Dauer auf der Startseite) */

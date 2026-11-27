@@ -52,6 +52,10 @@ static_assert(MAX_ALARMS * 80 + MAX_LIGHT_SETS * 70 + 200 <= MAX_BODY_SIZE,
 #define DEFAULT_TX_POWER 34 // 8,5 dBm: Lampe steht nah am Router; schon ab 15 dBm litt die Strecke zum Handy (Messung 24.11.2026)
 #define DEFAULT_AP_BANDWIDTH 40 // Hotspot HT40: bisher fest so, im Test die beste Einstellung
 #define DEFAULT_STA_BANDWIDTH 0
+// Töne: Lautsprecher-Stufen 0–7 (je 3 Bit in SystemSettings); Standard 8 Ω, 1 W, mittlere Lautstärke
+#define SPEAKER_LEVEL_MAX 7
+#define DEFAULT_SPEAKER_POWER 3 // 1 W
+#define DEFAULT_VOLUME 3
 // true, wenn v ein gültiger Bandbreiten-Wert ist (0 = Treiber-Standard, 20, 40)
 inline bool isBandwidth(int v) {
     return v == 0 || v == 20 || v == 40;
@@ -119,6 +123,11 @@ struct SystemSettings {
     int8_t txPower;        // Sendeleistung für Hotspot UND Heimnetz (ein Funkteil), 0,25 dBm (z. B. 34 = 8,5 dBm)
     uint8_t apBandwidth;   // Hotspot: 0 = Treiber-Standard, 20 = HT20, 40 = HT40
     uint8_t staBandwidth;  // Heimnetz: 0 = Treiber-Standard, 20 = HT20, 40 = HT40
+    // --- Töne: Lautsprecher (MAX98357A an G5–G7, schließt RDS aus), zusammen ein Byte ---
+    uint8_t speakerOn    : 1; // 1 = Lautsprecher verwenden (nie zusammen mit rdsClockEnabled)
+    uint8_t speaker4Ohm  : 1; // 1 = 4 Ω, 0 = 8 Ω
+    uint8_t speakerPower : 3; // Belastbarkeit Stufe 0–7 (0,25 · 0,5 · 0,75 · 1 · 1,5 · 2 · 2,5 · 3 W)
+    uint8_t volume       : 3; // Lautstärke Stufe 0–7 für alle Klänge (0 = leiseste, 7 = Grenze des Lautsprechers)
 };
 
 // Messwerte der WLAN-Optimierung je Kombination aus Sendeleistung (TX_LEVELS) und Bandbreite (HT20, HT40),
@@ -182,7 +191,8 @@ enum StateChangeType {
     STATE_CHANGE_STATUS_LED,    // (bool*) Debug: Status-LED an/aus
     STATE_CHANGE_SERIAL_LOG,    // (bool*) Debug: serielle Logs an/aus
     STATE_CHANGE_EVENT_LOG,     // (bool*) Debug: Ereignisprotokoll aufzeichnen
-    STATE_CHANGE_LOG_USB        // (bool*) Debug: serielle Logs über USB (sonst UART RX/TX)
+    STATE_CHANGE_LOG_USB,       // (bool*) Debug: serielle Logs über USB (sonst UART RX/TX)
+    STATE_CHANGE_SPEAKER        // (bool*) Lautsprecher an/aus (an nur, wenn RDS aus ist)
 };
 
 // Aktueller Betriebszustand der Lampe — bestimmt welcher LED-Effekt aktiv ist

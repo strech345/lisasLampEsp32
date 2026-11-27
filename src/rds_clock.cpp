@@ -297,10 +297,19 @@ static void saveChannel(uint16_t ch) {
     saveSystemSettings(*g_settings);
 }
 
-// Initialisiert I2C-Bus, Power-Pin (LOW = aus) und gibt den letzten bekannten Kanal aus
+// Initialisiert I2C-Bus, Power-Pin (LOW = aus) und gibt den letzten bekannten Kanal aus;
+// bei eingeschaltetem Lautsprecher bleiben die Pins unberührt (kein Modul)
 void initRdsClock(const SystemSettings* settings, WiFiTestTracker* tracker, bool fromDeepSleep) {
     g_settings = settings;
     g_tracker  = tracker;
+
+    // Lautsprecher an: G5–G7 gehören dem I²S-Verstärker — kein pinMode, kein Wire.begin, keine Modulsuche.
+    // Wird er zur Laufzeit ausgeschaltet, sucht RDS erst nach dem nächsten Neustart wieder ein Modul.
+    if(settings->speakerOn) {
+        s_modulePresent = false;
+        serialPrint("RDS: aus (Lautsprecher an)");
+        return;
+    }
 
     pinMode(PIN_RDS_POWER, OUTPUT);
     digitalWrite(PIN_RDS_POWER, LOW);

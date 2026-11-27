@@ -50,6 +50,7 @@ struct PendingCommands {
     bool hasSerialLog = false, serialLog = false;
     bool hasEventLog = false, eventLog = false;
     bool hasLogUsb = false, logUsb = false;
+    bool hasSpeaker = false, speaker = false;
     bool hasLedCount = false;
     uint8_t ledCount = 0;
     bool ntpResync = false;
@@ -168,6 +169,10 @@ static void applySystemJson(const char* body) {
     memcpy(cur.lampName, neu.lampName, sizeof(cur.lampName));
     cur.celebrationCount = neu.celebrationCount;
     memcpy(cur.celebrations, neu.celebrations, sizeof(cur.celebrations));
+    // Töne: Lautsprecher und Lautstärke (an/aus nur über /set_option "speaker")
+    cur.speaker4Ohm = neu.speaker4Ohm;
+    cur.speakerPower = neu.speakerPower;
+    cur.volume = neu.volume;
     s_settingsDirty = true; // gespeichert wird einmal am Ende von processWebCommands()
     // Kein grünes Aufblitzen: die Oberfläche speichert bei jeder Feldänderung
     if(apChanged || staChanged) {
@@ -228,6 +233,10 @@ void queueWebCommand(StateChangeType type, void* data) {
         s_pending.logUsb = *static_cast<bool*>(data);
         s_pending.hasLogUsb = true;
         break;
+    case STATE_CHANGE_SPEAKER:
+        s_pending.speaker = *static_cast<bool*>(data);
+        s_pending.hasSpeaker = true;
+        break;
     case STATE_CHANGE_NTP_RESYNC:
         s_pending.ntpResync = true;
         break;
@@ -270,7 +279,7 @@ void processWebCommands() {
     xSemaphoreTake(s_pendingMutex, portMAX_DELAY);
     bool any = s_pending.hasWarnings || s_pending.hasDeepSleep ||
                s_pending.hasTsf || s_pending.hasRds || s_pending.hasRtc || s_pending.hasLedCount || s_pending.hasStatusLed ||
-               s_pending.hasSerialLog || s_pending.hasEventLog || s_pending.hasLogUsb || s_pending.ntpResync || s_pending.rdsSync || s_pending.hasClientTime ||
+               s_pending.hasSerialLog || s_pending.hasEventLog || s_pending.hasLogUsb || s_pending.hasSpeaker || s_pending.ntpResync || s_pending.rdsSync || s_pending.hasClientTime ||
                s_pending.restart || s_pending.factoryReset;
     if(any) {
         cmd = s_pending;
@@ -295,10 +304,25 @@ void processWebCommands() {
             s_settingsDirty = true;
             logEventf(cmd.tsf ? Ev::TSF_FALLBACK_ON : Ev::TSF_FALLBACK_OFF, "%s", cmd.tsf ? "TSF fallback enabled" : "TSF fallback disabled");
         }
+        // RDS und Lautsprecher hängen an denselben Pins (G5–G7): einschalten nur, wenn das andere aus ist.
+        // Die Webhandler lehnen das schon mit 409 ab; hier zählt der Stand in loop() (Aufträge können sich kreuzen).
         if(cmd.hasRds) {
-            s_systemSettings->rdsClockEnabled = cmd.rds;
-            s_settingsDirty = true;
-            logEventf(cmd.rds ? Ev::RDS_CLOCK_ON : Ev::RDS_CLOCK_OFF, "%s", cmd.rds ? "RDS clock enabled" : "RDS clock disabled");
+            if(cmd.rds && s_systemSettings->speakerOn) {
+                serialPrint("RDS: nicht eingeschaltet (Lautsprecher an)");
+            } else {
+                s_systemSettings->rdsClockEnabled = cmd.rds;
+                s_settingsDirty = true;
+                logEventf(cmd.rds ? Ev::RDS_CLOCK_ON : Ev::RDS_CLOCK_OFF, "%s", cmd.rds ? "RDS clock enabled" : "RDS clock disabled");
+            }
+        }
+        if(cmd.hasSpeaker) {
+            if(cmd.speaker && s_systemSettings->rdsClockEnabled) {
+                serialPrint("Lautsprecher: nicht eingeschaltet (RDS an)");
+            } else {
+                s_systemSettings->speakerOn = cmd.speaker ? 1 : 0;
+                s_settingsDirty = true;
+                logEventf(cmd.speaker ? Ev::SPEAKER_ON : Ev::SPEAKER_OFF, "%s", cmd.speaker ? "Speaker enabled" : "Speaker disabled");
+            }
         }
         if(cmd.hasLedCount) {
             // LED-Anzahl sofort anwenden und speichern

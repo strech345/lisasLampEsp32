@@ -9,7 +9,7 @@
 // notieren). Jeder neue Typ braucht einen Text in beiden Sprachdateien und einen Eintrag in evKnown().
 //
 // Blöcke (mit Reserve): 1-29 System/Neustart, 30-49 Lampenzustand/Szene, 50-79 Hinweise/Taster/
-// Einstellungen, 80-129 WLAN/Hotspot/Test/Suche, 130-179 Uhr, 180-219 OTA, 220-249 frei, 250-254 intern.
+// Einstellungen, 80-129 WLAN/Hotspot/Test/Suche, 130-179 Uhr, 180-219 OTA, 220-229 Ton, 230-249 frei, 250-254 intern.
 // 0 = ungültig. Neue Typen an das Ende ihres Blocks anhängen.
 #pragma once
 #include <stdint.h>
@@ -170,6 +170,10 @@ enum class Ev : uint8_t {
     OTA_FAIL_WRITE = 197, // "OTA failed: <Update.errorString()>" — Update fehlgeschlagen: Fehler beim Starten/Schreiben/Abschließen (Update-Bibliothek)
     OTA_FAIL_VERIFY = 198, // Update.end() eines Paketteils gescheitert — Prüfung fehlgeschlagen (MD5, Größe oder Image; Text der Update-Bibliothek nur seriell)
     OTA_FAIL_UPLOAD_INCOMPLETE = 199, // "OTA failed: Upload unvollständig." — Update fehlgeschlagen: Verbindung vor dem Ende abgerissen
+
+    // --- 220-229 Ton ---
+    SPEAKER_ON = 220, // "Speaker enabled" — Lautsprecher eingeschaltet
+    SPEAKER_OFF = 221, // "Speaker disabled" — Lautsprecher ausgeschaltet
 
     // --- 250 intern ---
     TIME_JUMP = 250, // "(intern)" — Nur Zeitabstand (> 45 Tage), wird nicht ausgeliefert

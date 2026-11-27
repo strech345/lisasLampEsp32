@@ -50,10 +50,12 @@ static const OptionDef OPTIONS[] = {
     {"serialLog", STATE_CHANGE_SERIAL_LOG},   // Debug
     {"eventLog", STATE_CHANGE_EVENT_LOG},     // Debug
     {"logUsb", STATE_CHANGE_LOG_USB},         // Debug: Logs über USB statt UART
+    {"speaker", STATE_CHANGE_SPEAKER},        // Töne: Lautsprecher (schließt RDS aus)
 };
 
 // POST /set_option {"option": "warnings|deepSleep|tsfFallback|rdsClock|rtcCrystal|statusLed|serialLog|
-//                    eventLog|logUsb", "enabled": bool}
+//                    eventLog|logUsb|speaker", "enabled": bool}
+// RDS und Lautsprecher teilen sich G5–G7: rdsClock an bei Lautsprecher an (und umgekehrt) → 409.
 // Legt einen Auftrag ab (Ausführung in loop(), kein WLAN-Neustart). Antwort bei rtcCrystal:
 // {"status":"restarting"}, sonst {"status":"ok"}. Aktuelle Werte liefert /get_system_config.
 static void handleSetOption(AsyncWebServerRequest* request, const String& body) {
@@ -71,6 +73,17 @@ static void handleSetOption(AsyncWebServerRequest* request, const String& body) 
     bool enabled = doc["enabled"];
     for(const OptionDef& opt : OPTIONS) {
         if(strcmp(opt.name, name) == 0) {
+            if(enabled && (opt.type == STATE_CHANGE_RDS_CLOCK || opt.type == STATE_CHANGE_SPEAKER)) {
+                const SystemSettings s = readSystemSettingsSnapshot();
+                if(opt.type == STATE_CHANGE_RDS_CLOCK && s.speakerOn) {
+                    sendError(request, 409, "Erst den Lautsprecher ausschalten.");
+                    return;
+                }
+                if(opt.type == STATE_CHANGE_SPEAKER && s.rdsClockEnabled) {
+                    sendError(request, 409, "Erst RDS ausschalten.");
+                    return;
+                }
+            }
             g_stateCallback(opt.type, static_cast<void*>(&enabled)); // Callback kopiert den Wert
             bool restart = opt.type == STATE_CHANGE_RTC_CRYSTAL;
             request->send(200, "application/json", restart ? "{\"status\":\"restarting\"}" : "{\"status\":\"ok\"}");

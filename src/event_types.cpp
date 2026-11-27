@@ -125,6 +125,8 @@ bool evKnown(uint8_t type) {
     case Ev::RDS_TIME_SET:
     case Ev::RDS_CLOCK_ON:
     case Ev::RDS_CLOCK_OFF:
+    case Ev::SPEAKER_ON:
+    case Ev::SPEAKER_OFF:
     case Ev::RTC_CRYSTAL_ACTIVE:
     case Ev::RTC_NO_CRYSTAL:
     case Ev::OTA_START_PKG:

@@ -2,6 +2,12 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **Neuer Abschnitt „Töne“ (Vorbereitung Lautsprecher):** Einstellungen → Töne mit „Lautsprecher verwenden“
+  (MAX98357A an G5–G7), Lautstärke (8 Stufen), 8/4 Ω und Belastbarkeit (0,25–3 W). RDS und Lautsprecher teilen
+  sich die Pins und schließen sich aus: Ist das eine an, ist das andere gesperrt (409, Hinweis in der Oberfläche);
+  bei eingeschaltetem Lautsprecher fasst RDS die Pins nicht an. Noch ohne Ton. Die Systemeinstellungen werden beim
+  Update einmal auf Standard gesetzt (neues Feld).
+
 - **8 KB mehr freier RAM:** Der Webserver-Task (`async_tcp`) bekam von der Bibliothek 16 KB Stack, braucht aber
   gemessen nur ≈ 3,3 KB — jetzt 8 KB. Messwerte und weitere Stellschrauben: [doc/hardware.md](doc/hardware.md) → „RAM“.
 

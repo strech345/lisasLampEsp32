@@ -45,6 +45,7 @@ Stromversorgung der Peripherie:
 | 5 | `PIN_RDS_SDA` | I²C SDA | RDA5807M | BIDIR | 4,7 kΩ Pullup auf 3V3 empfohlen |
 | 6 | `PIN_RDS_SCL` | I²C SCL | RDA5807M | OUT | 4,7 kΩ Pullup auf 3V3 empfohlen |
 | 7 | `PIN_RDS_POWER` | Modul-Strom | RDA5807M | OUT | HIGH = an, LOW = stromlos |
+| 5 / 6 / 7 | `PIN_I2S_BCLK` / `PIN_I2S_LRC` / `PIN_I2S_DIN` | I²S Bittakt / Kanaltakt / Daten | MAX98357A (statt RDA5807M) | OUT | **entweder RDS oder Lautsprecher**, siehe unten |
 | 8 | `PIN_STATUS_LED` | Status-LED | Onboard (blau) | OUT | invertiert (LOW = an) |
 | 9 | `PIN_BOOT_BUTTON` | Boot-Taster | Onboard | IN | gedrückt = LOW; 10 s halten = Werksreset (rot blinkender Countdown) |
 | 10 | `PIN_LED_STRIP` | LED-Daten | WS2812B GRBW (Anzahl einstellbar, Standard 4) | OUT | 300–500 Ω Serienwiderstand empfohlen |
@@ -53,6 +54,26 @@ Stromversorgung der Peripherie:
 | 20 | — | RX0 | UART0 | IN | frei |
 | 21 | — | TX0 | UART0 | OUT | serielles Log (115200 Baud), mitgelesen vom Test-Adapter (C6 GPIO18, [testrig.md](testrig.md)); alternativ USB, Einstellungen → System |
 | 12–17 | — | Flash-SPI | internes Flash | — | reserviert, nie als GPIO verwenden |
+
+### Lautsprecher (MAX98357A) statt RDS an G5–G7
+
+Es ist immer nur **eins** angeschlossen: RDA5807M **oder** MAX98357A. Die Firmware schließt beides aus
+(Einstellungen → **Töne** → „Lautsprecher verwenden“ geht nur bei ausgeschaltetem RDS und umgekehrt, sonst 409).
+Bei eingeschaltetem Lautsprecher fasst die RDS-Initialisierung G5–G7 nicht an (kein `Wire.begin`, keine
+Modulsuche). Beim Umbau auf den Lautsprecher die 4,7-kΩ-I²C-Pullups an G5/G6 entfernen.
+
+| MAX98357A | an | Hinweis |
+|---|---|---|
+| VIN | 5V | 470–1000 µF Elko direkt am Modul zwischen VIN und GND |
+| GND | GND | gemeinsame Masse mit LEDs und ESP |
+| BCLK | **G5** | 100 kΩ nach GND empfohlen (ruhiger Pegel beim Start/Deep Sleep) |
+| LRC | **G6** | – |
+| DIN | **G7** | 100 kΩ nach GND empfohlen |
+| SD | offen | Modul-Standard: an, Mischung (L+R)/2; stumm, solange keine Takte kommen |
+| GAIN | offen (9 dB) | leiser/feiner für kleine Lautsprecher: GAIN an VIN (6 dB) |
+| + / − | Lautsprecher | 4 Ω oder 8 Ω |
+
+Noch ohne Ton (Plan: [plan-lautsprecher.md](plan-lautsprecher.md), ab P1.2).
 
 **Deep-Sleep-Wakeup** funktioniert nur an RTC-fähigen GPIOs (0–5). `PIN_ENCODER_SW` und `PIN_ENCODER_CLK`
 müssen deshalb dort liegen. CLK weckt nur, wenn der Pin vor dem Schlaf HIGH ist (Encoder in Rastung).

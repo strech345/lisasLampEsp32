@@ -224,6 +224,10 @@ SystemSettings getDefaultSystemSettings() {
     defaultSettings.txPower = DEFAULT_TX_POWER;
     defaultSettings.apBandwidth = DEFAULT_AP_BANDWIDTH;
     defaultSettings.staBandwidth = DEFAULT_STA_BANDWIDTH;
+    defaultSettings.speakerOn = 0;   // erst einschalten, wenn ein Lautsprecher angeschlossen ist
+    defaultSettings.speaker4Ohm = 0; // 8 Ω
+    defaultSettings.speakerPower = DEFAULT_SPEAKER_POWER;
+    defaultSettings.volume = DEFAULT_VOLUME;
     return defaultSettings;
 }
 
@@ -493,4 +497,7 @@ void loadSystemSettingsOrDefault(SystemSettings& settings) {
         settings.apBandwidth = DEFAULT_AP_BANDWIDTH;
     if(!isBandwidth(settings.staBandwidth))
         settings.staBandwidth = DEFAULT_STA_BANDWIDTH;
+    // Lautsprecher und RDS hängen an denselben Pins: nie beide an (die Stufen sind durch die Bitbreite gültig)
+    if(settings.speakerOn && settings.rdsClockEnabled)
+        settings.speakerOn = 0;
 }

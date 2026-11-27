@@ -96,6 +96,9 @@ void fillLimitsJson(JsonObject obj) {
     d["txPower"] = DEFAULT_TX_POWER; // Sendeleistung in 0,25 dBm (Markierung „Standard“ in der Auswahl)
     d["apBandwidth"] = DEFAULT_AP_BANDWIDTH;
     d["staBandwidth"] = DEFAULT_STA_BANDWIDTH;
+    d["speaker4Ohm"] = false;
+    d["speakerPower"] = DEFAULT_SPEAKER_POWER;
+    d["volume"] = DEFAULT_VOLUME;
     obj["maxBody"] = MAX_BODY_SIZE;
 }
 
@@ -266,6 +269,11 @@ String createSystemConfigJson(const SystemSettings& systemSettings) {
     doc["txPower"]         = systemSettings.txPower;
     doc["apBandwidth"]     = systemSettings.apBandwidth;
     doc["staBandwidth"]    = systemSettings.staBandwidth;
+    // Töne: speakerOn nur ausgeben (geschaltet wird über /set_option "speaker"), die Stufen auch annehmen
+    doc["speakerOn"]    = (bool)systemSettings.speakerOn;
+    doc["speaker4Ohm"]  = (bool)systemSettings.speaker4Ohm;
+    doc["speakerPower"] = systemSettings.speakerPower;
+    doc["volume"]       = systemSettings.volume;
     // Firmware-Version: die UI vergleicht sie beim Laden mit ihrer eigenen (UI und Firmware getrennt geflasht)
     doc["fwVersion"] = firmwareVersion();
     fillLimitsJson(doc["limits"].to<JsonObject>()); // Grenzwerte für die UI
@@ -339,6 +347,7 @@ static bool normalizeNtpServers(const char* in, char* out, size_t outSize) {
 // (0 = unbegrenzt), Sync-Intervalle (Erfolg/Fehlschlag) je 5–720 min, NTP-Server 1–3 durch Komma getrennt
 // (zusammen ≤ 63 Zeichen; Buchstaben, Ziffern, '.', '-'), RDS-Intervall 60–1440 min, Wiederholungen je WLAN 0–10,
 // Funkwerte: txPower nur Stufen aus TX_LEVELS, apBandwidth und staBandwidth je 0/20/40.
+// Töne: speaker4Ohm (bool), speakerPower und volume je Stufe 0–7; speakerOn wird hier nicht angenommen.
 bool parseSystemConfigJson(const String& jsonString, SystemSettings& systemSettings, String* error) {
     JsonDocument doc;
 
@@ -403,6 +412,18 @@ bool parseSystemConfigJson(const String& jsonString, SystemSettings& systemSetti
             return fail(error, "Bandbreite Heimnetz: 0 (Standard), 20 oder 40.");
         tmp.staBandwidth = bw;
     }
+    // Töne: Lautsprecher 4/8 Ω, Belastbarkeit und Lautstärke als Stufen 0–7 (speakerOn nur über /set_option)
+    if(!doc["speaker4Ohm"].isNull()) {
+        if(!doc["speaker4Ohm"].is<bool>())
+            return fail(error, "Lautsprecher-Widerstand: true (4 Ω) oder false (8 Ω).");
+        tmp.speaker4Ohm = doc["speaker4Ohm"].as<bool>() ? 1 : 0;
+    }
+    if(!readIntRange(doc["speakerPower"], tmp.speakerPower, 0, SPEAKER_LEVEL_MAX, v))
+        return fail(error, "Belastbarkeit muss Stufe 0–7 sein.");
+    tmp.speakerPower = v;
+    if(!readIntRange(doc["volume"], tmp.volume, 0, SPEAKER_LEVEL_MAX, v))
+        return fail(error, "Lautstärke muss Stufe 0–7 sein.");
+    tmp.volume = v;
 
     // NTP-Server: fehlt das Feld, bleibt er
     if(doc["ntpServer"].is<const char*>()) {

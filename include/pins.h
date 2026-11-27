@@ -43,6 +43,18 @@
 #define PIN_RDS_POWER 7 // Modul-Stromversorgung (HIGH = an)
 #endif
 
+// --- MAX98357A I²S-Verstärker (Lautsprecher, optional) ---
+// Dieselben Pins wie RDS (SDA/SCL/Strom) – es ist immer nur eins angeschlossen, siehe SystemSettings::speakerOn.
+#ifndef PIN_I2S_BCLK
+#define PIN_I2S_BCLK 5 // Bittakt (bisher RDS SDA)
+#endif
+#ifndef PIN_I2S_LRC
+#define PIN_I2S_LRC 6 // Kanaltakt links/rechts (bisher RDS SCL)
+#endif
+#ifndef PIN_I2S_DIN
+#define PIN_I2S_DIN 7 // Tondaten (bisher RDS-Strom)
+#endif
+
 // GPIO0/GPIO1 sind für den optionalen 32-kHz-Quarz reserviert (fest im Chip, nicht konfigurierbar).
 
 #endif // PINS_H
