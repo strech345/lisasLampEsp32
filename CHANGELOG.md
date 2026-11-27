@@ -2,6 +2,9 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **8 KB mehr freier RAM:** Der Webserver-Task (`async_tcp`) bekam von der Bibliothek 16 KB Stack, braucht aber
+  gemessen nur ≈ 3,3 KB — jetzt 8 KB. Messwerte und weitere Stellschrauben: [doc/hardware.md](doc/hardware.md) → „RAM“.
+
 - **Browser-Icon:** Die Weboberfläche zeigt im Tab ein Erdmännchen-Piktogramm mit leuchtender Lampe (Vorlage
   `svelte-ui/favicon.svg`, als data:-URL in `index.html`/`index.prod.html` eingebettet — keine Datei auf der Lampe).
 

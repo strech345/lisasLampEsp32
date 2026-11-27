@@ -106,6 +106,38 @@ nicht geändert. Der Systemmonitor zeigt ihn unter **System → CPU-Takt** (`cpu
 
 ---
 
+## RAM
+
+Der Systemmonitor zeigt unter **RAM** den belegten Anteil des Heaps (`heapTotal − heapFree`, ≈ 276 KB
+gesamt). Statischer RAM (globale Variablen) liegt bei ≈ 52 KB und ist schon abgezogen.
+
+**Messung (27.11.2026, temporärer Diagnose-Build, Hotspot an, ein Gerät verbunden):**
+
+| Schritt | belegt |
+|---|---|
+| vor `setup()` (Tasks des Kerns, NVS, Arduino) | ≈ 45 KB |
+| LEDs (WS2812FX + Pixelpuffer) | ≈ 4 KB |
+| `initWiFiController` (WLAN-Treiber für den Kanal-Scan, Webserver-Routen) | ≈ 30 KB |
+| `startWifi` (STA, Webserver, `async_tcp`-Task) | ≈ 53 KB |
+| Hotspot + Verbindungen + `async_udp` (DNS des Captive-Portals) | ≈ 15–20 KB |
+
+**Task-Stacks** (frei = kleinster je gemessener Rest):
+
+| Task | Größe | frei | einstellbar |
+|---|---|---|---|
+| `async_tcp` (Webhandler) | 8 KB (Bibliothek: 16 KB) | ≈ 4,8 KB | `CONFIG_ASYNC_TCP_STACK_SIZE` in `platformio.ini` |
+| `loopTask` (`setup()`/`loop()`) | 8 KB | ≈ 5,6 KB | `SET_LOOP_TASK_STACK_SIZE()` |
+| `async_udp` | 4 KB | ≈ 3,7 KB | `-DARDUINO_UDP_TASK_STACK_SIZE` |
+| `esp_timer`, `Tmr Svc`, `sys_evt`, `tiT`, `wifi`, `arduino_events` | 2–8 KB | | nein (vorkompilierter Kern) |
+
+- `async_tcp` brauchte mit allen GET-Routen, den Dateien der Weboberfläche und `/login` ≈ 3,3 KB.
+  Die 8 KB lassen Reserve für ungetestete Wege (OTA-Upload, `set_config`).
+  Ändern sich Webhandler stark: Stack-Rest erneut messen (`uxTaskGetSystemState`, nur im Diagnose-Build).
+- WLAN-Treiberpuffer, lwIP und IPv6 stecken im vorkompilierten Arduino-Kern (`sdkconfig`) und lassen sich
+  ohne eigenen Framework-Build nicht verkleinern.
+
+---
+
 ## Encoder (KY-040)
 
 - 4 Signalwechsel pro Rastung (voller Quadratur-Zyklus), in der Rastung sind DT und CLK beide HIGH.
