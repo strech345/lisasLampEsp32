@@ -2,6 +2,9 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **Browser-Icon:** Die Weboberfläche zeigt im Tab ein Erdmännchen-Piktogramm mit leuchtender Lampe (Vorlage
+  `svelte-ui/favicon.svg`, als data:-URL in `index.html`/`index.prod.html` eingebettet — keine Datei auf der Lampe).
+
 - **„Heimnetz mit dem Hotspot verbinden“ ist jetzt Standard:** Nach einem Werksreset (bzw. bei neuer Lampe) ist der
   Heimnetz-Zugang eingeschaltet. Bestehende Einstellungen bleiben, wie sie sind.
 
