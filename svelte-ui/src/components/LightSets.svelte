@@ -22,18 +22,12 @@
   // Versteckte Farbwähler je Szene (für showPicker())
   let pickers = [];
 
-  // Lichtfarbe gewählt. "pick" = Eintrag "Eigene Farbe" angeklickt (auch wenn schon eigene Farbe aktiv):
-  // Farbwähler öffnen. Bei eigener Farbe steht intern ein versteckter Eintrag "custom" mit gleicher
-  // Beschriftung aktiv, damit ein erneuter Klick auf "Eigene Farbe" ein change-Ereignis auslöst.
+  // Lichtfarbe gewählt. Beim Wechsel auf "Eigene Farbe" öffnet sich gleich der Farbwähler;
+  // später ändert man die Farbe über das Farbquadrat im Auswahlfeld.
   function handleColorModeChange(i, event) {
-    const value = event.target.value;
-    if (value === "pick") {
-      event.target.value = "custom"; // Anzeige bleibt "Eigene Farbe"
-      if (sets[i].colorMode !== 3) configStore.updateSet(i, { colorMode: 3 });
-      openPicker(i);
-      return;
-    }
-    configStore.updateSet(i, { colorMode: parseInt(value) });
+    const mode = parseInt(event.target.value);
+    configStore.updateSet(i, { colorMode: mode });
+    if (mode === 3) openPicker(i);
   }
 
   // Öffnet den nativen Farbwähler der Szene i
@@ -69,32 +63,35 @@
         on:change={() => configStore.setActiveSet(i)}
       />
 
-      <!-- Lichtfarbe; bei "Eigene Farbe" zeigt der Rand die Farbe, der Farbwähler öffnet sich
-           über den Eintrag "Eigene Farbe" in der Liste -->
+      <!-- Lichtfarbe; bei "Eigene Farbe" steht rechts im Feld ein Farbquadrat, ein Klick darauf
+           öffnet den Farbwähler -->
       <div class="color-cell">
         <select
           aria-label={$t("sets.ariaColor", { n: i + 1 })}
           class:custom={set.colorMode === 3}
-          style={set.colorMode === 3 ? `--custom-color: ${rgbToHex(set.color)}` : ""}
-          value={set.colorMode === 3 ? "custom" : String(set.colorMode)}
+          value={String(set.colorMode)}
           on:change={(e) => handleColorModeChange(i, e)}
         >
           {#each colorModes as mode}
-            {#if mode.id === 3}
-              <option value="pick">{$t("color.3")}</option>
-            {:else}
-              <option value={String(mode.id)}>{$t("color." + mode.id)}</option>
-            {/if}
+            <option value={String(mode.id)}>{$t("color." + mode.id)}</option>
           {/each}
-          <!-- versteckter Eintrag, der bei eigener Farbe angezeigt wird -->
-          <option value="custom" hidden>{$t("color.3")}</option>
         </select>
+        {#if set.colorMode === 3}
+          <button
+            type="button"
+            class="swatch"
+            style="background: {rgbToHex(set.color)}"
+            aria-label={$t("sets.ariaCustom", { n: i + 1 })}
+            title={$t("sets.ariaCustom", { n: i + 1 })}
+            on:click={() => openPicker(i)}
+          ></button>
+        {/if}
         <!-- unsichtbarer Farbwähler (wird per showPicker() geöffnet) -->
         <input
           type="color"
           class="hidden-picker"
           tabindex="-1"
-          aria-label={$t("sets.ariaCustom", { n: i + 1 })}
+          aria-hidden="true"
           bind:this={pickers[i]}
           value={rgbToHex(set.color)}
           on:change={(e) => configStore.updateSet(i, { colorMode: 3, color: hexToRgb(e.target.value) })}
@@ -171,18 +168,34 @@
     min-width: 0;
   }
 
-  /* Eigene Farbe: Rand in der gewählten Farbe */
+  /* Eigene Farbe: rechts im Feld ein Farbquadrat ohne Rahmen, mit 5 px Abstand zum Feldrand und
+     derselben Rundung wie das Feld; Text und Pfeil rücken nach links */
+  .swatch {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    width: calc(var(--control-h) - 10px);
+    height: calc(var(--control-h) - 10px);
+    padding: 0;
+    margin: 0;
+    border: none !important;
+    border-radius: var(--pico-border-radius, 0.25rem);
+    cursor: pointer;
+  }
+
   select.custom {
-    border: 3px solid var(--custom-color) !important;
+    padding-right: calc(var(--control-h) + 1.2rem) !important;
+    background-position: right calc(var(--control-h) - 0.1rem) center !important;
   }
 
   /* Farbwähler unsichtbar über der Auswahlliste, nur zum Öffnen des nativen Dialogs */
   .hidden-picker {
     position: absolute;
-    left: 0;
+    right: 0;
     bottom: 0;
-    width: 100%;
-    height: 1px;
+    width: var(--control-h);
+    height: 1px !important;
+    min-height: 0 !important;
     opacity: 0;
     pointer-events: none;
     padding: 0;

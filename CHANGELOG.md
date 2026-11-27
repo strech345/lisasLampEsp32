@@ -41,6 +41,10 @@
   `sta.home` und `sta.reason`.
   Hardware-Tests: `test_sitzung`, jeder Test mit harter Zeitgrenze (30 s).
 
+- **Szenen: eigene Farbe als Farbquadrat:** Statt des farbigen Rahmens steht bei „Eigene Farbe“ rechts im
+  Auswahlfeld ein Quadrat in der gewählten Farbe (ohne Rahmen, gleiche Rundung wie das Feld); ein Klick darauf
+  öffnet den Farbwähler. Der Auswahlpfeil bleibt links daneben.
+
 - **TSF: Gang-Filter (Kalman) statt Messung in 2-h-Abschnitten:** Je Router werden Phase und Gang samt
   Unsicherheit aus allen NTP-Snapshots geschätzt; Ausrutscher (falscher NTP-Wert) werden verworfen, Zählersprünge
   und Gangänderungen erkannt, ein falscher Start-Gang korrigiert sich selbst. Simulation über 15 Szenarien
