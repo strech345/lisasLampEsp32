@@ -100,7 +100,7 @@ Danach meldet die Oberfläche in der Regel „verschiedene Builds“. Empfohlen 
 Kabel `./deploy.sh`.
 
 Sicherheit: nur über den Hotspot (lokale Adresse 4.3.2.1) und nur von der eigenen Seite (Origin = Host).
-Die Firmware landet in der jeweils anderen App-Partition (`min_spiffs.csv`: zwei OTA-Slots); ist der Upload
+Die Firmware landet in der jeweils anderen App-Partition (`partitions.csv`: zwei OTA-Plätze à 1,75 MB, Aufteilung in [hardware.md](hardware.md#flash-aufteilung)); ist der Upload
 unvollständig oder kaputt, bleibt die alte Firmware aktiv. Eine neue Firmware läuft zuerst im Probelauf
 und wird nach 60 s bestätigt; stürzt sie vorher ab, startet wieder die alte („OTA: zurückgerollt“). Ein
 einzelnes Dateisystem-Image, das mit `0xE9` beginnt (= Firmware), wird abgelehnt.

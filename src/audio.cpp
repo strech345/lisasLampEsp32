@@ -7,6 +7,7 @@
 #include <Arduino.h>
 #include <driver/i2s_std.h>
 #include <driver/gpio.h>
+#include <esp_partition.h>
 #include <esp_random.h>
 #include "audio_synth.h"
 #include "debug_utils.h"
@@ -27,6 +28,9 @@
 #define AUDIO_QUEUE_LEN 4
 // Feste Lautstärke bis P1.4: Stufe 3 = −16 dB → 32768 · 10^(−16/20) ≈ 5193 (Q15)
 #define AUDIO_FIXED_GAIN_Q15 5193
+// Ansage-Bereich im Flash (partitions.csv, Typ data, eigener Subtyp 0x40): nimmt das Ansage-Paket auf (P4.3)
+#define AUDIO_PACK_PARTITION_LABEL "audio"
+#define AUDIO_PACK_PARTITION_SUBTYPE ((esp_partition_subtype_t)0x40)
 
 // Opus-Prototyp (P4.1): eigener Task nur für die Dauer der Ansage — der Decoder legt seine Zwischenwerte als
 // VLAs auf den Stack (-DVAR_ARRAYS), der dauerhafte Audio-Task bleibt klein. Messwerte: Plan P4.1.
@@ -48,6 +52,7 @@ static volatile bool s_running = false;     // I²S läuft (Ton oder Ausklingen)
 static volatile uint8_t s_sound = SOUND_OFF;
 static volatile uint32_t s_underruns = 0;
 static bool s_hwmLogged = false;
+static const esp_partition_t* s_packPart = nullptr; // Ansage-Bereich, nullptr = fehlt (alte Partitionstabelle)
 
 // DMA-Puffer lief leer, bevor neue Proben kamen (Interrupt: nur zählen)
 static bool IRAM_ATTR onSendQueueOverflow(i2s_chan_handle_t, i2s_event_data_t*, void*) {
@@ -292,6 +297,12 @@ void initAudio(const SystemSettings* settings) {
         gpio_hold_dis((gpio_num_t)PIN_I2S_DIN);
         pinsLow();
     }
+    // Ansage-Bereich suchen (nur die Beschreibung aus der Partitionstabelle, kein RAM für den Inhalt)
+    s_packPart = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, AUDIO_PACK_PARTITION_SUBTYPE, AUDIO_PACK_PARTITION_LABEL);
+    if(s_packPart != nullptr)
+        serialPrintf("Audio: Ansage-Bereich %u KB ab 0x%x", (unsigned)(s_packPart->size / 1024), (unsigned)s_packPart->address);
+    else
+        serialPrint("Audio: kein Ansage-Bereich (Partitionstabelle ohne 'audio' — per USB mit Loeschen neu aufspielen)");
     s_queue = xQueueCreate(AUDIO_QUEUE_LEN, sizeof(AudioCmd));
     if(s_queue == nullptr || xTaskCreate(audioTask, "audio", AUDIO_TASK_STACK, nullptr, AUDIO_TASK_PRIO, nullptr) != pdPASS)
         serialPrint("Audio: Task konnte nicht starten");
@@ -338,6 +349,10 @@ bool isAudioBusy() {
 
 uint8_t audioCurrentSound() {
     return s_sound;
+}
+
+uint32_t audioPackPartitionSize() {
+    return s_packPart != nullptr ? s_packPart->size : 0;
 }
 
 uint32_t audioUnderruns() {

@@ -1,6 +1,6 @@
 # Plan: Lautsprecher (MAX98357A) an den RDS-Pins
 
-_Stand: 28.11.2026 · Status: P1.1 und P1.2 umgesetzt (Abschnitt „Töne“, I²S-Treiber, Sanfter Ton über die Befehlszeile), ab P1.3 offen; vorgezogen: P4.1 (Opus-Prototyp, gemessen)_
+_Stand: 28.11.2026 · Status: P1.1 und P1.2 umgesetzt (Abschnitt „Töne“, I²S-Treiber, Sanfter Ton über die Befehlszeile), ab P1.3 offen; vorgezogen: P4.1 (Opus-Prototyp, gemessen) und P4.2 (Partition `audio`) umgesetzt_
 
 Dieses Dokument ist eine **Arbeitsanleitung**. Jeder Schritt ist so beschrieben, dass er einzeln umgesetzt,
 geprüft und committet werden kann. Schritte **der Reihe nach** abarbeiten; ein Schritt beginnt erst, wenn der
@@ -564,7 +564,13 @@ Während einer Ansage belegt Opus ≈ 45 KB (Decoder 18 KB + Task-Stack 16 KB + 
 wieder frei. Knapp wird es nur, wenn eine Ansage genau dann läuft, während ein Gerät die Oberfläche lädt.
 **Entscheidung des Benutzers offen** (siehe Bericht).
 
-## P4.2 Eigene Flash-Partition `audio`
+## P4.2 Eigene Flash-Partition `audio` ✅ (28.11.2026)
+
+**Umgesetzt:** `partitions.csv` wie unten, Flash gelöscht und per USB neu aufgespielt (Einstellungen zurückgesetzt,
+vom Benutzer freigegeben). Lampe meldet „Audio: Ansage-Bereich 256 KB ab 0x390000“, `audio` → `packTotal` 262144.
+OTA-Weg geprüft, ohne Laptop-WLAN: Firmware per esptool auf `app1`, `otadata` wie nach einem Update (Folge 2,
+Zustand NEW) → Start im Probelauf, nach 60 s „OTA: Firmware bestätigt“. Doku: `doc/hardware.md` → „Flash-Aufteilung“.
+
 
 1. `partitions.csv` im Projekt anlegen, `board_build.partitions = partitions.csv`:
    ```

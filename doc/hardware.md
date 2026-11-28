@@ -127,6 +127,36 @@ nicht geändert. Der Systemmonitor zeigt ihn unter **System → CPU-Takt** (`cpu
 
 ---
 
+## Flash-Aufteilung
+
+4 MB Flash, Tabelle in [`partitions.csv`](../partitions.csv) (seit 28.11.2026; vorher `min_spiffs.csv`):
+
+| Bereich | Adresse | Größe | Inhalt |
+|---|---|---|---|
+| `nvs` | 0x9000 | 20 KB | Einstellungen, Wecker, Szenen (Preferences) |
+| `otadata` | 0xE000 | 8 KB | welcher Firmware-Platz startet (OTA) |
+| `app0` | 0x10000 | 1,75 MB | Firmware, Platz 1 |
+| `app1` | 0x1D0000 | 1,75 MB | Firmware, Platz 2 (ein OTA-Update schreibt in den gerade nicht laufenden Platz) |
+| `audio` | 0x390000 | 256 KB | Ansage-Paket (Lautsprecher, [plan-lautsprecher.md](plan-lautsprecher.md) P4.2/P4.3); kein Dateisystem |
+| `spiffs` | 0x3D0000 | 128 KB | LittleFS mit der Weboberfläche (`data/`) |
+| `coredump` | 0x3F0000 | 64 KB | Absturzprotokoll |
+
+- Die Firmware war beim Umstellen 1,46 MB groß (mit Opus-Decoder) → ≈ 290 KB Luft je Platz.
+- Die Lampe meldet den Ansage-Bereich beim Start („Audio: Ansage-Bereich 256 KB ab 0x390000“) und in
+  `audio` auf der Befehlszeile (`packTotal`).
+- **Die Tabelle lässt sich nur per USB ändern, mit vorherigem Löschen** (sonst zeigt `otadata` auf einen verschobenen
+  Platz); alle Einstellungen sind danach zurückgesetzt:
+  ```bash
+  ~/.platformio/penv/bin/pio run -e esp32c3 -t erase
+  ```
+  ```bash
+  ./deploy.sh
+  ```
+- Ein Firmware-OTA lässt `audio`, `spiffs` (nur beim Paket mit Oberfläche) und `nvs` unberührt. Geprüft nach der
+  Umstellung: Firmware auf `app1` gelegt, Start im Probelauf, nach 60 s bestätigt.
+
+---
+
 ## RAM
 
 Der Systemmonitor zeigt unter **RAM** den belegten Anteil des Heaps (`heapTotal − heapFree`, ≈ 276 KB

@@ -210,6 +210,7 @@ static void runLine(char* line) {
             doc["busy"] = isAudioBusy();
             doc["sound"] = audioCurrentSound();
             doc["underruns"] = audioUnderruns();
+            doc["packTotal"] = audioPackPartitionSize(); // Ansage-Bereich in Byte (0 = fehlt)
             String out;
             serializeJson(doc, out);
             reply("audio", out);

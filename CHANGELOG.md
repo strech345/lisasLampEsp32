@@ -2,6 +2,11 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **Neue Flash-Aufteilung mit 256 KB für Ansagen:** Beide Firmware-Plätze sind 1,75 MB statt 1,875 MB groß, der
+  frei gewordene Bereich `audio` nimmt später das Ansage-Paket auf. **Einmalig per USB mit Löschen aufspielen, alle
+  Einstellungen werden zurückgesetzt.** OTA-Updates gehen weiter wie bisher. Details:
+  [doc/hardware.md](doc/hardware.md) → „Flash-Aufteilung“.
+
 - **Ansagen vorbereitet: Opus-Decoder (Prototyp):** Die Firmware enthält jetzt einen Opus-Decoder (Festkomma,
   `codec-opus`, +107 KB). Er läuft nur während einer Ansage in einem eigenen Task und gibt danach den Speicher
   wieder frei (≈ 45 KB solange). Gemessen: ≈ 11 % CPU, 0 Aussetzer, auch mit Hotspot. Testclip über die

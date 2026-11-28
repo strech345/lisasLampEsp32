@@ -414,7 +414,7 @@ der Captive-Portal-Browser SSE nicht kann. Zwischenschritt ohne SSE: einen kombi
 
 ### 15. 🟠 Kein OTA, UI und Firmware getrennt geflasht, keine Versionsprüfung
 
-**Stellen:** `platformio.ini` (`min_spiffs.csv`: `app0`/`app1` je 1,9 MB = OTA-fähig, Dateisystem nur
+**Stellen:** `platformio.ini` (damals `min_spiffs.csv`, heute `partitions.csv`: `app0`/`app1` je 1,75 MB = OTA-fähig, Dateisystem nur
 128 KB), `deploy.sh` (`uploadfs` und `upload` getrennt)
 
 **Problem:**

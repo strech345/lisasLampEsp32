@@ -24,6 +24,8 @@ bool isAudioBusy();
 uint8_t audioCurrentSound();
 // Unterläufe seit dem Start: der DMA-Puffer lief leer, bevor neue Proben kamen (hörbar als Aussetzer)
 uint32_t audioUnderruns();
+// Größe des Ansage-Bereichs im Flash (Partition „audio“, partitions.csv) in Byte; 0 = fehlt
+uint32_t audioPackPartitionSize();
 // Vor dem Deep Sleep: Ton beenden und G5–G7 als Ausgang LOW einfrieren (nur bei eingeschaltetem Lautsprecher,
 // sonst gehören die Pins RDS). Gelöst wird der Hold in initAudio().
 void audioPrepareDeepSleep();
