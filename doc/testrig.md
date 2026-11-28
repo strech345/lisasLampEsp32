@@ -27,7 +27,7 @@ eingesetzt wird.
 | GPIO3 | GPIO9 | `boot` | C6 → C3 | Boot-Taster; beim Reset LOW = Flash-Modus |
 | GPIO4 | — | — | | frei (Reset nicht verdrahtet, siehe unten) |
 | GPIO5 | GPIO8 | `status_led` | C3 → C6 | Status-LED, LOW = an (C6: Strapping-Pin, hier unkritisch) |
-| GPIO6 | GPIO7 | `rds_power` | C3 → C6 | Stromversorgung RDS-Modul, HIGH = an |
+| GPIO6 | GPIO7 | `rds_power` | C3 → C6 | Stromversorgung RDS-Modul, HIGH = an. **Mit Lautsprecher ist G7 die I²S-Datenleitung:** dann `rig watch rds_power off` — sonst überfluten die Flanken den Adapter (er antwortet nicht mehr, bis der Ton endet) |
 | GPIO7 | — | — | | frei |
 
 **Rechte Stiftleiste** (von USB-C aus)
@@ -93,6 +93,9 @@ scripts/lampe-cmd net                           # Kanal/Adresse von Hotspot und 
 scripts/lampe-cmd ap on                         # Hotspot ein (wie langer Druck)
 scripts/lampe-cmd tune; scripts/lampe-cmd tune? # WLAN-Optimierung starten, Ergebnis abholen
 scripts/lampe-cmd factory_reset                 # vollständiger Werksreset (ganze NVS-Partition, RTC-Daten)
+scripts/lampe-cmd audio play 1                  # Lautsprecher: Sanften Ton starten (Nummern: audio_sounds.h)
+scripts/lampe-cmd audio                         # {"busy","sound","underruns"} — Unterläufe seit dem Start
+scripts/lampe-cmd audio stop                    # Ton beenden (100 ms Stille, dann I²S aus, Pins LOW)
 scripts/lampe-tsf backup [datei]                # TSF-Router (Liste, Gang, Reichweite) in Datei sichern
 scripts/lampe-tsf restore [datei]               # … und wieder einspielen (Standard: tsf-backup.b64)
 ```

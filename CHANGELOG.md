@@ -2,6 +2,11 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **Lautsprecher: I²S-Treiber und Sanfter Ton:** Ein eigener Audio-Task spielt über den MAX98357A einen Gong
+  (C5 mit Oberton, Anschlag alle 4 s), vorerst nur über die serielle Befehlszeile (`audio play 1`, `audio stop`,
+  `audio`). I²S und Puffer gibt es nur während eines Tons (≈ 10,5 KB, danach frei); kein Deep Sleep, solange er
+  spielt; ein OTA-Upload stoppt ihn. Gemessen: 0 Unterläufe in 60 s mit Hotspot, CPU ≈ +3 Prozentpunkte.
+
 - **Neuer Abschnitt „Töne“ (Vorbereitung Lautsprecher):** Einstellungen → Töne mit „Lautsprecher verwenden“
   (MAX98357A an G5–G7), Lautstärke (8 Stufen), 8/4 Ω und Belastbarkeit (0,25–3 W). RDS und Lautsprecher teilen
   sich die Pins und schließen sich aus: Ist das eine an, ist das andere gesperrt (409, Hinweis in der Oberfläche);

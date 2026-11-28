@@ -29,6 +29,7 @@ _Stand: November 2026_
 | `src/rtc_persist.cpp` | Gültigkeit aller `RTC_NOINIT`-Daten: Kennung der Firmware (Image-SHA) — nach Stromausfall oder Firmware-Wechsel ungültig |
 | `src/tsf_clock.cpp` | TSF-Uhrzeit-Fallback über WLAN-Beacons, Gangkorrektur ([tsf-uhrzeit.md](tsf-uhrzeit.md)) |
 | `src/rds_clock.cpp` | RDS-Uhrzeit über RDA5807M (optional) |
+| `src/audio.cpp` | Lautsprecher (MAX98357A an G5–G7, schließt RDS aus): Audio-Task, Befehls-Queue, I²S nur während eines Tons; Klänge rechnet `lib/lamp_logic/src/audio_synth.cpp` (Ganzzahl, Nummern in `audio_sounds.h`) |
 | `src/rtc_crystal.cpp` | optionaler 32-kHz-Uhrenquarz |
 | `src/clock_sync.cpp` | Zeitpunkte der letzten Uhr-Abgleiche je Quelle (NTP, RDS, TSF), Bezug der Uhr und geschätzte Abweichung (Grundfehler + Gang wach/Deep Sleep) im RTC-Speicher, für den Systemmonitor |
 | `src/crash_info.cpp` | Absturzdiagnose: Core-Dump beim nächsten Start zusammenfassen (Task, PC, RA, Ursache) → Protokoll, NVS (`lastCrash`), Systemmonitor |
@@ -56,6 +57,8 @@ Diese Stellen laufen außerhalb von `loop()`:
 | WiFi-Event-Task | `WiFiEvent()` | nur Nachricht in eine Queue (`postMsg`) |
 | lwIP-Task | SNTP-Callback | nur Drift berechnen, Nachricht in die Queue |
 | WiFi-Task (Promiscuous) | Beacon-Callback (TSF) | nur in Puffer schreiben, Speicherbarriere vor dem Zähler |
+| `audio`-Task (Priorität 4, 3 KB Stack) | Klang rechnen, per I²S schreiben (`audio.cpp`) | bekommt nur Befehle über seine Queue (`audioPlay`/`audioStop`, aus jedem Task); liest sonst nichts vom globalen Zustand |
+| I²S-Interrupt | Unterlauf (`on_send_q_ovf`) | nur zählen |
 
 **Auftragsablage (`web_commands.cpp`):** Schalter und Aktionen legt ein Handler mit
 `queueWebCommand(type, data)` ab: Das kopiert die Daten unter einem Mutex in `s_pending` (pro Auftragstyp

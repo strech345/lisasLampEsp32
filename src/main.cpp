@@ -17,6 +17,7 @@
 #include "lamp_state.h"
 #include "led.h"
 #include "rds_clock.h"
+#include "audio.h"
 #include "rtc_persist.h"
 #include "route_handlers.h"
 #include "rtc_crystal.h"
@@ -110,6 +111,7 @@ void setup() {
     initButtonCallbacks(&appConfig, &lampState, &wifiTracker);
     initTsfClock(&systemSettings, &wifiTracker);
     initRdsClock(&systemSettings, &wifiTracker, fromDeepSleep);
+    initAudio(&systemSettings); // Lautsprecher: Queue + Task; I²S erst beim ersten Ton (nach RDS: wem gehören G5–G7)
     initCelebration(&systemSettings);
     setAlarms(appConfig.alarms); // nächste Auslösezeit berechnen
 

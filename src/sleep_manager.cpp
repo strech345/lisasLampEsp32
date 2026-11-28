@@ -16,6 +16,7 @@
 #include "store.h"
 #include "rtc_crystal.h"
 #include "rds_clock.h"
+#include "audio.h"
 #include "sleep_calc.h"
 
 // Genauigkeit des RTC-Takts in ppm (parts per million), relativ zur Schlafdauer.
@@ -82,6 +83,10 @@ void checkToGoSleep() {
     if(isRdsBusy())
         return;
 
+    // Lautsprecher spielt (oder klingt aus)
+    if(isAudioBusy())
+        return;
+
     // Schlafdauer (lib/lamp_logic/sleep_calc.cpp, auf dem Rechner getestet: test/native): höchstens bis zum
     // nächsten Zeitabgleich (nach dem Aufwachen startet setup() den STA-Sync), vor Wecker/Feier um Vorlauf
     // (5 min) + RTC-Drift früher; liegt ein Ereignis im Vorlauffenster oder ist das Fenster < 2 min → wach bleiben
@@ -140,6 +145,7 @@ void enterDeepSleep(uint64_t sleepTimeMs) {
         serialPrint("Encoder-CLK liegt auf LOW – Drehen weckt nicht aus dem Deep Sleep");
     }
 
+    audioPrepareDeepSleep();   // Lautsprecher an: Ton aus, G5–G7 LOW einfrieren (gelöst in initAudio())
     gpio_deep_sleep_hold_en(); // Hold gilt im Deep Sleep global; wird in initSleepManager() gelöst
 
     otaConfirmIfPending(); // Aufwachen ist ein Neustart: neue Firmware vorher bestätigen

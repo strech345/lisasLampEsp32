@@ -149,11 +149,15 @@ gesamt). Statischer RAM (globale Variablen) liegt bei ≈ 52 KB und ist schon ab
 | `async_tcp` (Webhandler) | 8 KB (Bibliothek: 16 KB) | ≈ 4,8 KB | `CONFIG_ASYNC_TCP_STACK_SIZE` in `platformio.ini` |
 | `loopTask` (`setup()`/`loop()`) | 8 KB | ≈ 5,6 KB | `SET_LOOP_TASK_STACK_SIZE()` |
 | `async_udp` | 4 KB | ≈ 3,7 KB | `-DARDUINO_UDP_TASK_STACK_SIZE` |
+| `audio` (Lautsprecher) | 3 KB | ≈ 1,2 KB | `AUDIO_TASK_STACK` in `src/audio.cpp` |
 | `esp_timer`, `Tmr Svc`, `sys_evt`, `tiT`, `wifi`, `arduino_events` | 2–8 KB | | nein (vorkompilierter Kern) |
 
 - `async_tcp` brauchte mit allen GET-Routen, den Dateien der Weboberfläche und `/login` ≈ 3,3 KB.
   Die 8 KB lassen Reserve für ungetestete Wege (OTA-Upload, `set_config`).
   Ändern sich Webhandler stark: Stack-Rest erneut messen (`uxTaskGetSystemState`, nur im Diagnose-Build).
+- **Lautsprecher** (gemessen 27.11.2026, Sanfter Ton 60 s bei Hotspot und Seitenabrufen): dauerhaft ≈ 3,5 KB
+  (Task-Stack, Sinustabelle, Queue), während eines Tons zusätzlich ≈ 10,5 KB (I²S-DMA 8 × 240 Frames, Block-Puffer,
+  Treiber) — nach dem Stoppen wieder frei. CPU-Last ≈ +3 Prozentpunkte, 0 Unterläufe.
 - WLAN-Treiberpuffer, lwIP und IPv6 stecken im vorkompilierten Arduino-Kern (`sdkconfig`) und lassen sich
   ohne eigenen Framework-Build nicht verkleinern.
 

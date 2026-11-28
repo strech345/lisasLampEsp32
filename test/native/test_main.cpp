@@ -1,11 +1,12 @@
 // Host-Tests der reinen Rechenlogik (lib/lamp_logic): nächste Weckzeit, Deep-Sleep-Dauer, TSF-Gang, Ereignis-Ringpuffer,
-// Anmeldung im Heimnetz.
+// Anmeldung im Heimnetz, Klangerzeuger des Lautsprechers.
 // Ausführen: ./test/native/run.sh (baut mit g++ und startet die Tests; Exit-Code 1 bei Fehlern).
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include "alarm_calc.h"
+#include "audio_synth.h"
 #include "auth_logic.h"
 #include "check.h"
 #include "config_sanitize.h"
@@ -651,6 +652,66 @@ static void auth_hex() {
     CHECK(std::strcmp(small, "00") == 0);
 }
 
+// --- Klangerzeuger (audio_synth) ---
+
+// 10 s Sanfter Ton: nie über ±32767, deutlich hörbar (RMS > 1000), klingt zwischen den Anschlägen ab
+static void synth_chime_range_and_level() {
+    static int16_t buf[10 * AUDIO_SAMPLE_RATE];
+    SynthState s;
+    synthInit(s, SOUND_CHIME, 1);
+    synthRender(s, buf, 10 * AUDIO_SAMPLE_RATE);
+    double sum = 0;
+    int peak = 0;
+    for(int16_t v : buf) {
+        sum += (double)v * v;
+        if(std::abs(v) > peak)
+            peak = std::abs(v);
+    }
+    CHECK(peak <= 32767);
+    CHECK(peak > 20000); // Anschlag laut genug
+    CHECK(std::sqrt(sum / (10 * AUDIO_SAMPLE_RATE)) > 1000);
+    // Spitze in der letzten Zehntelsekunde vor dem zweiten Anschlag: nach 4 s Abklingen (Zeitkonstante 1 s) < 5 %
+    int late = 0;
+    for(int i = 4 * AUDIO_SAMPLE_RATE - AUDIO_SAMPLE_RATE / 10; i < 4 * AUDIO_SAMPLE_RATE; i++)
+        if(std::abs(buf[i]) > late)
+            late = std::abs(buf[i]);
+    CHECK(late < peak / 20);
+    // nach 1 s noch hörbar (≈ 37 %): Spitze um die Sekunde herum > 25 % der Anfangsspitze
+    int oneSec = 0;
+    for(int i = AUDIO_SAMPLE_RATE; i < AUDIO_SAMPLE_RATE + AUDIO_SAMPLE_RATE / 50; i++)
+        if(std::abs(buf[i]) > oneSec)
+            oneSec = std::abs(buf[i]);
+    CHECK(oneSec > peak / 4);
+}
+
+// Gleicher Klang und Startwert → gleiche Ausgabe, auch wenn in unterschiedlich großen Stücken gerechnet
+static void synth_same_seed_same_output() {
+    static int16_t a[AUDIO_SAMPLE_RATE], b[AUDIO_SAMPLE_RATE];
+    SynthState s1, s2;
+    synthInit(s1, SOUND_CHIME, 42);
+    synthInit(s2, SOUND_CHIME, 42);
+    synthRender(s1, a, AUDIO_SAMPLE_RATE);
+    for(int i = 0; i < AUDIO_SAMPLE_RATE; i += 240)
+        synthRender(s2, b + i, 240); // wie im Audio-Task: 10-ms-Blöcke
+    CHECK(std::memcmp(a, b, sizeof(a)) == 0);
+}
+
+// Aus und unbekannte Klänge: Stille
+static void synth_off_and_unknown_silent() {
+    int16_t buf[240];
+    SynthState s;
+    const uint8_t sounds[] = {SOUND_OFF, SOUND_COUNT, 15};
+    for(uint8_t sound : sounds) {
+        std::memset(buf, 0x55, sizeof(buf));
+        synthInit(s, sound, 1);
+        synthRender(s, buf, 240);
+        bool silent = true;
+        for(int16_t v : buf)
+            silent = silent && v == 0;
+        CHECK(silent);
+    }
+}
+
 int main() {
     setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1); // wie TIMEZONE in wifi_controller.cpp
     tzset();
@@ -698,6 +759,9 @@ int main() {
     RUN(auth_lock_after_fails_and_release);
     RUN(auth_lock_survives_millis_overflow);
     RUN(auth_hex);
+    RUN(synth_chime_range_and_level);
+    RUN(synth_same_seed_same_output);
+    RUN(synth_off_and_unknown_silent);
 
     std::printf("\n%d Prüfungen, %d Fehler\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

@@ -1,0 +1,25 @@
+#pragma once
+// Lautsprecher (MAX98357A an G5–G7): I²S-Treiber, Audio-Task und Befehls-Queue.
+// Alle Funktionen sind threadsicher — sie legen nur einen Befehl in die Queue; der Audio-Task rechnet die Proben
+// (lib/lamp_logic/src/audio_synth.cpp) und schreibt sie per I²S. I²S und die Pins werden erst beim ersten Ton
+// angefasst und nach dem Stoppen wieder freigegeben (Pins dann Ausgang LOW = Verstärker stumm).
+// Aufbau und Messwerte: doc/plan-lautsprecher.md (P1.2).
+#include <stdint.h>
+#include "types.h"
+
+// Queue und Task anlegen (nach initRdsClock). settings: speakerOn/rdsClockEnabled entscheiden, wem die Pins gehören.
+void initAudio(const SystemSettings* settings);
+// Klang starten (audio_sounds.h); tut nichts, wenn RDS an ist (dann gehören die Pins RDS). fadeInMs ab P1.4.
+// Liefert false, wenn der Klang nicht gestartet wurde (RDS an, unbekannter Klang, Queue voll).
+bool audioPlay(uint8_t sound, uint16_t fadeInMs);
+// Klang beenden: (ab P1.4 ausblenden,) 100 ms Stille, dann I²S aus und Pins LOW
+void audioStop(uint16_t fadeOutMs);
+// true, solange ein Ton läuft oder ansteht (auch beim Ausklingen) — dann kein Deep Sleep
+bool isAudioBusy();
+// Klang, der gerade läuft (SOUND_OFF = keiner)
+uint8_t audioCurrentSound();
+// Unterläufe seit dem Start: der DMA-Puffer lief leer, bevor neue Proben kamen (hörbar als Aussetzer)
+uint32_t audioUnderruns();
+// Vor dem Deep Sleep: Ton beenden und G5–G7 als Ausgang LOW einfrieren (nur bei eingeschaltetem Lautsprecher,
+// sonst gehören die Pins RDS). Gelöst wird der Hold in initAudio().
+void audioPrepareDeepSleep();

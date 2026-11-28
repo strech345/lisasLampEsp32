@@ -8,6 +8,7 @@
 // Merker über den Neustart hinweg liegen im NVS, nicht im RTC_NOINIT-Speicher: Alte und neue Firmware
 // belegen den RTC-Speicher unterschiedlich (die IDF lädt dort beim Start sogar initialisierte Daten hin) —
 // ein RTC-Merker der einen Version wäre für die andere verloren oder Datenmüll.
+#include "audio.h"
 #include "ota.h"
 #include "auth.h"
 #include <Update.h>
@@ -282,6 +283,7 @@ static void handleUpload(AsyncWebServerRequest* request, const String& filename,
             return;
         }
         cleanUp(); // ggf. Rest eines abgerissenen Uploads (Verbindung weg, handleDone nie aufgerufen)
+        audioStop(0); // Flash-Schreiben blockiert den Cache → der Ton hätte Aussetzer
         // Ohne target: Update-Paket (Normalfall, Weboberfläche). target=firmware|fs: einzelner Teil (Debuggen)
         String target = request->hasParam("target") ? request->getParam("target")->value() : String();
         bool fs = target == "fs";

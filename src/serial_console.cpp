@@ -12,6 +12,7 @@
 #include "rtc_persist.h"
 #include "store.h"
 #include "tsf_clock.h"
+#include "audio.h"
 
 #define CONSOLE_LINE_MAX 512 // längste Zeile (set {json} mit Passwörtern passt locker hinein)
 // Längere Antworten in Stücke teilen: der Test-Adapter puffert nur ≈ 512 Zeichen pro Zeile
@@ -101,7 +102,8 @@ static void runLine(char* line) {
 
     if(strcmp(cmd, "help") == 0) {
         reply("help", "get | set {json} | backup | restore | net | time | ap on|off | sync | scan | scan? | test <ssid> [pw] | test? | "
-                      "tune | tune? | tune clear | tsf | tsf add <b64> | tsf load | restart | factory_reset");
+                      "tune | tune? | tune clear | tsf | tsf add <b64> | tsf load | audio | audio play <nr> | audio stop | "
+                      "restart | factory_reset");
     } else if(strcmp(cmd, "get") == 0) {
         reply("get", createSystemConfigJson(readSystemSettingsSnapshot()));
     } else if(strcmp(cmd, "set") == 0) {
@@ -199,6 +201,28 @@ static void runLine(char* line) {
             reply("tsf", "cleared");
         } else {
             reply("err", "tsf | tsf add <base64> | tsf load | tsf clear");
+        }
+    } else if(strcmp(cmd, "audio") == 0) {
+        // Lautsprecher: "audio" = Zustand, "audio play <nr>" = Klang starten (audio_sounds.h), "audio stop" = Ruhe
+        if(*arg == '\0') {
+            JsonDocument doc;
+            doc["busy"] = isAudioBusy();
+            doc["sound"] = audioCurrentSound();
+            doc["underruns"] = audioUnderruns();
+            String out;
+            serializeJson(doc, out);
+            reply("audio", out);
+        } else if(strncmp(arg, "play ", 5) == 0) {
+            const int sound = atoi(arg + 5);
+            if(sound > 0 && sound < 256 && audioPlay((uint8_t)sound, 0))
+                reply("audio", "ok");
+            else
+                reply("err", "audio play: unbekannter Klang oder RDS an");
+        } else if(strcmp(arg, "stop") == 0) {
+            audioStop(0);
+            reply("audio", "ok");
+        } else {
+            reply("err", "audio | audio play <nr> | audio stop");
         }
     } else if(strcmp(cmd, "factory_reset") == 0) {
         // Vollständiger Werksreset (für Tests und zum sicheren Zurücksetzen): WLAN aus, ganze NVS-Partition

@@ -1,6 +1,6 @@
 # Plan: Lautsprecher (MAX98357A) an den RDS-Pins
 
-_Stand: 27.11.2026 · Status: P1.1 umgesetzt (Pins, Einstellungen, Ausschluss, Abschnitt „Töne“), ab P1.2 offen_
+_Stand: 27.11.2026 · Status: P1.1 und P1.2 umgesetzt (Abschnitt „Töne“, I²S-Treiber, Sanfter Ton über die Befehlszeile), ab P1.3 offen_
 
 Dieses Dokument ist eine **Arbeitsanleitung**. Jeder Schritt ist so beschrieben, dass er einzeln umgesetzt,
 geprüft und committet werden kann. Schritte **der Reihe nach** abarbeiten; ein Schritt beginnt erst, wenn der
@@ -245,7 +245,7 @@ sich bei `speakerOn` nicht einschalten und umgekehrt (409). `speakerOn` wird **n
 
 ---
 
-## P1.2 I²S-Treiber und einfacher Ton
+## P1.2 I²S-Treiber und einfacher Ton ✅ (27.11.2026)
 
 **Ziel:** Ein Sinus-Gong (Klang 1) ist zu hören, ausgelöst über die serielle Befehlszeile.
 
@@ -264,8 +264,10 @@ sich bei `speakerOn` nicht einschalten und umgekehrt (409). `speakerOn` wird **n
    - Sinustabelle: `static int16_t SINE[256]` einmalig mit `sin()` füllen (Q15, Amplitude 32767).
    - `SOUND_CHIME`: Grundton 523,25 Hz + Oberton 1046,5 Hz (30 %). Phasenschritt
      `inc = (uint32_t)(f * 4294967296.0 / AUDIO_SAMPLE_RATE)` (einmalig in `synthInit` berechnen).
-     Tabellenindex = `phase >> 24`. Hüllkurve `env` (Q15) startet bei 32767, je Probe `env = (env * 32750) >> 15`
-     (Abklingen ≈ 1 s), alle 4 s neu anschlagen.
+     Tabellenindex = `phase >> 24`. Hüllkurve `env` als **Q31** (startet bei 2^31 − 1), je Probe
+     `env = ((int64_t)env * 2147394171) >> 31` (= exp(−1/24000), Zeitkonstante 1 s), alle 4 s neu anschlagen.
+     *Umgesetzt abweichend vom ersten Entwurf:* Q15 mit Faktor 32750/32768 hätte eine Zeitkonstante von nur ≈ 75 ms
+     ergeben (der Ton wäre nach einem Zehntel verklungen); für 1 s ist der Faktor in Q15 nicht darstellbar.
      Ausgang = `((sin1 * 23000 + sin2 * 7000) >> 15) * env >> 15` → Spitze ≈ −3 dBFS. In `int32_t` rechnen, auf ±32767 begrenzen.
 3. Tests: 10 s Gong rendern → kein Wert über ±32767, RMS > 1000, gleiche Seed → gleiche Ausgabe.
 4. `include/audio.h` (threadsicher, alles schickt einen Befehl in eine FreeRTOS-Queue):
@@ -278,6 +280,8 @@ sich bei `speakerOn` nicht einschalten und umgekehrt (409). `speakerOn` wird **n
    uint32_t audioUnderruns();
    ```
    In P1.2 noch feste Lautstärke (Stufe 3) und ohne Ein-/Ausblenden; das kommt in P1.4.
+   *Umgesetzt:* `initAudio(const SystemSettings*)` (braucht `speakerOn`/`rdsClockEnabled`), `audioPlay` liefert `bool`
+   (false bei RDS an, unbekanntem Klang oder voller Queue), zusätzlich `audioPrepareDeepSleep()`.
 5. `src/audio.cpp`:
    - Queue `xQueueCreate(4, sizeof(AudioCmd))`, `AudioCmd { uint8_t type; uint8_t sound; uint16_t fadeMs; }`.
    - Task `xTaskCreate(audioTask, "audio", 3072, nullptr, 4, &h)`; `uxTaskGetStackHighWaterMark` einmal loggen.
@@ -311,10 +315,17 @@ sich bei `speakerOn` nicht einschalten und umgekehrt (409). `speakerOn` wird **n
 8. `sleep_manager.cpp`: in `checkToGoSleep()` `if(isAudioBusy()) return;`. In `enterDeepSleep()` vor
    `gpio_deep_sleep_hold_en()`: `audioPrepareDeepSleep()` (I²S aus, G5–G7 Ausgang LOW, `gpio_hold_en`),
    in `initSleepManager()` `gpio_hold_dis` für die drei Pins – **nur bei `speakerOn`** (sonst gehören sie RDS).
+   *Umgesetzt:* das Lösen steht in `initAudio()` (dort sind die Einstellungen bekannt).
 9. `ota.cpp`: zu Beginn eines Uploads `audioStop(0)` (Flash-Schreiben würde Aussetzer verursachen).
 
 **Fertig, wenn:** Tests grün; `audio play 1` ist zu hören (der Benutzer bestätigt); `audio stop` → Ruhe ohne
 Knacken; `underruns` 0 nach 60 s bei aktivem Hotspot.
+
+**Gemessen (27.11.2026, Sanfter Ton 60 s, Hotspot an, Seitenabrufe):** 0 Unterläufe; Heap während des Tons
+−10,5 KB, nach `audio stop` wieder vollständig frei (zwei weitere Start/Stopp-Runden ohne Verlust); CPU-Last
+≈ +3 Prozentpunkte; Stack des Audio-Tasks 1,8 KB von 3 KB genutzt; statischer RAM +0,6 KB, Flash +28 KB.
+**Achtung Test-Adapter:** `rig watch rds_power` (C6 GPIO6 an G7) muss aus sein — die I²S-Daten überfluten ihn
+sonst mit Flanken (`doc/testrig.md`).
 
 **Commit-Vorschlag:** `feat(ton): I2S-Treiber und Sanfter Ton über die Befehlszeile`
 
