@@ -2,6 +2,11 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **Ansagen vorbereitet: Opus-Decoder (Prototyp):** Die Firmware enthält jetzt einen Opus-Decoder (Festkomma,
+  `codec-opus`, +107 KB). Er läuft nur während einer Ansage in einem eigenen Task und gibt danach den Speicher
+  wieder frei (≈ 45 KB solange). Gemessen: ≈ 11 % CPU, 0 Aussetzer, auch mit Hotspot. Testclip über die
+  Befehlszeile `audio opus` (nur wenn mit `scripts/make_opus_test_clip.py` erzeugt).
+
 - **Lautsprecher: I²S-Treiber und Sanfter Ton:** Ein eigener Audio-Task spielt über den MAX98357A einen Gong
   (C5 mit Oberton, Anschlag alle 4 s), vorerst nur über die serielle Befehlszeile (`audio play 1`, `audio stop`,
   `audio`). I²S und Puffer gibt es nur während eines Tons (≈ 10,5 KB, danach frei); kein Deep Sleep, solange er

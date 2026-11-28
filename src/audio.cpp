@@ -11,6 +11,13 @@
 #include "audio_synth.h"
 #include "debug_utils.h"
 #include "pins.h"
+// Prototyp P4.1: Opus-Testclip, nur wenn der Header erzeugt wurde (scripts/make_opus_test_clip.py, nicht im Repo)
+#if __has_include("opus_test_clip.h")
+#include <esp_timer.h>
+#include <opus.h>
+#include "opus_test_clip.h"
+#define AUDIO_HAS_OPUS_TEST 1
+#endif
 
 #define AUDIO_FRAMES 240          // Proben je Block = 10 ms bei 24 kHz
 #define AUDIO_DMA_DESC 8          // DMA-Puffer à AUDIO_FRAMES → 80 ms Vorrat
@@ -21,7 +28,12 @@
 // Feste Lautstärke bis P1.4: Stufe 3 = −16 dB → 32768 · 10^(−16/20) ≈ 5193 (Q15)
 #define AUDIO_FIXED_GAIN_Q15 5193
 
-enum AudioCmdType : uint8_t { AUDIO_CMD_PLAY, AUDIO_CMD_STOP };
+// Opus-Prototyp (P4.1): eigener Task nur für die Dauer der Ansage — der Decoder legt seine Zwischenwerte als
+// VLAs auf den Stack (-DVAR_ARRAYS), der dauerhafte Audio-Task bleibt klein. Messwerte: Plan P4.1.
+#define OPUS_TASK_STACK 16384 // gemessen: 10,1 KB (20 ms, Sprache) bis 12,9 KB (60 ms, Musikmodus) → 3 KB Reserve
+#define OPUS_MAX_FRAME 1440 // Proben je Paket höchstens (60 ms bei 24 kHz)
+
+enum AudioCmdType : uint8_t { AUDIO_CMD_PLAY, AUDIO_CMD_STOP, AUDIO_CMD_OPUS_TEST };
 struct AudioCmd {
     uint8_t type;   // AudioCmdType
     uint8_t sound;  // nur PLAY
@@ -161,12 +173,109 @@ static void playLoop(uint8_t sound) {
     }
 }
 
+#ifdef AUDIO_HAS_OPUS_TEST
+static TaskHandle_t s_audioTaskHandle = nullptr;
+
+// Opus-Prototyp (P4.1): dekodiert den eingebauten Testclip Paket für Paket und spielt ihn ab. Misst Rechenzeit je
+// Paket, kleinsten freien Heap und Stack-Bedarf und loggt sie am Ende. STOP aus der Queue bricht ab.
+static void opusTestTask(void*) {
+    const int64_t tStart = esp_timer_get_time();
+    const uint32_t underrunsBefore = s_underruns;
+    uint32_t heapMin = ESP.getFreeHeap();
+    const int decSize = opus_decoder_get_size(1);
+    OpusDecoder* dec = (OpusDecoder*)malloc(decSize);
+    if(dec == nullptr || opus_decoder_init(dec, AUDIO_SAMPLE_RATE, 1) != OPUS_OK || !startI2s()) {
+        serialPrintf("Audio: Opus-Start fehlgeschlagen (Decoder %d Byte)", decSize);
+        free(dec);
+        xTaskNotifyGive(s_audioTaskHandle);
+        vTaskDelete(nullptr);
+        return;
+    }
+    s_sound = SOUND_OFF;
+    serialPrintf("Audio: Opus-Test start (%d Pakete, Decoder %d Byte)", OPUS_TEST_PACKETS, decSize);
+    int16_t pcm[OPUS_MAX_FRAME];
+    int skip = OPUS_TEST_PRESKIP_48K / 2; // pre-skip ist in 48-kHz-Proben angegeben, wir dekodieren mit 24 kHz
+    int fill = 0;                          // Proben, die schon in s_buf (erste Hälfte, mono) stehen
+    uint32_t offset = 0;
+    int64_t decSum = 0, decMax = 0;
+    int errors = 0;
+    for(int p = 0; p < OPUS_TEST_PACKETS; p++) {
+        AudioCmd cmd;
+        if(xQueuePeek(s_queue, &cmd, 0) == pdTRUE && cmd.type == AUDIO_CMD_STOP) {
+            xQueueReceive(s_queue, &cmd, 0);
+            break;
+        }
+        const int64_t t0 = esp_timer_get_time();
+        const int n = opus_decode(dec, OPUS_TEST_DATA + offset, OPUS_TEST_LENS[p], pcm, OPUS_MAX_FRAME, 0);
+        const int64_t dt = esp_timer_get_time() - t0;
+        offset += OPUS_TEST_LENS[p];
+        decSum += dt;
+        if(dt > decMax)
+            decMax = dt;
+        const uint32_t heapNow = ESP.getFreeHeap();
+        if(heapNow < heapMin)
+            heapMin = heapNow;
+        if(n < 0) {
+            errors++;
+            continue;
+        }
+        // Dekodierte Proben in 10-ms-Blöcke (AUDIO_FRAMES) füllen und ausgeben; pre-skip am Anfang verwerfen
+        for(int i = 0; i < n; i++) {
+            if(skip > 0) {
+                skip--;
+                continue;
+            }
+            s_buf[fill++] = pcm[i];
+            if(fill == AUDIO_FRAMES) {
+                writeBlock(AUDIO_FIXED_GAIN_Q15);
+                fill = 0;
+            }
+        }
+    }
+    if(fill > 0) { // Rest des letzten Blocks mit Stille auffüllen
+        memset(s_buf + fill, 0, (AUDIO_FRAMES - fill) * sizeof(int16_t));
+        writeBlock(AUDIO_FIXED_GAIN_Q15);
+    }
+    for(int i = 0; i < AUDIO_STOP_SILENCE_BLOCKS; i++) {
+        memset(s_buf, 0, AUDIO_FRAMES * sizeof(int16_t));
+        writeBlock(0);
+    }
+    stopI2s();
+    free(dec);
+    serialPrintf("Audio: Opus-Test fertig in %u ms: Dekodieren je Paket avg %u us, max %u us; Fehler %d; "
+                 "Unterlaeufe %u; Heap frei min %u; Stack frei %u von %u",
+                 (unsigned)((esp_timer_get_time() - tStart) / 1000), (unsigned)(decSum / OPUS_TEST_PACKETS),
+                 (unsigned)decMax, errors, (unsigned)(s_underruns - underrunsBefore), (unsigned)heapMin,
+                 (unsigned)uxTaskGetStackHighWaterMark(nullptr), (unsigned)OPUS_TASK_STACK);
+    xTaskNotifyGive(s_audioTaskHandle);
+    vTaskDelete(nullptr);
+}
+
+// Startet den Opus-Test-Task und wartet, bis er fertig ist (I²S gehört solange ihm)
+static void runOpusTest() {
+    s_audioTaskHandle = xTaskGetCurrentTaskHandle();
+    if(xTaskCreate(opusTestTask, "opus", OPUS_TASK_STACK, nullptr, AUDIO_TASK_PRIO, nullptr) != pdPASS) {
+        serialPrint("Audio: Opus-Task konnte nicht starten (zu wenig Speicher)");
+        return;
+    }
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+}
+#endif
+
 // Audio-Task: wartet auf PLAY und spielt dann bis STOP; STOP ohne laufenden Ton wird ignoriert
 static void audioTask(void*) {
     for(;;) {
         AudioCmd cmd;
         if(xQueueReceive(s_queue, &cmd, portMAX_DELAY) != pdTRUE)
             continue;
+#ifdef AUDIO_HAS_OPUS_TEST
+        if(cmd.type == AUDIO_CMD_OPUS_TEST) {
+            runOpusTest();
+            if(uxQueueMessagesWaiting(s_queue) == 0)
+                s_running = false;
+            continue;
+        }
+#endif
         if(cmd.type == AUDIO_CMD_PLAY)
             playLoop(cmd.sound);
         else if(uxQueueMessagesWaiting(s_queue) == 0)
@@ -198,6 +307,22 @@ bool audioPlay(uint8_t sound, uint16_t fadeInMs) {
     if(xQueueSend(s_queue, &cmd, 0) != pdTRUE)
         return false;
     return true;
+}
+
+bool audioOpusTest() {
+#ifdef AUDIO_HAS_OPUS_TEST
+    if(s_queue == nullptr || s_settings == nullptr || s_settings->rdsClockEnabled || s_running)
+        return false; // RDS an oder schon ein Ton: Prototyp spielt nur allein
+    AudioCmd cmd = {AUDIO_CMD_OPUS_TEST, SOUND_OFF, 0};
+    s_running = true;
+    if(xQueueSend(s_queue, &cmd, 0) != pdTRUE) {
+        s_running = false;
+        return false;
+    }
+    return true;
+#else
+    return false;
+#endif
 }
 
 void audioStop(uint16_t fadeOutMs) {

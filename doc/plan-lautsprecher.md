@@ -1,6 +1,6 @@
 # Plan: Lautsprecher (MAX98357A) an den RDS-Pins
 
-_Stand: 27.11.2026 · Status: P1.1 und P1.2 umgesetzt (Abschnitt „Töne“, I²S-Treiber, Sanfter Ton über die Befehlszeile), ab P1.3 offen_
+_Stand: 28.11.2026 · Status: P1.1 und P1.2 umgesetzt (Abschnitt „Töne“, I²S-Treiber, Sanfter Ton über die Befehlszeile), ab P1.3 offen; vorgezogen: P4.1 (Opus-Prototyp, gemessen)_
 
 Dieses Dokument ist eine **Arbeitsanleitung**. Jeder Schritt ist so beschrieben, dass er einzeln umgesetzt,
 geprüft und committet werden kann. Schritte **der Reihe nach** abarbeiten; ein Schritt beginnt erst, wenn der
@@ -14,7 +14,7 @@ wenn das vorige abgeschlossen ist:
 | **1** | Lautsprecher anschalten und **den einen Ton** abspielen („Ton gehört?“), Einstellungen im Abschnitt **„Töne“** (an/aus, Lautstärke, Lautsprecher) |
 | **2** | Verschiedene Geräusche (Rauschen, Wellen, Regen) und **Zuordnung zu Szenen** |
 | **3** | Klang auch für **Wecker und die anderen Modi** (Gute Nacht, …) |
-| **4** | Alles Weitere: Ansagen, Melodien, eigene Stücke |
+| **4** | Alles Weitere: **Ansagen bei Ereignissen** (Wecken, Aufstehen, Gute Nacht, Uhrzeit; mehrere Varianten je Ansage), Melodien, eigene Stücke |
 
 ---
 
@@ -66,6 +66,7 @@ wenn das vorige abgeschlossen ist:
 | Lautsprecher | 4 Ω oder 8 Ω (ein Bit) und Belastbarkeit in 8 Stufen → Obergrenze der Lautstärke |
 | Reihenfolge | erst nur der eine Ton (Paket 1), dann Klänge je Szene (Paket 2), dann Wecker und andere Modi (Paket 3) |
 | Abtastrate | 24 kHz, 16 bit, mono (gleiche Probe in linken und rechten I²S-Kanal) |
+| Ansagen (Paket 4) | Opus. Vorlage ist ein **Ordner auf dem Laptop**; die Oberfläche baut daraus **ein Paket** und lädt es ganz hoch. In der Oberfläche **einsehen und auf der Lampe abspielen**, aber **nicht bearbeiten** (kein Einfügen/Löschen einzelner Clips). Nicht-Opus-Dateien und Vorlesestimme über ein Skript am Laptop. Variante **zufällig, nichts gespeichert**. Clips bleiben im Flash, nur kurz vor/während einer Ansage im RAM. |
 
 ---
 
@@ -195,8 +196,8 @@ verbundenem Gerät ≈ 125 KB frei, **kleinster je gemessener Wert ≈ 106 KB**,
 
 Das sind gut 10 % des freien Speichers im schlechtesten Fall. Reicht der 80-ms-Vorrat nicht (Unterläufe beim NVS-Schreiben),
 auf 8 × 480 Frames (160 ms, +7,5 KB) erhöhen. **Paket 4** (Opus-Ansagen) braucht während einer Ansage zusätzlich
-≈ 25–30 KB Decoder und ≈ 20 KB mehr Stack, also kurzzeitig ≈ 65 KB insgesamt – dann blieben im schlechtesten
-Fall nur ≈ 40 KB frei, **unter** der Grenze von 60 KB aus P4.1. Vor Paket 4 also Speicher freimachen oder die
+≈ 25–30 KB Decoder, ≈ 20 KB mehr Stack und bis zu 16 KB für die Clips der Ansage (die Clips bleiben sonst im Flash, P4.5), also kurzzeitig ≈ 65–80 KB insgesamt – dann blieben im schlechtesten
+Fall nur ≈ 25–40 KB frei, **unter** der Grenze von 60 KB aus P4.1. Vor Paket 4 also Speicher freimachen oder die
 Ansage nur ohne Hotspot erlauben (P4.1 misst das).
 
 ---
@@ -527,16 +528,41 @@ Gute Nacht dazukommen (z. B. Party-Tage), zu Beginn des Pakets mit dem Benutzer 
 
 **Ziel:** Messen, ob Opus auf dem C3 sauber läuft. **Ergebnis an den Benutzer berichten, erst dann weiter.**
 
-1. Bibliothek: `pschatzmann/arduino-libopus` über `lib_deps` mit **fest gepinntem Commit**. Prüfen, dass
-   `FIXED_POINT` gesetzt ist (Festkomma); sonst per `build_flags` setzen. Geht das nicht → berichten.
-2. Test-Clip: 5 s Sprache, mit `ffmpeg -i in.wav -ac 1 -ar 24000 -c:a libopus -b:a 12k -application voip -frame_duration 20 out.ogg`
-   kodieren, Pakete aus dem Ogg herauslösen (Python-Skript, P4.3) und als `const uint8_t[]` einbauen.
+1. Bibliothek: ~~`pschatzmann/arduino-libopus`~~ ist eingestellt → Nachfolger **`pschatzmann/codec-opus`** (Opus 1.5)
+   über `lib_deps`, fest auf Commit `c02de63` gepinnt. `FIXED_POINT` ist in `src/opus/config.h` gesetzt.
+   Die Bibliothek legt ihre Zwischenwerte sonst in einen **dauerhaften** Pseudo-Stack von 60 KB im Heap (einmal
+   angelegt, nie freigegeben) → `-DVAR_ARRAYS` in `build_flags` (hat in `celt/stack_alloc.h` Vorrang): Zwischenwerte
+   als VLAs auf dem Stack des Tasks, der dekodiert. `ENABLE_ASSERTIONS` ist in `config.h` fest an (nicht per
+   Build-Flag abschaltbar).
+2. Test-Clip (umgesetzt: `scripts/make_opus_test_clip.py` → `src/opus_test_clip.h`, nicht im Repo; Quelle für den
+   Test: ALSA-Sprachproben „Front Center“ usw., 5,8 s → 7,8 KB): 5 s Sprache, mit `ffmpeg -i in.wav -ac 1 -ar 24000 -c:a libopus -b:a 12k -application voip -frame_duration 20 out.ogg`
+   kodieren, Pakete aus dem Ogg herauslösen (kleines Python-Skript) und als `const uint8_t[]` einbauen.
 3. Decoder `opus_decoder_create(24000, 1, &err)`, je 20-ms-Paket `opus_decode(dec, data, len, pcm, 480, 0)` im Audio-Task.
-4. Stack des Tasks auf 24 KB erhöhen, `uxTaskGetStackHighWaterMark` loggen.
+4. Dekodiert wird in einem **eigenen Task nur für die Dauer der Ansage** (Start 24 KB Stack), damit der dauerhafte
+   Audio-Task bei 3 KB bleibt; `uxTaskGetStackHighWaterMark` loggen und die Größe danach anpassen.
+   Befehlszeile: `audio opus`.
 5. Messen und berichten: Flash-Zuwachs, freier Heap während der Ansage (Schätzung 3.5: ≈ 65 KB Gesamtbedarf),
    Stack-Reserve, Rechenzeit je 20-ms-Paket, Unterläufe bei aktivem Hotspot.
    **Grenzen:** Firmware < 1,70 MB, Rechenzeit < 8 ms je Paket, 0 Unterläufe, Heap frei > 60 KB.
 6. Überschritten → Ausweichlösung IMA-ADPCM (4 Bit, 16 kHz) mit dem Benutzer besprechen.
+
+**Ergebnis (28.11.2026, gemessen auf der Lampe, Lautsprecher-Modul noch nicht angeschlossen – die I²S-Ausgabe läuft
+trotzdem, Messwerte gelten):**
+
+| Messwert | Sprache, 20 ms (SILK, 12 kbit/s, wie das Skript) | Musikmodus, 60 ms (CELT, 24 kbit/s, schlechtester Fall) | Grenze |
+|---|---|---|---|
+| Firmware | 1,46 MB (+107 KB, davon ≈ 98 KB Decoder) | gleich | < 1,70 MB ✅ |
+| Rechenzeit je Paket, Mittel | 2,0 ms ohne / 2,2 ms mit Hotspot (≈ 11 % CPU) | 15,2 ms ohne / 16–17 ms mit Hotspot je 60 ms (≈ 27 %) | < 8 ms je 20 ms ✅ |
+| Rechenzeit je Paket, Spitze | 2,8 ms ohne / bis 13,7 ms mit Hotspot | 16,4 ms ohne / bis 51 ms mit Hotspot | – (Spitzen = Unterbrechung durch WLAN-Tasks, der 80-ms-Vorrat fängt sie ab) |
+| Unterläufe | 0 | 0 | 0 ✅ |
+| Decoder (Heap) | 18,3 KB | gleich | – |
+| Stack-Bedarf des Opus-Tasks | 10,1 KB | 12,9 KB | → Task-Stack **16 KB** (3 KB Reserve) |
+| Heap frei, Minimum, ohne Hotspot | ≈ 131 KB | ≈ 131 KB | > 60 KB ✅ |
+| Heap frei, Minimum, Hotspot + gleichzeitig 3 × `app.js` laden | **58,5–60,3 KB** | 59,8–60,9 KB | > 60 KB ⚠️ knapp |
+
+Während einer Ansage belegt Opus ≈ 45 KB (Decoder 18 KB + Task-Stack 16 KB + I²S 9 KB + Rest), danach ist alles
+wieder frei. Knapp wird es nur, wenn eine Ansage genau dann läuft, während ein Gerät die Oberfläche lädt.
+**Entscheidung des Benutzers offen** (siehe Bericht).
 
 ## P4.2 Eigene Flash-Partition `audio`
 
@@ -559,56 +585,142 @@ Gute Nacht dazukommen (z. B. Party-Tage), zu Beginn des Pakets mit dem Benutzer 
    ./deploy.sh
    ```
    Einstellungen sind danach zurückgesetzt (gewollt). Vorher den Benutzer fragen.
-3. Größenprüfung: `ota.cpp` prüft schon über `Update.begin`; testen, dass ein zu großes Paket abgelehnt wird.
-4. `doc/build-und-deploy.md` und `doc/hardware.md` (Flash-Aufteilung) aktualisieren.
+3. `audio` enthält **kein Dateisystem**, nur das Ansage-Paket (P4.3). Zugriff über `esp_partition_find_first` /
+   `esp_partition_read` / `esp_partition_erase_range` / `esp_partition_write`, stückweise.
+4. Größenprüfung: `ota.cpp` prüft schon über `Update.begin`; testen, dass ein zu großes Firmware-Abbild abgelehnt wird.
+5. `doc/build-und-deploy.md` und `doc/hardware.md` (Flash-Aufteilung) aktualisieren.
 
-## P4.3 Clip-Paket: Format und Werkzeug
+## P4.3 Ansagen: Kennungen, Varianten, Paket aus einem Ordner
 
-1. Format (Little Endian), Datei `lib/lamp_logic/src/clip_pack.h/.cpp` zum Lesen (mit Tests):
-   - Kopf 16 Byte: `"LLA1"`, `uint16 count`, `uint16 reserved`, `uint32 totalSize`, `uint32 crc32` (über alles nach dem Kopf).
-   - Inhaltsverzeichnis `count ×` 24 Byte: `char name[16]` (mit Nullen aufgefüllt), `uint32 offset`, `uint32 length`.
-   - Daten je Clip: Folge aus `uint16 paketLänge` + Opus-Paket (je 20 ms, 24 kHz mono).
-2. `scripts/make_audio_pack.py <ordner_mit_wav> <ausgabe.bin>`: je WAV `ffmpeg` (Befehl wie P4.1, vorher
-   `-af silenceremove=start_periods=1:start_threshold=-45dB:stop_periods=1:stop_threshold=-45dB,loudnorm=I=-16`),
-   Ogg-Seiten selbst zerlegen (Kennung `OggS`, Segmenttabelle; die ersten zwei Pakete `OpusHead`/`OpusTags` überspringen),
-   Paket schreiben. Nur Python-Standardbibliothek. Name = Dateiname ohne Endung (max. 15 Zeichen).
-3. Upload `POST /upload_audio_pack` (streamend wie `/update`, Ton vorher aus, Partition löschen und schreiben,
-   CRC prüfen) und `GET /get_audio_clips` (Namen + Dauer). Abschnitt „Töne“: Datei wählen, hochladen, Liste anzeigen.
+Ansagen werden aus **Bausteinen** zusammengesetzt („Guten Morgen.“ + „Es ist acht Uhr dreißig.“). Jeder Baustein
+hat eine feste **Kennung**, über die ihn die Firmware findet. Zu jeder Kennung darf es beliebig viele **Varianten**
+geben („Guten Morgen“, „Ich wünsche dir einen guten Morgen“); welche gespielt wird, entscheidet P4.5.
 
-## P4.4 Sprachschnipsel erzeugen
+**Ablauf:** Die Vorlage ist **ein Ordner auf dem Laptop** mit Opus-Dateien. Neue Varianten dort hineinlegen, nicht
+mehr gewollte dort löschen. Die Oberfläche liest den Ordner ein, baut daraus **ein Paket** und lädt es **komplett**
+hoch. Die Lampe bearbeitet das Paket nicht (kein Einfügen/Löschen einzelner Clips), sie nimmt nur ein ganzes Paket
+an, prüft es und liest daraus. Was keine Opus-Datei ist, wandelt vorher das Skript am Laptop um (P4.4).
 
-Fertige, frei nutzbare deutsche Schnipsel für Uhrzeiten sind nicht bekannt. Sie werden **per Sprachausgabe erzeugt**:
-**Piper** mit der Stimme **Thorsten** (`de_DE-thorsten-medium`; Datensatz der Stimme unter CC0).
+1. Kennungen: feste Liste in `lib/lamp_logic/src/speech_ids.h` (Tabelle, Kommentar je Kennung, höchstens 15 Zeichen,
+   nur `a–z`, `0–9`, `_`). Wie Ereignistypen: **nur anhängen, nie umbenennen** (sonst passen vorhandene Ordner nicht
+   mehr). In der Oberfläche heißen sie `speech.<kennung>` in `de.js`/`en.js`. Erste Liste:
+   | Kennung | Anlass | Beispieltexte (Varianten durch „/“ getrennt) |
+   |---|---|---|
+   | `morgen` | Wecker beginnt: Gruß | Guten Morgen / Ich wünsche dir einen guten Morgen |
+   | `aufstehen` | Wecker läuft schon eine Weile | Aufstehen! / Zeit aufzustehen |
+   | `nacht` | Gute Nacht beginnt | Gute Nacht / Schlaf schön |
+   | `uhrzeit` | Uhrzeit und Wochentag (**ein Satz Teile**, Punkt 2) | Es ist / null Uhr … dreiundzwanzig Uhr / eins … neunundfünfzig / Heute ist Montag. … |
+   Weitere Anlässe kommen später als neue Kennungen dazu; Paketformat und Abspielen bleiben unverändert.
+2. **Uhrzeit als ein Satz Teile:** Eine Variante von `uhrzeit` ist eine ganze Stimme mit 91 Teilen (`es_ist`,
+   `h00`–`h23`, `m01`–`m59`, `wd1`–`wd7`). So klingt „Es ist acht Uhr dreißig“ immer aus einem Guss. Reihenfolge der
+   Teile fest in `speech_ids.h`: 0 = `es_ist`, 1–24 = `h00`–`h23`, 25–83 = `m01`–`m59`, 84–90 = `wd1`–`wd7`.
+3. Ordner (Namen bestimmen die Zuordnung, Groß-/Kleinschreibung egal):
+   ```
+   ansagen/
+     morgen.1.opus          ← Variante von „morgen“ (Teil nach dem ersten Punkt beliebig)
+     morgen.mama.ogg        ← Sprachnachricht direkt hineingelegt
+     aufstehen.1.opus
+     uhrzeit.thorsten/      ← eine Uhrzeit-Stimme: Unterordner mit es_ist.opus, h00.opus … wd7.opus
+     ansagen.txt            ← Texte für das Skript (P4.4), von der Oberfläche ignoriert
+   ```
+   Opus-Dateien = `.opus` oder `.ogg` (Ogg ist nur die Verpackung um die Opus-Pakete). Abtastrate und Kanäle sind
+   egal: der Opus-Decoder der Lampe gibt immer 24 kHz mono aus.
+4. Paketformat (Little Endian), lesen in `lib/lamp_logic/src/speech_pack.h/.cpp` (mit Tests), bauen in
+   `svelte-ui/src/lib/speechPack.js`:
+   - Kopf 16 Byte: `"LLA1"`, `uint16 anzahl`, `uint16 reserved`, `uint32 gesamtgröße`, `uint32 crc32` (über alles nach dem Kopf).
+   - Inhaltsverzeichnis `anzahl ×` 32 Byte: `char kennung[16]` (mit Nullen aufgefüllt), `uint32 offset`, `uint32 länge`,
+     `uint32 dauerMs`, `uint16 lautstärkeQ12` (4096 = 1,0), `uint16 teile` (1 oder 91).
+     **Varianten = mehrere Einträge mit derselben Kennung**, nach Kennung sortiert (Suche: erster Treffer + Anzahl).
+   - Daten je Eintrag: bei `teile` > 1 zuerst `teile ×` `uint32` Offset (ab Eintragsbeginn); je Teil eine Folge aus
+     `uint16 paketLänge` + Opus-Paket, Ende mit Länge 0. Pakete höchstens 60 ms (Puffer der Lampe), sonst lehnt die
+     Oberfläche die Datei ab.
+   - Prüfen beim Lesen: Kennung `LLA1`, Größe, CRC, Offsets in den Grenzen, Teilezahl passt zur Kennung.
+5. Oberfläche, Abschnitt „Töne“, Unterpunkt „Ansagen“ (nur bei eingeschaltetem Lautsprecher):
+   - **Auf der Lampe:** Liste je Kennung (Anzeigename aus i18n) mit Varianten und Dauer, ▶ je Variante (auf der Lampe
+     anhören), belegter/freier Platz als Balken.
+   - **„Ordner wählen“** (`<input type="file" webkitdirectory>`, geht über HTTP; am Laptop in Chrome, Firefox, Safari):
+     Vorschau als Tabelle Datei → Kennung, Dauer, Größe. Übersprungen mit Grund: unbekannte Kennung, keine Opus-Datei
+     („mit dem Skript umwandeln“), Uhrzeit-Ordner unvollständig (fehlende Teile nennen), Paket zu groß.
+   - Im Browser: Ogg-Seiten zerlegen (Kennung `OggS`, Segmenttabelle; erste zwei Pakete `OpusHead`/`OpusTags`
+     überspringen), Lautstärke je Datei messen (`decodeAudioData`, RMS) und als `lautstärkeQ12` eintragen, damit eine
+     leise Sprachnachricht so laut ist wie die Vorlesestimme (Uhrzeit-Stimme: ein Wert für alle Teile). Kann der Browser
+     Opus nicht dekodieren → 1,0 und Hinweis. Dann Paket bauen.
+   - **„Hochladen“** ersetzt das ganze Paket.
+6. HTTP-API (Webhandler nur prüfen und Auftrag ablegen, Regel 8):
+   | Route | Methode | Inhalt |
+   |---|---|---|
+   | `/get_speech` | GET | `{"total","used","known":["morgen",…],"ids":[{"id":"morgen","clips":[{"n":1,"ms":1200},…]},…]}` – liest das Inhaltsverzeichnis stückweise aus dem Flash |
+   | `/upload_speech_pack` | POST | ganzes Paket, streamend wie `/update`: Ton vorher aus, zu groß → 413 vor dem Schreiben (Punkt 8), Partition löschen, stückweise schreiben, am Ende CRC prüfen; falsch → 400 und keine Ansagen bis zum nächsten Hochladen |
+   | `/play_speech` | POST | `{"id":"morgen","n":3}` – diese Variante auf der Lampe anhören (bei `uhrzeit`: „Es ist“ + aktuelle Uhrzeit) |
+   Weder beim Hoch- noch beim Herunterladen liegt mehr als ein Stück (1–4 KB) im RAM der Lampe.
+7. Platz: Partition 256 KB (P4.2) ohne Verschnitt, z. B. eine Uhrzeit-Stimme (≈ 110 KB) und ≈ 60–70 Grüße (≈ 2 KB).
+8. **Größenprüfung an drei Stellen** (das Paket darf nie größer als die Partition werden):
+   - **Oberfläche, vor dem Hochladen:** Paketgröße gegen `total` aus `/get_speech` (= Größe der Partition). Balken
+     „Paket x KB von y KB“; zu groß → „Hochladen“ gesperrt, Meldung „z KB zu viel“ und die größten Einträge zuerst
+     aufgelistet, damit klar ist, was man aus dem Ordner nehmen kann.
+   - **Lampe, beim Hochladen:** `Content-Length` > Partition → 413, **bevor** etwas gelöscht wird (das alte Paket
+     bleibt dann erhalten). Zusätzlich beim Schreiben mitzählen: mehr Bytes als angekündigt oder als die Partition
+     fasst → abbrechen, 413 (Schutz gegen fehlende oder falsche `Content-Length`). `gesamtgröße` im Kopf muss zur
+     Anzahl empfangener Bytes passen.
+   - **Lampe, beim Lesen:** `gesamtgröße` > Partition oder Offsets/Längen außerhalb → Paket ungültig, keine Ansagen.
+   - Das Skript (P4.4) zeigt die geschätzte Paketgröße und warnt ab 256 KB.
+
+**Fertig, wenn:** native Tests für `speech_pack` grün (gültiges Paket mit Varianten und 91-teiliger Uhrzeit, falsche
+Kennung, falsche CRC, Offset außerhalb, falsche Teilezahl, abgeschnitten, `gesamtgröße` größer als die Partition);
+ein zu großer Ordner lässt sich nicht hochladen, ein zu großes Paket per `rig http` wird mit 413 abgelehnt und das alte bleibt; ein Ordner mit einer Sprachnachricht und
+einer Uhrzeit-Stimme lässt sich in der Oberfläche einlesen, hochladen, die Liste stimmt, ▶ spielt auf der Lampe;
+`heapFree` ist danach wieder so hoch wie vorher.
+
+## P4.4 Skript am Laptop und Sprachausgabe
+
+Fertige, frei nutzbare deutsche Schnipsel für Uhrzeiten sind nicht bekannt. Texte werden **per Sprachausgabe
+erzeugt**: **Piper** mit der Stimme **Thorsten** (`de_DE-thorsten-medium`; Datensatz der Stimme unter CC0).
 **Download von Piper und der Stimme (≈ 60 MB) vorher beim Benutzer anfragen.** Lizenz der Stimme vor dem Einbau
 noch einmal in der Modellbeschreibung prüfen und in `doc/audio.md` vermerken.
 
-1. `scripts/make_speech_clips.py <ausgabeordner> --name "<Name der Lampe>"` erzeugt WAV-Dateien:
-   | Datei | Text |
+1. `scripts/make_speech_clips.py <ordner>` (nur Python-Standardbibliothek + ffmpeg) arbeitet **im Ansage-Ordner**
+   (P4.3, nicht im Repo, `.gitignore`: enthält Namen und eigene Stimmen):
+   - `ansagen.txt`: eine Zeile je Kennung, `kennung: Text | Text | …` (`|` trennt Varianten, `#` = Kommentar).
+     Piper spricht jede Variante → `<kennung>.tts<n>.opus`. Vorlage `scripts/ansagen.beispiel.txt`.
+   - `--uhrzeit <name>`: erzeugt eine Uhrzeit-Stimme mit Standardtexten → Unterordner `uhrzeit.<name>/` mit 91 Dateien.
+   - Audiodateien, die keine Opus-Dateien sind (MP3, M4A, WAV, … – alles, was ffmpeg liest): `<name>.<endung>` →
+     `<name>.opus` daneben; das Original bleibt, die Oberfläche überspringt es dann still.
+   - Kodieren: `ffmpeg -i in -af silenceremove=start_periods=1:start_threshold=-45dB:stop_periods=1:stop_threshold=-45dB,loudnorm=I=-16 -ac 1 -ar 24000 -c:a libopus -b:a 12k -application voip -frame_duration 20 out.opus`.
+   - Schon vorhandene `.opus` lässt das Skript in Ruhe (nur neu, was fehlt; `--neu` erzeugt alles neu).
+   - Am Ende eine Übersicht je Kennung: Anzahl Varianten, Länge, geschätzte Paketgröße.
+2. Persönliches (z. B. „Guten Morgen, Lisa“) steht direkt im Text, keine eigene Kennung für den Namen.
+3. Größe: eine Uhrzeit-Stimme ≈ 91 Teile · 0,8 s ≈ 75 s · 1,5 KB/s ≈ **110 KB**; ein Gruß ≈ 2 KB.
+
+## P4.5 Clips abspielen: Varianten und Sätze
+
+1. `audio.cpp`: zweite Ebene „Clip“ über dem Hintergrund. `audioSay(const SpeechPart parts[], uint8_t n)` spielt die
+   Bausteine nacheinander mit 80 ms Pause (`SpeechPart` = Kennung + Teil, bei einteiligen Kennungen Teil 0).
+   Während der Ansage Hintergrund um 12 dB absenken (über 300 ms), danach zurück.
+2. Variante: je Kennung **zufällig** (`esp_random() % anzahl`), innerhalb einer Ansage dieselbe Uhrzeit-Stimme für alle
+   Uhrzeit-Teile. **Nichts speichern**, auch nicht die zuletzt gespielte Variante; dass dieselbe zweimal
+   hintereinander kommt, ist erlaubt.
+3. **Die Clips bleiben im Flash.** Nichts davon liegt dauerhaft im RAM, auch nicht das Inhaltsverzeichnis.
+   Kurz vor der Ansage: Kopf und Inhaltsverzeichnis stückweise aus der Partition lesen, je Kennung die Varianten
+   zählen, eine wählen, nur die gebrauchten Teile in **einen** RAM-Puffer laden (eine Ansage ≈ 5 s · 1,5 KB/s ≈ 8 KB;
+   Obergrenze z. B. 16 KB, längere Ansagen werden gekürzt und geloggt). Abgespielt wird aus dem RAM (kein
+   Flash-Zugriff während der Wiedergabe), danach Puffer freigeben. Lautstärkefaktor des Eintrags anwenden.
+4. Opus-Decoder ebenso nur während einer Ansage anlegen, danach freigeben (RAM, siehe 3.5).
+5. Hat eine Kennung keinen Eintrag (oder kein gültiges Paket) → Baustein überspringen und loggen, der Rest der Ansage läuft weiter.
+6. Befehlszeile zum Testen: `audio say morgen uhrzeit`.
+
+## P4.6 Ansagen bei Ereignissen (Wecker, Gute Nacht, Uhrzeit)
+
+1. Reine Logik „welche Bausteine bei welchem Ereignis“ in `lib/lamp_logic/src/speech_plan.h/.cpp` mit Tests:
+   | Ereignis | Bausteine |
    |---|---|
-   | `gruss_morgen` | „Guten Morgen“ |
-   | `gruss_nacht` | „Gute Nacht“ |
-   | `name` | Name der Lampe/Person (aus `--name`) |
-   | `es_ist` | „Es ist“ |
-   | `h00` … `h23` | „null Uhr“, „ein Uhr“, „zwei Uhr“, … „dreiundzwanzig Uhr“ |
-   | `m01` … `m59` | „eins“, „zwei“, … „neunundfünfzig“ |
-   | `wd1` … `wd7` | „Heute ist Montag.“ … „Heute ist Sonntag.“ |
-2. Danach mit `make_audio_pack.py` ins Paket. Größe ≈ 95 Clips · 0,8 s · 1,5 KB/s ≈ 115 KB.
-3. Der Name ist persönlich: Das erzeugte Paket nicht ins Repo einchecken (`.gitignore`), nur das Skript.
-
-## P4.5 Clips abspielen und mischen
-
-1. `audio.cpp`: zweite Ebene „Clip“ über dem Hintergrund. `audioSay(const char* names[], uint8_t n)` spielt Clips
-   nacheinander mit 80 ms Pause. Während der Ansage Hintergrund um 12 dB absenken (über 300 ms), danach zurück.
-2. Opus-Decoder nur während einer Ansage anlegen, danach freigeben (RAM, siehe 3.5).
-3. Fehlt ein Clip im Paket → überspringen und loggen.
-
-## P4.6 Uhrzeit-Ansage beim Wecken
-
-1. Neues Feld in `FullConfig`: `uint8_t alarmAnnounceMin` (0 = aus, sonst nach so vielen Minuten, 1–60).
-2. Ansage: `gruss_morgen`, `name`, `es_ist`, `hHH`, `mMM` (bei Minute 0 weglassen), `wdN`.
-3. Reine Logik „welche Clips für welche Uhrzeit“ in `lib/lamp_logic/src/speech_time.h/.cpp` mit Tests
-   (7:00 → ohne Minute, 0:05, 23:59, Wochentag Sonntag = 7).
-4. Oberfläche: Minuten-Feld „Uhrzeit ansagen nach“ bei den Wecker-Einstellungen (nur mit Lautsprecher und Paket).
+   | Wecker beginnt | `morgen`, `uhrzeit`: `es_ist`, `hHH`, `mMM` (bei Minute 0 weglassen), `wdN` |
+   | Wecker läuft seit `alarmAnnounceMin` Minuten | `aufstehen`, `uhrzeit`: `es_ist`, `hHH`, `mMM` |
+   | Gute Nacht beginnt | `nacht` |
+   Tests: 7:00 → ohne Minute, 8:30, 0:05, 23:59, Wochentag Sonntag = 7. Neue Ereignisse und Bausteine werden nur
+   an diese Tabelle angehängt.
+2. Neues Feld in `FullConfig`: `uint8_t alarmAnnounceMin` (0 = aus, sonst nach so vielen Minuten, 1–60).
+3. `audio_control.cpp` (P2.2) ruft bei den Ereignissen `audioSay()` mit der Liste aus `speech_plan` auf.
+4. Oberfläche: Minuten-Feld „Aufstehen ansagen nach“ bei den Wecker-Einstellungen (nur mit Lautsprecher und vorhandenen Ansagen).
 
 ## P4.7 Melodien
 
@@ -622,11 +734,6 @@ noch einmal in der Modellbeschreibung prüfen und in `doc/audio.md` vermerken.
 
 ## P4.8 Eigene Stücke
 
-1. Speicherort: Partition `audio` (Bereich hinter den Clips) oder eigene Datei im Paket – beim Umsetzen entscheiden.
+1. Speicherort: beim Umsetzen entscheiden (z. B. eigene Kennung im Ansage-Paket, P4.3, oder Textfeld in der Konfiguration).
 2. Editor im Abschnitt „Töne“: Textfeld im Format aus P4.7, „Auf der Lampe anhören“, Speichern.
 3. Optional: MIDI-Datei im Browser in das Textformat umwandeln.
-
-## P4.9 Ogg-Opus-Datei direkt hochladen (optional)
-
-Der Browser zerlegt eine `.ogg`/`.opus`-Datei (z. B. Sprachnachricht) in Pakete und lädt sie als Clip hoch.
-Direkt im Browser aufnehmen geht nicht: Mikrofon nur über HTTPS, die Lampe läuft über HTTP.

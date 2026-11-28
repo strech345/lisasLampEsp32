@@ -12,6 +12,10 @@ void initAudio(const SystemSettings* settings);
 // Klang starten (audio_sounds.h); tut nichts, wenn RDS an ist (dann gehören die Pins RDS). fadeInMs ab P1.4.
 // Liefert false, wenn der Klang nicht gestartet wurde (RDS an, unbekannter Klang, Queue voll).
 bool audioPlay(uint8_t sound, uint16_t fadeInMs);
+// Prototyp P4.1: spielt den eingebauten Opus-Testclip (src/opus_test_clip.h, erzeugt von
+// scripts/make_opus_test_clip.py) und loggt Rechenzeit, Heap und Stack. false, wenn der Clip nicht eingebaut ist,
+// RDS an ist oder schon ein Ton läuft.
+bool audioOpusTest();
 // Klang beenden: (ab P1.4 ausblenden,) 100 ms Stille, dann I²S aus und Pins LOW
 void audioStop(uint16_t fadeOutMs);
 // true, solange ein Ton läuft oder ansteht (auch beim Ausklingen) — dann kein Deep Sleep
