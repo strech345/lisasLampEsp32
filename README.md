@@ -16,6 +16,7 @@ Smarte Nachttischlampe mit Wecker, Gute-Nacht-Modus und Weboberfläche über ein
 | Bedienung (Drehknopf, Tasten, Status-LED) | [doc/bedienung.md](doc/bedienung.md) |
 | Lampenzustände und Übergänge | [doc/zustaende.md](doc/zustaende.md) |
 | Hardware und GPIO-Belegung | [doc/hardware.md](doc/hardware.md) |
+| Lautsprecher: Tonausgabe, Lautstärke, Ausschluss RDS | [doc/audio.md](doc/audio.md) |
 | WLAN, NTP, TSF- und RDS-Uhrzeit | [doc/wlan-und-zeit.md](doc/wlan-und-zeit.md) |
 | TSF-Uhrzeit ohne Internet (mit Rechenbeispiel) | [doc/tsf-uhrzeit.md](doc/tsf-uhrzeit.md) |
 | Architektur, Threads, HTTP-API | [doc/architektur.md](doc/architektur.md) |

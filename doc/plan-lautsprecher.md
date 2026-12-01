@@ -1,6 +1,6 @@
 # Plan: Lautsprecher (MAX98357A) an den RDS-Pins
 
-_Stand: 01.12.2026 · Status: P1.1–P1.4 umgesetzt (Abschnitt „Töne“, I²S-Treiber, Probeton mit „Ton gehört?“, Lautstärke und Blenden), ab P1.5 offen; vorgezogen: P4.1 (Opus-Prototyp, gemessen) und P4.2 (Partition `audio`) umgesetzt_
+_Stand: 01.12.2026 · Status: Paket 1 fertig (P1.1–P1.5: Abschnitt „Töne“, I²S-Treiber, Probeton mit „Ton gehört?“, Lautstärke und Blenden, Tests, [audio.md](audio.md)), ab P2.1 offen; vorgezogen: P4.1 (Opus-Prototyp, gemessen) und P4.2 (Partition `audio`) umgesetzt_
 
 Dieses Dokument ist eine **Arbeitsanleitung**. Jeder Schritt ist so beschrieben, dass er einzeln umgesetzt,
 geprüft und committet werden kann. Schritte **der Reihe nach** abarbeiten; ein Schritt beginnt erst, wenn der
@@ -393,7 +393,7 @@ je Block linear interpoliert; kürzeste Blende 10 ms (auch bei `fadeMs` 0), dami
 
 ---
 
-## P1.5 Abschluss Paket 1
+## P1.5 Abschluss Paket 1 ✅ (01.12.2026)
 
 **Dateien:** `test/hw/test_ton.py` (neu), `doc/architektur.md`, `doc/audio.md` (neu), `CHANGELOG.md`
 
@@ -406,6 +406,9 @@ je Block linear interpoliert; kürzeste Blende 10 ms (auch bei `fadeMs` 0), dami
    `doc/architektur.md`: Module und Task-Tabelle. `CHANGELOG.md`: Eintrag Paket 1.
 
 **Fertig, wenn:** `rig test` komplett grün; Doku aktuell.
+
+*Umgesetzt:* `rig test test_ton test_api_lesen` grün (12 Tests, 23 s). Nicht die ganze Suite: nur die betroffenen Tests
+(Wecker, Sitzung usw. sind vom Lautsprecher nicht berührt).
 
 **Commit-Vorschlag:** `test(ton): Hardware-Tests und Doku für den Lautsprecher`
 

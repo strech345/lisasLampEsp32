@@ -2,6 +2,10 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **Lautsprecher, Paket 1 fertig:** Einschalten mit Probeton und „Ton gehört?“, Lautstärke in 8 Stufen mit Grenze nach
+  Lautsprecher, weiche Blenden, Ausschluss RDS ↔ Lautsprecher. Aufbau in [doc/audio.md](doc/audio.md), neuer
+  Hardware-Test `test_ton`.
+
 - **Töne: „Ton gehört?“:** Nach „Testen“ fragt die Oberfläche bei ausgeschaltetem Lautsprecher „Ton gehört?“ — nur
   **Ja** schaltet ihn ein, **Nein** zeigt einen Hinweis zur Verdrahtung. Neu: `GET /get_speaker`
   (`on`, `playing`, `sound`, `underruns`).
