@@ -64,16 +64,24 @@ Modulsuche). Beim Umbau auf den Lautsprecher die 4,7-kΩ-I²C-Pullups an G5/G6 e
 
 | MAX98357A | an | Hinweis |
 |---|---|---|
-| VIN | 5V | 470–1000 µF Elko direkt am Modul zwischen VIN und GND |
-| GND | GND | gemeinsame Masse mit LEDs und ESP |
+| VIN | 5V | **eigene Leitung direkt von der 5-V-Einspeisung** (nicht über Strip/gemeinsame Steckbrett-Schiene); 470–1000 µF Elko (≥ 10 V, Minus an GND) direkt am Modul |
+| GND | GND | **eigene, kurze Leitung direkt zum GND des ESP** — über sie darf kein LED-Strom fließen (siehe unten) |
 | BCLK | **G5** | 100 kΩ nach GND empfohlen (ruhiger Pegel beim Start/Deep Sleep) |
 | LRC | **G6** | – |
 | DIN | **G7** | 100 kΩ nach GND empfohlen |
-| SD | offen | Modul-Standard: an, Mischung (L+R)/2; stumm, solange keine Takte kommen |
+| SD | VIN | an VIN legen: nicht jedes Modul hat den Pull-up nach VIN (Adafruit ja, Klone oft nicht) — offen schaltet der Verstärker dann zufällig an/aus (Knacken oder Stille). An VIN = linker Kanal, die Firmware sendet L = R |
 | GAIN | offen (9 dB) | leiser/feiner für kleine Lautsprecher: GAIN an VIN (6 dB) |
-| + / − | Lautsprecher | 4 Ω oder 8 Ω |
+| + / − | Lautsprecher | 4 Ω oder 8 Ω (Gleichstrom-Messung ≈ 3–4 Ω bzw. 6–7 Ω); kein Pol an GND (Brückenausgang) |
 
-Noch ohne Ton (Plan: [plan-lautsprecher.md](plan-lautsprecher.md), ab P1.2).
+**Verkabelung gegen Knacken (gemessen 01.12.2026):** Teilen sich LED-Strip und Verstärker die 5-V-/GND-Leitungen
+(Kette oder gemeinsame Steckbrett-Schiene), knackt der Lautsprecher, sobald die LEDs leuchten — schon auf Stufe 1.
+Ursache sind die PWM-Strompulse der WS2812: Sie verschieben die Masse des Verstärkers gegenüber der des ESP, auf die
+sich BCLK/LRC/DIN beziehen. Ein Elko am Strip half nicht, die Unterläufe der Firmware standen dabei auf 0. Geholfen
+hat: **Verstärker mit eigenen Leitungen für 5 V und GND direkt an die Einspeisung bzw. den ESP (sternförmig)**.
+Kein Lackdraht und keine blanke Litze im Steckbrett (schlechter Kontakt → Knistern).
+
+Probeton: Einstellungen → Töne → **Testen** oder Befehlszeile `audio play 1` / `audio stop`
+(Plan: [plan-lautsprecher.md](plan-lautsprecher.md)).
 
 **Deep-Sleep-Wakeup** funktioniert nur an RTC-fähigen GPIOs (0–5). `PIN_ENCODER_SW` und `PIN_ENCODER_CLK`
 müssen deshalb dort liegen. CLK weckt nur, wenn der Pin vor dem Schlaf HIGH ist (Encoder in Rastung).

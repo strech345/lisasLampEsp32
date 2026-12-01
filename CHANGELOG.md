@@ -2,6 +2,19 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **Lautstärke wirkt:** Die 8 Stufen (−28 … 0 dB) und die Grenze aus Ohm und Belastbarkeit regeln jetzt den Ton
+  (vorher fest Stufe 4). Eine Änderung gleitet in 300 ms auf den neuen Wert, auch während ein Ton läuft; Töne blenden
+  ein und aus (mindestens 10 ms, kein Knacken beim Ein-/Ausschalten), `audio stop` blendet 300 ms aus. Rechnung in
+  `lib/lamp_logic/src/audio_gain.cpp` (feste Tabellen, mit Host-Tests).
+  Standard ist jetzt **4 Ω** (vorher 8 Ω): die strengere Grenze, sicher auch an einem 8-Ω-Lautsprecher (gilt
+  nach Werksreset bzw. für neue Lampen).
+
+- **Befehlszeile: `led <0-7>`** setzt die Helligkeit wie der Drehknopf (0 = aus, dann gehen keine NeoPixel-Daten
+  mehr raus), `led` allein nennt die Stufe. Drehknopf und Befehl nutzen dieselbe Funktion `setBrightnessManual()`.
+
+- **Töne: Knopf „Testen“:** Einstellungen → Töne spielt 3 s einen Probeton (Sanfter Ton), auch bei
+  ausgeschaltetem Lautsprecher, um die Verdrahtung zu prüfen (`POST /speaker_test`; 409 bei RDS an).
+
 - **Neue Flash-Aufteilung mit 256 KB für Ansagen:** Beide Firmware-Plätze sind 1,75 MB statt 1,875 MB groß, der
   frei gewordene Bereich `audio` nimmt später das Ansage-Paket auf. **Einmalig per USB mit Löschen aufspielen, alle
   Einstellungen werden zurückgesetzt.** OTA-Updates gehen weiter wie bisher. Details:

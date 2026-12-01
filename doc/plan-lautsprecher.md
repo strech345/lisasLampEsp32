@@ -76,19 +76,19 @@ wenn das vorige abgeschlossen ist:
 
 GPIO20 (RX0) ist **nicht frei**: Der Test-Adapter sendet darüber Befehle an die serielle Befehlszeile
 (`src/serial_console.cpp`, `test/hw/lamp_rig.py` → `lamp_console`). GPIO21 ist das Log. Damit bleiben nur
-G5/G6/G7 für BCLK/LRC/DIN. **SD bleibt offen** (Modul-Standard: an, Kanal-Mischung (L+R)/2).
+G5/G6/G7 für BCLK/LRC/DIN. **SD an VIN** (offen nur, wenn das Modul einen Pull-up nach VIN hat — siehe [hardware.md](hardware.md)).
 Stumm ist der Verstärker, wenn keine Takte kommen: Die Firmware hält BCLK/LRC/DIN dann auf LOW.
 
 ### 2.2 Verdrahtung
 
 | MAX98357A | an | Hinweis |
 |---|---|---|
-| VIN | 5V | 470–1000 µF Elko direkt am Modul zwischen VIN und GND |
-| GND | GND | gemeinsame Masse mit LEDs und ESP |
+| VIN | 5V | eigene Leitung direkt von der Einspeisung; 470–1000 µF Elko direkt am Modul |
+| GND | GND | eigene, kurze Leitung direkt zum ESP-GND (kein LED-Strom darüber, sonst Knacken; [hardware.md](hardware.md)) |
 | BCLK | **G5** (bisher RDS SDA) | 100 kΩ nach GND empfohlen (ruhiger Pegel beim Start/Deep Sleep) |
 | LRC | **G6** (bisher RDS SCL) | – |
 | DIN | **G7** (bisher RDS-Strom) | 100 kΩ nach GND empfohlen |
-| SD | offen | – |
+| SD | VIN | Klone ohne Pull-up schalten offen zufällig an/aus |
 | GAIN | offen (9 dB) | leiser/feiner für kleine Lautsprecher: GAIN an VIN (6 dB) |
 | + / − | Lautsprecher | 4 Ω oder 8 Ω |
 
@@ -149,7 +149,7 @@ struct LightSet {
 Bitfelder haben keine Adresse: Wo `animationMode` per Zeiger oder Referenz übergeben wird, einen Zwischenwert
 verwenden (der Compiler meldet solche Stellen).
 
-Standardwerte (`src/store.cpp`): `sound` aller Szenen 0, `speakerOn` 0, `speaker4Ohm` 0 (8 Ω), `speakerPower` 3 (1 W),
+Standardwerte (`src/store.cpp`): `sound` aller Szenen 0, `speakerOn` 0, `speaker4Ohm` 1 (4 Ω — strengere Grenze, auch an 8 Ω sicher), `speakerPower` 3 (1 W),
 `volume` 3.
 Prüfung (`config_sanitize.cpp` → `sanitizeFullConfig`): Klang ≥ `SOUND_COUNT` → 0. Bei `SystemSettings` sind alle
 Werte durch die Bitbreite schon gültig; nur `speakerOn && rdsClockEnabled` → `speakerOn = 0`.
@@ -382,6 +382,9 @@ RDS-Ausschluss wirkt in beide Richtungen; `rig test test_api_lesen` grün.
    Grenze 1 W an 8 Ω ≈ 0,79 · 32767 (±1 %).
 
 **Fertig, wenn:** Tests grün; Stufe 0 leise, aber hörbar; `audio stop` blendet hörbar weich aus.
+
+*Umgesetzt:* Grenze als feste Tabelle statt `sqrtf` (keine FPU); Lautstärke-Verlauf und Blende als zwei `Fade`, Produkt
+je Block linear interpoliert; kürzeste Blende 10 ms (auch bei `fadeMs` 0), damit Start und Ende nie knacken.
 
 **Commit-Vorschlag:** `feat(ton): Lautstärke in 8 Stufen, weiches Blenden, Grenze nach Lautsprecher`
 

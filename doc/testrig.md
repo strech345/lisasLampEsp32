@@ -27,7 +27,7 @@ eingesetzt wird.
 | GPIO3 | GPIO9 | `boot` | C6 → C3 | Boot-Taster; beim Reset LOW = Flash-Modus |
 | GPIO4 | — | — | | frei (Reset nicht verdrahtet, siehe unten) |
 | GPIO5 | GPIO8 | `status_led` | C3 → C6 | Status-LED, LOW = an (C6: Strapping-Pin, hier unkritisch) |
-| GPIO6 | GPIO7 | `rds_power` | C3 → C6 | Stromversorgung RDS-Modul, HIGH = an. **Mit Lautsprecher ist G7 die I²S-Datenleitung:** dann `rig watch rds_power off` — sonst überfluten die Flanken den Adapter (er antwortet nicht mehr, bis der Ton endet) |
+| GPIO6 | GPIO7 | `rds_power` | C3 → C6 | Stromversorgung RDS-Modul, HIGH = an. **Mit Lautsprecher ist G7 die I²S-Datenleitung:** deshalb nicht in `[setup]` von `rig.toml` beobachtet; `rig watch rds_power on` nur ohne Lautsprecher — sonst überfluten die Flanken den Adapter (er antwortet nicht mehr, bis der Ton endet) |
 | GPIO7 | — | — | | frei |
 
 **Rechte Stiftleiste** (von USB-C aus)
@@ -66,7 +66,7 @@ Sobald **C3 GPIO21 → C6 GPIO18** und **GND** verbunden sind, liest der C6 das 
 der FTDI-Adapter kann weg.
 
 ```bash
-rig up                      # UART "lamp" öffnen, Status-LED und RDS-Strom überwachen
+rig up                      # UART "lamp" öffnen, Status-LED überwachen (rds_power nicht, siehe oben)
 rig log -f --src uart0      # Log live mitlesen (ersetzt pio device monitor)
 rig log -n 200              # die letzten 200 Einträge (Log, Ereignisse, Befehle gemischt)
 ```
@@ -96,6 +96,8 @@ scripts/lampe-cmd factory_reset                 # vollständiger Werksreset (gan
 scripts/lampe-cmd audio play 1                  # Lautsprecher: Sanften Ton starten (Nummern: audio_sounds.h)
 scripts/lampe-cmd audio                         # {"busy","sound","underruns"} — Unterläufe seit dem Start
 scripts/lampe-cmd audio stop                    # Ton beenden (100 ms Stille, dann I²S aus, Pins LOW)
+scripts/lampe-cmd led 0                         # Helligkeit wie am Drehknopf (0 = aus, NeoPixel-Daten stoppen; led allein = Stufe)
+scripts/lampe-cmd set '{"deepSleepEnabled":false}'  # Deep Sleep aus (z. B. für lange Messungen)
 scripts/lampe-tsf backup [datei]                # TSF-Router (Liste, Gang, Reichweite) in Datei sichern
 scripts/lampe-tsf restore [datei]               # … und wieder einspielen (Standard: tsf-backup.b64)
 ```
