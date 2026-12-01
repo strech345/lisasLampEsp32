@@ -1,22 +1,24 @@
 #!/usr/bin/env node
 
+// Bereitet den Svelte-Build für die Lampe vor: index.prod.html (mit Versions-Hash), app.js und das auf die
+// Oberfläche zugeschnittene Pico-CSS werden mit Zopfli komprimiert nach data/*.gzip geschrieben.
+
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
-import { promisify } from "util";
-import { gzip } from "zlib";
+import { gzipAsync } from "@gfx/zopfli";
+import { purgeCss } from "./purge-css.js";
 
 // Benötigt Node 20.11+
 const __dirname = import.meta.dirname;
-
-const gzipAsync = promisify(gzip);
 
 const DIST_DIR = path.join(__dirname, "dist");
 const DATA_DIR = path.join(__dirname, "..", "data");
 const GZIP_EXT = ".gzip";
 
 /**
- * Komprimiert eine Datei mit gzip (Level 9).
+ * Komprimiert eine Datei mit Zopfli (gzip-kompatibel, ~4 % kleiner als gzip -9; die Lampe liefert sie
+ * unverändert mit Content-Encoding: gzip aus).
  * @param transform optional: verändert den Inhalt vor dem Komprimieren (Buffer → Buffer|String)
  * @returns {Promise<boolean>} true bei Erfolg, sonst false
  */
@@ -24,7 +26,7 @@ async function compressFile(inputPath, outputPath, transform = null) {
   try {
     let data = await fs.promises.readFile(inputPath);
     if (transform) data = Buffer.from(transform(data));
-    const compressed = await gzipAsync(data, { level: 9 });
+    const compressed = Buffer.from(await gzipAsync(data, { numiterations: 15 }));
     await fs.promises.writeFile(outputPath, compressed);
 
     const originalSize = data.length;
@@ -110,10 +112,11 @@ async function processFiles() {
       required: true,
     },
     {
-      // Optional: pico.min.css, falls in data/ vorhanden
-      src: path.join(DATA_DIR, "pico.min.css"),
+      // Pico (Original in vendor/), zugeschnitten auf die Regeln, die die Oberfläche nutzt (purge-css.js)
+      src: path.join(__dirname, "vendor", "pico.min.css"),
       dest: path.join(DATA_DIR, `pico.min.css${GZIP_EXT}`),
-      required: false,
+      required: true,
+      transform: (data) => purgeCss(data.toString("utf8"), path.join(__dirname, "src"), [indexProdSrc]),
     },
   ];
 
