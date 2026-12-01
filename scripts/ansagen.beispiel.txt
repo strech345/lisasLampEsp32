@@ -1,0 +1,9 @@
+# Texte für die Sprachausgabe (scripts/make_speech_clips.py). Kopie als ansagen.txt in den Ansage-Ordner legen.
+# Eine Zeile je Kennung: „kennung: Text | Text | …“ – jede Variante wird eine eigene Datei <kennung>.tts<n>.opus;
+# die Lampe wählt bei jeder Ansage zufällig eine. Namen direkt in den Text schreiben. # leitet einen Kommentar ein.
+# Kennungen: morgen (Wecker beginnt), aufstehen (Wecker läuft schon eine Weile), nacht (Gute Nacht beginnt).
+# Die Uhrzeit spricht eine eigene Stimme: --uhrzeit <name>.
+
+morgen: Guten Morgen! | Guten Morgen, Lisa! | Einen wunderschönen guten Morgen!
+aufstehen: Zeit aufzustehen! | Hopp, raus aus den Federn!
+nacht: Gute Nacht, schlaf schön. | Träum was Schönes!
