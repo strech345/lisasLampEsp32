@@ -117,11 +117,24 @@ Systemmonitor. Abhilfe: Paket oder `./deploy.sh`.
 |---|---|---|
 | `index.html.gzip` | `svelte-ui/index.prod.html` | nein (wird gebaut) |
 | `app.js.gzip` | Vite-Build `svelte-ui/dist/app.js` | nein (wird gebaut) |
-| `pico.min.css.gzip` | Pico CSS | ja |
+| `pico.min.css.gzip` | `svelte-ui/vendor/pico.min.css`, zugeschnitten | ja (wird gebaut) |
 | `meerkat.avif` | Bild | ja |
 
-`svelte-ui/build-esp32.js` komprimiert die Dateien (gzip Stufe 9) und entfernt veraltete. Die Firmware
-liefert sie mit `Content-Encoding: gzip` aus. `index.prod.html` ist die Captive-Portal-taugliche
+`svelte-ui/build-esp32.js` komprimiert die Dateien mit Zopfli (gzip-kompatibel, ~4 % kleiner als gzip -9)
+und entfernt veraltete. Die Firmware liefert sie mit `Content-Encoding: gzip` aus.
+
+### Platz sparen (LittleFS hat nur 128 KB)
+
+- **Pico zuschneiden** (`svelte-ui/purge-css.js`): Aus dem Original in `vendor/` bleiben nur Regeln, deren
+  Klassen, Attribute (samt Wert) und Elemente im Quelltext vorkommen, und nur gelesene `--pico-…`-Variablen
+  (11,7 → 6,4 KB). Nutzt eine Komponente ein neues Pico-Element oder eine neue Pico-Klasse, kommt die Regel
+  beim nächsten Build automatisch mit. Nur wenn sie per Skript zusammengesetzt wird (nicht als Text im
+  Quelltext), fehlt sie – dann den Namen irgendwo ausschreiben.
+- **Übersetzungsschlüssel kürzen** (`svelte-ui/vite-i18n-keys.js`, nur im Build): `"set.wifi.hint"` → `"_a7"`
+  im Bundle. Zusammengesetzte Schlüssel (`"ev." + nr`, `` `status.${x}` ``) erkennt das Plugin und lässt sie
+  stehen. Bleibt ein kürzbarer Schlüssel übrig, bricht der Build ab.
+- **Mock-Daten** stecken nur im Dev-Server (`import.meta.env.DEV`).
+- **Texte kurz halten:** Hinweise in `de.js`/`en.js` sind Stichworte, keine Anleitungen. `index.prod.html` ist die Captive-Portal-taugliche
 Vorlage (kein `type="module"`, kein CDN) und enthält ein `window.onerror`-Banner, das JS-Fehler direkt
 auf der Seite anzeigt — bewusst drin lassen.
 
@@ -138,7 +151,8 @@ npm run dev            # http://localhost:5173
 - **Mit Lampe:** Rechner mit dem Hotspot `Lizas-Lamp` verbinden. Der Dev-Server leitet API-Aufrufe
   (`/get_*`, `/set_*`, `/trigger_*`, `/ping`, `/restart`, `/factory_reset`) an `http://4.3.2.1` weiter.
 - **Ohne Lampe (Mock-Modus):** `http://localhost:5173/?mock=true`. Alle API-Aufrufe liefern
-  Testdaten aus `svelte-ui/src/lib/mockData.js`; Speichern „gelingt“ immer. Gut für Layout und
+  Testdaten aus `svelte-ui/src/lib/mockData.js`; Speichern „gelingt“ immer. Nur im Dev-Server –
+  im Produktions-Build (auf der Lampe) fehlen die Mock-Daten. Gut für Layout und
   Formularprüfung, nicht für echtes Verhalten.
 
 Alle Requests laufen über `svelte-ui/src/lib/api.js` (`getJson`, `postJson`): POSTs senden immer
