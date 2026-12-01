@@ -48,6 +48,7 @@
   $: document.title = $t("main.title", { name: $lampName });
 
   onMount(() => {
+    loadLampName(); // Name, Party-Tage, Lautsprecher (sonst erst nach einem Verbindungsabbruch: online startet true)
     checkConnectivity(); // sofort beim Start
     pingInterval = setInterval(checkConnectivity, 10000);
     connectEvents(); // Push-Nachrichten der Lampe (Szene, Konfiguration, Protokoll)
