@@ -96,7 +96,7 @@ void fillLimitsJson(JsonObject obj) {
     d["txPower"] = DEFAULT_TX_POWER; // Sendeleistung in 0,25 dBm (Markierung „Standard“ in der Auswahl)
     d["apBandwidth"] = DEFAULT_AP_BANDWIDTH;
     d["staBandwidth"] = DEFAULT_STA_BANDWIDTH;
-    d["speaker4Ohm"] = false;
+    d["speaker4Ohm"] = true; // Standard 4 Ω (store.cpp)
     d["speakerPower"] = DEFAULT_SPEAKER_POWER;
     d["volume"] = DEFAULT_VOLUME;
     obj["maxBody"] = MAX_BODY_SIZE;

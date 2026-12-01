@@ -46,7 +46,7 @@ export const mockSystemSettings = {
   rtcCrystalEnabled: false,
   ledCount: 4,
   speakerOn: false,
-  speaker4Ohm: false,
+  speaker4Ohm: true,
   speakerPower: 3,
   volume: 3,
   lampName: "Liza",
