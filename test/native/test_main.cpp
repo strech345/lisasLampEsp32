@@ -15,6 +15,10 @@
 #include "date_utils.h"
 #include "event_ring.h"
 #include "sleep_calc.h"
+#include "speech_ids.h"
+#include "speech_pack.h"
+#include <string>
+#include <vector>
 #include "tsf_math.h"
 
 static const int64_t MIN = 60LL * 1000;
@@ -898,6 +902,160 @@ static void gain_db_fade() {
     CHECK(first <= 5000 && first > 4900);
 }
 
+// --- Ansage-Paket (speech_pack) ---
+
+// Ein Eintrag zum Bauen: Kennung, Teile (je Teil eine Liste von Paketlängen; Inhalt beliebig)
+struct TestClip {
+    std::string id;
+    std::vector<std::vector<int>> parts;
+};
+
+static void put16(std::vector<uint8_t>& v, size_t at, uint32_t x) {
+    v[at] = x & 0xFF;
+    v[at + 1] = (x >> 8) & 0xFF;
+}
+static void put32(std::vector<uint8_t>& v, size_t at, uint32_t x) {
+    for(int i = 0; i < 4; i++)
+        v[at + i] = (x >> (8 * i)) & 0xFF;
+}
+
+// Baut ein Paket wie speechPack.js (Clips müssen schon nach Kennung sortiert sein)
+static std::vector<uint8_t> buildPack(const std::vector<TestClip>& clips) {
+    std::vector<uint8_t> v(SPEECH_HEADER_SIZE + clips.size() * SPEECH_ENTRY_SIZE, 0);
+    for(size_t i = 0; i < clips.size(); i++) {
+        const TestClip& c = clips[i];
+        const size_t start = v.size();
+        const size_t n = c.parts.size();
+        if(n > 1)
+            v.resize(v.size() + 4 * n, 0);
+        for(size_t p = 0; p < n; p++) {
+            if(n > 1)
+                put32(v, start + 4 * p, (uint32_t)(v.size() - start));
+            for(int len : c.parts[p]) {
+                v.push_back(len & 0xFF);
+                v.push_back(len >> 8);
+                for(int k = 0; k < len; k++)
+                    v.push_back((uint8_t)(k * 7 + p));
+            }
+            v.push_back(0);
+            v.push_back(0);
+        }
+        const size_t e = SPEECH_HEADER_SIZE + i * SPEECH_ENTRY_SIZE;
+        for(size_t k = 0; k < c.id.size(); k++)
+            v[e + k] = c.id[k];
+        put32(v, e + 16, (uint32_t)start);
+        put32(v, e + 20, (uint32_t)(v.size() - start));
+        put32(v, e + 24, 1000);
+        put16(v, e + 28, 4096);
+        put16(v, e + 30, (uint32_t)n);
+    }
+    memcpy(v.data(), "LLA1", 4);
+    put16(v, 4, (uint32_t)clips.size());
+    put32(v, 8, (uint32_t)v.size());
+    put32(v, 12, speechCrc32(0, v.data() + SPEECH_HEADER_SIZE, v.size() - SPEECH_HEADER_SIZE));
+    return v;
+}
+
+// CRC neu berechnen (nach absichtlichen Änderungen hinter dem Kopf)
+static void fixCrc(std::vector<uint8_t>& v) {
+    put32(v, 12, speechCrc32(0, v.data() + SPEECH_HEADER_SIZE, v.size() - SPEECH_HEADER_SIZE));
+}
+
+// Lese-Funktion über einen Puffer (wie esp_partition_read)
+static bool readVec(void* ctx, uint32_t off, void* buf, size_t len) {
+    const std::vector<uint8_t>* v = (const std::vector<uint8_t>*)ctx;
+    if(off > v->size() || len > v->size() - off)
+        return false;
+    memcpy(buf, v->data() + off, len);
+    return true;
+}
+
+// Gültiges Paket: zwei Varianten „morgen“, eine „nacht“, eine 91-teilige Uhrzeit-Stimme
+static std::vector<uint8_t> goodPack() {
+    std::vector<std::vector<int>> time;
+    for(int p = 0; p < SPEECH_TIME_PARTS; p++)
+        time.push_back({20 + p % 5, 30});
+    return buildPack({{"morgen", {{40, 50, 60}}}, {"morgen", {{33}}}, {"nacht", {{70, 70}}}, {"uhrzeit", time}});
+}
+
+static void speech_crc_known_value() {
+    CHECK_EQ(speechCrc32(0, "123456789", 9), 0xCBF43926u); // Prüfwert von CRC-32
+    uint32_t c = speechCrc32(0, "1234", 4);
+    CHECK_EQ(speechCrc32(c, "56789", 5), 0xCBF43926u);     // stückweise gleich
+}
+
+static void speech_ids_and_parts() {
+    CHECK_EQ(speechIdParts("morgen"), 1);
+    CHECK_EQ(speechIdParts("uhrzeit"), SPEECH_TIME_PARTS);
+    CHECK_EQ(speechIdParts("gibtsnicht"), 0);
+    char b[8];
+    CHECK(speechPartName(0, b, sizeof(b)) && std::string(b) == "es_ist");
+    CHECK(speechPartName(SPEECH_PART_HOUR(7), b, sizeof(b)) && std::string(b) == "h07");
+    CHECK(speechPartName(SPEECH_PART_MINUTE(30), b, sizeof(b)) && std::string(b) == "m30");
+    CHECK(speechPartName(SPEECH_PART_WEEKDAY(7), b, sizeof(b)) && std::string(b) == "wd7");
+    CHECK_EQ(SPEECH_PART_WEEKDAY(7), SPEECH_TIME_PARTS - 1);
+    CHECK(!speechPartName(SPEECH_TIME_PARTS, b, sizeof(b)));
+}
+
+static void speech_valid_pack() {
+    std::vector<uint8_t> v = goodPack();
+    SpeechHeader h;
+    CHECK_EQ(speechValidate(readVec, &v, 262144, h), SPEECH_OK);
+    CHECK_EQ(h.count, 4);
+    uint16_t first = 99;
+    CHECK_EQ(speechFindVariants(readVec, &v, h, "morgen", first), 2);
+    CHECK_EQ(first, 0);
+    CHECK_EQ(speechFindVariants(readVec, &v, h, "nacht", first), 1);
+    CHECK_EQ(first, 2);
+    CHECK_EQ(speechFindVariants(readVec, &v, h, "aufstehen", first), 0);
+    // Uhrzeit: Teil „m30“ liegt im Eintrag und beginnt mit seiner ersten Paketlänge
+    SpeechEntry e;
+    CHECK(speechReadEntry(readVec, &v, 3, e));
+    CHECK_EQ(e.parts, SPEECH_TIME_PARTS);
+    uint32_t off, len;
+    CHECK(speechPartRange(readVec, &v, e, SPEECH_PART_MINUTE(30), off, len));
+    CHECK(off > e.offset && off + len <= e.offset + e.length);
+    CHECK_EQ((int)(v[off] | (v[off + 1] << 8)), 20 + SPEECH_PART_MINUTE(30) % 5);
+    CHECK_EQ((int)len, 2 + 20 + SPEECH_PART_MINUTE(30) % 5 + 2 + 30 + 2);
+}
+
+static void speech_rejects_broken_packs() {
+    SpeechHeader h;
+    std::vector<uint8_t> v = goodPack();
+    v[0] = 'X';
+    CHECK_EQ(speechValidate(readVec, &v, 262144, h), SPEECH_BAD_MAGIC);
+    v = goodPack();
+    std::vector<uint8_t> empty(64, 0xFF);
+    CHECK_EQ(speechValidate(readVec, &empty, 262144, h), SPEECH_EMPTY);
+    v[v.size() - 10] ^= 1; // Daten verändert
+    CHECK_EQ(speechValidate(readVec, &v, 262144, h), SPEECH_BAD_CRC);
+    v = goodPack();
+    CHECK_EQ(speechValidate(readVec, &v, (uint32_t)v.size() - 1, h), SPEECH_BAD_SIZE); // größer als die Partition
+    v = goodPack();
+    v.resize(v.size() - 5); // abgeschnitten (Gesamtgröße im Kopf stimmt nicht mehr)
+    CHECK(speechValidate(readVec, &v, 262144, h) != SPEECH_OK);
+    v = goodPack();
+    put32(v, SPEECH_HEADER_SIZE + 20, 999999); // Länge des ersten Eintrags außerhalb
+    fixCrc(v);
+    CHECK_EQ(speechValidate(readVec, &v, 262144, h), SPEECH_BAD_ENTRY);
+    v = goodPack();
+    put16(v, SPEECH_HEADER_SIZE + 2 * SPEECH_ENTRY_SIZE + 30, 2); // „nacht“ mit 2 Teilen
+    fixCrc(v);
+    CHECK_EQ(speechValidate(readVec, &v, 262144, h), SPEECH_BAD_ENTRY);
+    v = goodPack();
+    memcpy(v.data() + SPEECH_HEADER_SIZE, "fremd\0", 6); // unbekannte Kennung
+    fixCrc(v);
+    CHECK_EQ(speechValidate(readVec, &v, 262144, h), SPEECH_BAD_ENTRY);
+    // Paketfolge ohne Ende: letzte Länge 0 durch eine Länge über das Eintragsende ersetzt
+    v = buildPack({{"nacht", {{10}}}});
+    put16(v, v.size() - 2, 500);
+    fixCrc(v);
+    CHECK_EQ(speechValidate(readVec, &v, 262144, h), SPEECH_BAD_DATA);
+    // nicht sortiert
+    v = buildPack({{"nacht", {{10}}}, {"morgen", {{10}}}});
+    CHECK_EQ(speechValidate(readVec, &v, 262144, h), SPEECH_BAD_ENTRY);
+}
+
 int main() {
     setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1); // wie TIMEZONE in wifi_controller.cpp
     tzset();
@@ -958,6 +1116,10 @@ int main() {
     RUN(gain_fade_reaches_target);
     RUN(gain_db_table);
     RUN(gain_db_fade);
+    RUN(speech_crc_known_value);
+    RUN(speech_ids_and_parts);
+    RUN(speech_valid_pack);
+    RUN(speech_rejects_broken_packs);
 
     std::printf("\n%d Prüfungen, %d Fehler\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
