@@ -235,7 +235,7 @@ static void runLine(char* line) {
             else
                 reply("err", "audio play: unbekannter Klang oder RDS an");
         } else if(strcmp(arg, "stop") == 0) {
-            audioStop(0);
+            audioStop(300); // weich ausblenden
             reply("audio", "ok");
         } else if(strcmp(arg, "opus") == 0) {
             if(audioOpusTest())

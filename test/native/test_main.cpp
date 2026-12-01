@@ -1,11 +1,12 @@
 // Host-Tests der reinen Rechenlogik (lib/lamp_logic): nächste Weckzeit, Deep-Sleep-Dauer, TSF-Gang, Ereignis-Ringpuffer,
-// Anmeldung im Heimnetz, Klangerzeuger des Lautsprechers.
+// Anmeldung im Heimnetz, Klangerzeuger und Lautstärke des Lautsprechers.
 // Ausführen: ./test/native/run.sh (baut mit g++ und startet die Tests; Exit-Code 1 bei Fehlern).
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include "alarm_calc.h"
+#include "audio_gain.h"
 #include "audio_synth.h"
 #include "auth_logic.h"
 #include "check.h"
@@ -712,6 +713,46 @@ static void synth_off_and_unknown_silent() {
     }
 }
 
+// --- Lautstärke (audio_gain) ---
+
+// Stufen steigen streng an, Stufe 7 = volle Verstärkung, über 7 wird begrenzt
+static void gain_volume_table() {
+    for(uint8_t v = 1; v < 8; v++)
+        CHECK(volumeQ15(v) > volumeQ15(v - 1));
+    CHECK_EQ(volumeQ15(7), GAIN_FULL_Q15);
+    CHECK_EQ(volumeQ15(9), GAIN_FULL_Q15);
+}
+
+// Grenze: 1 W an 8 Ω ≈ 0,79 (±1 %), 3 W an 4 Ω = voll, 4 Ω immer strenger als 8 Ω
+static void gain_speaker_limit() {
+    const double l = speakerLimitQ15(false, 3) / 32767.0;
+    CHECK(l > 0.79 * 0.99 && l < 0.7906 * 1.01);
+    CHECK_EQ(speakerLimitQ15(true, 7), GAIN_FULL_Q15);
+    for(uint8_t p = 0; p < 8; p++)
+        CHECK(speakerLimitQ15(true, p) <= speakerLimitQ15(false, p));
+    CHECK_EQ(levelQ15(7, true, 7), GAIN_FULL_Q15);
+}
+
+// Blende erreicht genau nach total Proben das Ziel, nicht früher; total 0 = sofort am Ziel
+static void gain_fade_reaches_target() {
+    Fade f;
+    fadeStart(f, 0, GAIN_FULL_Q15, 7200);
+    int32_t prev = fadeValue(f);
+    CHECK_EQ(prev, 0);
+    for(int i = 0; i < 29; i++) {
+        const int32_t v = fadeNext(f, 240);
+        CHECK(v > prev);
+        CHECK(!fadeDone(f));
+        prev = v;
+    }
+    CHECK_EQ(fadeNext(f, 240), GAIN_FULL_Q15);
+    CHECK(fadeDone(f));
+    CHECK_EQ(fadeNext(f, 240), GAIN_FULL_Q15); // bleibt am Ziel
+    fadeStart(f, 1000, 0, 0);
+    CHECK(fadeDone(f));
+    CHECK_EQ(fadeValue(f), 0);
+}
+
 int main() {
     setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1); // wie TIMEZONE in wifi_controller.cpp
     tzset();
@@ -762,6 +803,9 @@ int main() {
     RUN(synth_chime_range_and_level);
     RUN(synth_same_seed_same_output);
     RUN(synth_off_and_unknown_silent);
+    RUN(gain_volume_table);
+    RUN(gain_speaker_limit);
+    RUN(gain_fade_reaches_target);
 
     std::printf("\n%d Prüfungen, %d Fehler\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

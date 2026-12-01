@@ -9,6 +9,7 @@
 #include <driver/gpio.h>
 #include <esp_partition.h>
 #include <esp_random.h>
+#include "audio_gain.h"
 #include "audio_synth.h"
 #include "debug_utils.h"
 #include "pins.h"
@@ -26,8 +27,8 @@
 #define AUDIO_TASK_STACK 3072
 #define AUDIO_TASK_PRIO 4         // über loop() (1), unter WLAN/lwIP
 #define AUDIO_QUEUE_LEN 4
-// Feste Lautstärke bis P1.4: Stufe 3 = −16 dB → 32768 · 10^(−16/20) ≈ 5193 (Q15)
-#define AUDIO_FIXED_GAIN_Q15 5193
+#define AUDIO_MIN_FADE_MS 10       // kürzeste Blende (1 Block): kein Knacken beim Ein-/Ausschalten
+#define AUDIO_LEVEL_CHANGE_MS 300  // neue Lautstärke während eines Tons: Übergang
 // Ansage-Bereich im Flash (partitions.csv, Typ data, eigener Subtyp 0x40): nimmt das Ansage-Paket auf (P4.3)
 #define AUDIO_PACK_PARTITION_LABEL "audio"
 #define AUDIO_PACK_PARTITION_SUBTYPE ((esp_partition_subtype_t)0x40)
@@ -41,7 +42,7 @@ enum AudioCmdType : uint8_t { AUDIO_CMD_PLAY, AUDIO_CMD_STOP, AUDIO_CMD_OPUS_TES
 struct AudioCmd {
     uint8_t type;   // AudioCmdType
     uint8_t sound;  // nur PLAY
-    uint16_t fadeMs; // Ein-/Ausblenden (ab P1.4)
+    uint16_t fadeMs; // Ein-/Ausblenden (mindestens AUDIO_MIN_FADE_MS)
 };
 
 static const SystemSettings* s_settings = nullptr;
@@ -122,11 +123,27 @@ static void stopI2s() {
     pinsLow();
 }
 
-// Schreibt einen Block: Mono-Proben stehen in der ersten Hälfte von s_buf, werden mit der Lautstärke multipliziert
-// und rückwärts zu Stereo (L = R) auseinandergezogen — rückwärts, damit keine noch ungelesene Probe überschrieben wird
-static void writeBlock(int32_t gainQ15) {
+// Lautstärke aus den Einstellungen (Stufe · Grenze aus Ohm und Belastbarkeit), Q15. Liest die Bitfelder des
+// globalen SystemSettings aus dem Audio-Task — ein halb geänderter Wert gilt höchstens einen Block lang.
+static int32_t settingsLevel() {
+    return levelQ15(s_settings->volume, s_settings->speaker4Ohm, s_settings->speakerPower);
+}
+
+// Millisekunden → Proben (mindestens AUDIO_MIN_FADE_MS)
+static uint32_t fadeSamples(uint16_t ms) {
+    if(ms < AUDIO_MIN_FADE_MS)
+        ms = AUDIO_MIN_FADE_MS;
+    return (uint32_t)ms * AUDIO_SAMPLE_RATE / 1000;
+}
+
+// Schreibt einen Block: Mono-Proben stehen in der ersten Hälfte von s_buf, werden mit der Verstärkung multipliziert
+// (innerhalb des Blocks linear von gainStart nach gainEnd, Q15 — kein „Zippern“ bei Blenden) und rückwärts zu
+// Stereo (L = R) auseinandergezogen — rückwärts, damit keine noch ungelesene Probe überschrieben wird
+static void writeBlock(int32_t gainStart, int32_t gainEnd) {
+    const int32_t diff = gainEnd - gainStart;
     for(int i = AUDIO_FRAMES - 1; i >= 0; i--) {
-        const int16_t v = (int16_t)(((int32_t)s_buf[i] * gainQ15) >> 15);
+        const int32_t g = gainStart + diff * i / AUDIO_FRAMES;
+        const int16_t v = (int16_t)(((int32_t)s_buf[i] * g) >> 15);
         s_buf[2 * i] = v;
         s_buf[2 * i + 1] = v;
     }
@@ -134,8 +151,9 @@ static void writeBlock(int32_t gainQ15) {
     i2s_channel_write(s_tx, s_buf, AUDIO_FRAMES * 2 * sizeof(int16_t), &written, portMAX_DELAY);
 }
 
-// Spielt einen Klang, bis STOP kommt (ein neues PLAY wechselt den Klang ohne Pause)
-static void playLoop(uint8_t sound) {
+// Spielt einen Klang, bis STOP kommt und ausgeblendet ist (ein neues PLAY wechselt den Klang ohne Pause).
+// Verstärkung = Lautstärke (Verlauf `level`, gleitet bei Änderung über 300 ms) · Blende (`env`, Ein-/Ausblenden).
+static void playLoop(uint8_t sound, uint16_t fadeInMs) {
     if(!startI2s()) {
         serialPrint("Audio: I2S-Start fehlgeschlagen");
         s_running = false;
@@ -144,28 +162,44 @@ static void playLoop(uint8_t sound) {
     SynthState st;
     synthInit(st, sound, esp_random());
     s_sound = sound;
-    serialPrintf("Audio: start sound=%u", (unsigned)sound);
+    Fade level, env;
+    const int32_t startLevel = settingsLevel();
+    fadeStart(level, startLevel, startLevel, 0);
+    fadeStart(env, 0, GAIN_FULL_Q15, fadeSamples(fadeInMs));
+    bool stopping = false;
+    serialPrintf("Audio: start sound=%u level=%d", (unsigned)sound, (int)startLevel);
     for(;;) {
         AudioCmd cmd;
-        bool stop = false;
         while(xQueueReceive(s_queue, &cmd, 0) == pdTRUE) {
             if(cmd.type == AUDIO_CMD_STOP) {
-                stop = true;
-                break;
+                if(!stopping) {
+                    stopping = true;
+                    fadeStart(env, fadeValue(env), 0, fadeSamples(cmd.fadeMs));
+                }
+            } else { // anderer Klang: neu einblenden, gleich weiter
+                synthInit(st, cmd.sound, esp_random());
+                s_sound = cmd.sound;
+                stopping = false;
+                fadeStart(env, 0, GAIN_FULL_Q15, fadeSamples(cmd.fadeMs));
+                serialPrintf("Audio: start sound=%u", (unsigned)cmd.sound);
             }
-            synthInit(st, cmd.sound, esp_random()); // anderer Klang: gleich weiter
-            s_sound = cmd.sound;
-            serialPrintf("Audio: start sound=%u", (unsigned)cmd.sound);
         }
-        if(stop)
-            break;
+        const int32_t target = settingsLevel();
+        if(target != level.to) {
+            fadeStart(level, fadeValue(level), target, fadeSamples(AUDIO_LEVEL_CHANGE_MS));
+            serialPrintf("Audio: level %d", (int)target);
+        }
+        const int32_t gStart = (fadeValue(level) * fadeValue(env)) >> 15;
+        const int32_t gEnd = (fadeNext(level, AUDIO_FRAMES) * fadeNext(env, AUDIO_FRAMES)) >> 15;
         synthRender(st, s_buf, AUDIO_FRAMES);
-        writeBlock(AUDIO_FIXED_GAIN_Q15);
+        writeBlock(gStart, gEnd);
+        if(stopping && fadeDone(env))
+            break;
     }
     // 100 ms Stille, damit der letzte Block vollständig ausgespielt ist, dann aus
     for(int i = 0; i < AUDIO_STOP_SILENCE_BLOCKS; i++) {
         memset(s_buf, 0, AUDIO_FRAMES * sizeof(int16_t));
-        writeBlock(0);
+        writeBlock(0, 0);
     }
     stopI2s();
     s_sound = SOUND_OFF;
@@ -199,6 +233,7 @@ static void opusTestTask(void*) {
     s_sound = SOUND_OFF;
     serialPrintf("Audio: Opus-Test start (%d Pakete, Decoder %d Byte)", OPUS_TEST_PACKETS, decSize);
     int16_t pcm[OPUS_MAX_FRAME];
+    const int32_t gain = settingsLevel(); // Prototyp: eingestellte Lautstärke, ohne Blende
     int skip = OPUS_TEST_PRESKIP_48K / 2; // pre-skip ist in 48-kHz-Proben angegeben, wir dekodieren mit 24 kHz
     int fill = 0;                          // Proben, die schon in s_buf (erste Hälfte, mono) stehen
     uint32_t offset = 0;
@@ -232,18 +267,18 @@ static void opusTestTask(void*) {
             }
             s_buf[fill++] = pcm[i];
             if(fill == AUDIO_FRAMES) {
-                writeBlock(AUDIO_FIXED_GAIN_Q15);
+                writeBlock(gain, gain);
                 fill = 0;
             }
         }
     }
     if(fill > 0) { // Rest des letzten Blocks mit Stille auffüllen
         memset(s_buf + fill, 0, (AUDIO_FRAMES - fill) * sizeof(int16_t));
-        writeBlock(AUDIO_FIXED_GAIN_Q15);
+        writeBlock(gain, gain);
     }
     for(int i = 0; i < AUDIO_STOP_SILENCE_BLOCKS; i++) {
         memset(s_buf, 0, AUDIO_FRAMES * sizeof(int16_t));
-        writeBlock(0);
+        writeBlock(0, 0);
     }
     stopI2s();
     free(dec);
@@ -282,7 +317,7 @@ static void audioTask(void*) {
         }
 #endif
         if(cmd.type == AUDIO_CMD_PLAY)
-            playLoop(cmd.sound);
+            playLoop(cmd.sound, cmd.fadeMs);
         else if(uxQueueMessagesWaiting(s_queue) == 0)
             s_running = false; // STOP ohne Ton (z. B. OTA-Start): nichts zu tun
     }
