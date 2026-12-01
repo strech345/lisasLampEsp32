@@ -1,6 +1,6 @@
 # Plan: Lautsprecher (MAX98357A) an den RDS-Pins
 
-_Stand: 01.12.2026 · Status: Pakete 1–3 fertig (Abschnitt „Töne“, Probeton, Lautstärke und Blenden; sieben Klänge; Klang je Szene, Wecker und Gute Nacht; Tests, [audio.md](audio.md)); Paket 4: P4.1–P4.8 umgesetzt (P4.4: Skript fertig, Sprachausgabe mit Piper noch ungetestet, P4.8 ohne MIDI)_
+_Stand: 01.12.2026 · Status: Pakete 1–3 fertig (Abschnitt „Töne“, Probeton, Lautstärke und Blenden; sieben Klänge; Klang je Szene, Wecker und Gute Nacht; Tests, [audio.md](audio.md)); Paket 4: P4.1–P4.8 umgesetzt (P4.8 ohne MIDI)_
 
 Dieses Dokument ist eine **Arbeitsanleitung**. Jeder Schritt ist so beschrieben, dass er einzeln umgesetzt,
 geprüft und committet werden kann. Schritte **der Reihe nach** abarbeiten; ein Schritt beginnt erst, wenn der
@@ -730,7 +730,11 @@ großer Binärdaten kann der Test-Adapter nicht (nur Text-Bodies) → im Browser
 80 ms Pause in einen 60-ms-Puffer geschrieben → Stack überschrieben, Absturz nach der Uhrzeit-Ansage.
 LittleFS danach 108 von 128 KB belegt.
 
-## P4.4 Skript am Laptop und Sprachausgabe ✅ Skript (01.12.2026; Piper und Stimme noch nicht heruntergeladen/getestet)
+## P4.4 Skript am Laptop und Sprachausgabe ✅ (01.12.2026)
+
+*Umgesetzt:* Skript mit Piper 1.8.0 und `de_DE-thorsten-medium` getestet (Lizenz Datensatz CC0 laut MODEL_CARD).
+Abweichung: Stille an den Enden über `areverse` statt `stop_periods=1` entfernt — Letzteres schnitt an der ersten
+Sprechpause ab.
 
 Fertige, frei nutzbare deutsche Schnipsel für Uhrzeiten sind nicht bekannt. Texte werden **per Sprachausgabe
 erzeugt**: **Piper** mit der Stimme **Thorsten** (`de_DE-thorsten-medium`; Datensatz der Stimme unter CC0).

@@ -211,10 +211,21 @@ mehreren Ansagen wie vorher; 0 Unterläufe.
 - lässt vorhandene `.opus` in Ruhe (`--neu` erzeugt alles neu) und zeigt am Ende Varianten, Längen und die geschätzte
   Paketgröße (Warnung über 256 KB). Ohne Piper wird nur umgewandelt.
 
-Piper einrichten (einmalig, ≈ 60 MB): `pipx install piper-tts`, dazu die Stimme `de_DE-thorsten-medium.onnx` und
-`.onnx.json` von Hugging Face (`rhasspy/piper-voices`, Ordner `de/de_DE/thorsten/medium`). Aufruf dann mit
-`--modell <pfad>/de_DE-thorsten-medium.onnx`. Lizenz: Der Datensatz der Stimme „Thorsten“ ist laut Plan CC0 — **vor
-der Nutzung in der Modellbeschreibung (`MODEL_CARD`) prüfen** (noch nicht bestätigt).
+Piper einrichten (einmalig, ≈ 60 MB; Piper läuft nur am Rechner):
+
+```bash
+python3 -m venv ~/piper/venv && ~/piper/venv/bin/pip install piper-tts
+mkdir -p ~/piper/voices && cd ~/piper/voices
+B=https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/medium
+for f in de_DE-thorsten-medium.onnx de_DE-thorsten-medium.onnx.json MODEL_CARD; do curl -sSfLO "$B/$f"; done
+```
+
+Aufruf: `scripts/make_speech_clips.py <ordner> --uhrzeit thorsten --piper ~/piper/venv/bin/piper --modell
+~/piper/voices/de_DE-thorsten-medium.onnx`. Lizenzen: Datensatz der Stimme „Thorsten“ **CC0** (laut `MODEL_CARD`,
+geprüft 01.12.2026), Piper selbst GPL-3 (nur Werkzeug am Rechner, nichts davon kommt auf die Lampe).
+
+Gemessen (01.12.2026, piper-tts 1.8.0): Beispieltexte (7 Varianten) + Uhrzeit-Stimme in ≈ 60 s; Uhrzeit-Stimme
+63 s Sprache, 115 KB; Paket ≈ 118 KB von 256 KB.
 
 ## Ausschluss RDS ↔ Lautsprecher
 

@@ -31,9 +31,12 @@ import tempfile
 KNOWN_IDS = {"morgen": 1, "aufstehen": 1, "nacht": 1, "uhrzeit": 91}
 PARTITION_BYTES = 256 * 1024
 OTHER_AUDIO = {"mp3", "m4a", "aac", "wav", "flac", "amr", "3gp", "webm", "wma", "aiff", "aif", "mp4", "ogg"}
-# Kodierung wie im Plan: Stille an den Enden weg, Lautheit angleichen, 24 kHz mono, Opus 12 kbit/s, 20-ms-Pakete
-FFMPEG_OPUS = ["-af", "silenceremove=start_periods=1:start_threshold=-45dB:stop_periods=1:stop_threshold=-45dB,"
-               "loudnorm=I=-16", "-ac", "1", "-ar", "24000", "-c:a", "libopus", "-b:a", "12k",
+# Kodierung: Stille an den Enden weg, Lautheit angleichen, 24 kHz mono, Opus 12 kbit/s, 20-ms-Pakete.
+# Stille am Ende über umdrehen → vorn kürzen → zurückdrehen: „stop_periods=1“ (Vorschlag im Plan) schnitt schon an der
+# ersten Sprechpause ab („Hopp, raus aus den Federn!“ → nur „Hopp“, 0,2 s; gemessen 01.12.2026).
+TRIM = "silenceremove=start_periods=1:start_threshold=-45dB"
+FFMPEG_OPUS = ["-af", f"{TRIM},areverse,{TRIM},areverse,loudnorm=I=-16",
+               "-ac", "1", "-ar", "24000", "-c:a", "libopus", "-b:a", "12k",
                "-application", "voip", "-frame_duration", "20"]
 
 ONES = ["null", "eins", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun", "zehn", "elf", "zwölf",
