@@ -46,7 +46,7 @@ export class ApiError extends Error {
 
 // Führt den Request aus und wirft bei Netzwerk- oder HTTP-Fehlern einen ApiError
 async function request(url, options = {}) {
-  const fetchFn = isMockEnabled() ? mockFetch : fetch;
+  const fetchFn = import.meta.env.DEV && isMockEnabled() ? mockFetch : fetch; // DEV: Mock nur im Dev-Server
   const opts = { ...options, headers: { ...(options.headers || {}), ...authHeaders() } };
   let res;
   try {

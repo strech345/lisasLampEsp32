@@ -1,5 +1,5 @@
-// Mock data for development/testing
-// To enable mocking, add ?mock=true to the URL
+// Testdaten für den Mock-Modus der Weboberfläche (nur Dev-Server: http://localhost:5173/?mock=true).
+// Stellt Konfiguration, Systemeinstellungen und eine nachgebaute fetch-Funktion für alle API-Aufrufe bereit.
 
 export const mockConfig = {
   sets: [
@@ -71,9 +71,10 @@ export const mockSystemSettings = {
   staBandwidth: 0,
 };
 
-// Check if mocking is enabled via URL parameter
+// Mock-Modus per URL-Parameter ?mock=true – nur im Dev-Server (npm run dev). Im Produktions-Build ist
+// import.meta.env.DEV fest false: Aufrufer prüfen es selbst, damit Vite die Mock-Daten ganz weglässt.
 export const isMockEnabled = () => {
-  if (typeof window !== "undefined") {
+  if (import.meta.env.DEV && typeof window !== "undefined") {
     const params = new URLSearchParams(window.location.search);
     return params.get("mock") === "true";
   }
