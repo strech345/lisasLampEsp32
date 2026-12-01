@@ -3,6 +3,7 @@
 // (POST /upload_speech_pack, stückweise, nie mehr als ein Stück im RAM) und einzelne Variante anhören.
 // Format und Prüfung: lib/lamp_logic/src/speech_pack.h; Aufbau: doc/audio.md → „Ansagen“.
 #include <Arduino.h>
+#include "speech_plan.h"
 
 class AsyncWebServer;
 
@@ -29,3 +30,10 @@ String speechStatusJson();
 // Variante n (ab 1) einer Kennung auf der Lampe abspielen; bei "uhrzeit": „Es ist“ + aktuelle Stunde + Minute.
 // Nur aus loop(). false + Grund in err, wenn es nicht geht.
 bool speechPlay(const char* id, uint16_t n, String& err);
+
+// Ansage zu einem Ereignis (Bausteine aus speech_plan.h) mit zufälliger Variante je Kennung; fehlende Kennungen
+// werden übersprungen. Läuft ein Klang, wird er währenddessen abgesenkt. Nur aus loop(). false + Grund in err.
+bool speechSay(SpeechEvent ev, String& err);
+
+// Beliebige Bausteine sprechen (Befehlszeile „audio say …“), sonst wie speechSay
+bool speechSayParts(const SpeechPart* parts, uint8_t n, String& err);

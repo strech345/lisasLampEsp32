@@ -16,6 +16,8 @@
 #include "debug_utils.h"
 #include "speech_ids.h"
 #include "speech_pack.h"
+#include "speech_plan.h"
+#include <esp_random.h>
 #include "wifi_controller.h" // noteWebActivity
 
 #define SPEECH_PARTITION_LABEL "audio"
@@ -131,7 +133,20 @@ uint16_t speechVariantCount(const char* id) {
     return speechFindVariants(readPart, nullptr, h, id, first);
 }
 
-bool speechPlay(const char* id, uint16_t n, String& err) {
+// Aktuelle Uhrzeit für die Ansage (known = false, solange die Uhr nicht gestellt ist)
+static SpeechTime nowForSpeech() {
+    SpeechTime st = {false, 0, 0, 0};
+    const time_t now = time(nullptr);
+    struct tm t;
+    localtime_r(&now, &t);
+    if(t.tm_year + 1900 >= 2020)
+        st = {true, (uint8_t)t.tm_hour, (uint8_t)t.tm_min, speechWeekdayFromTm(t.tm_wday)};
+    return st;
+}
+
+// Spielt die Bausteine: je Kennung EINE Variante (forceId → Variante forceN, sonst zufällig; alle Uhrzeit-Teile
+// einer Ansage aus derselben Stimme). Fehlende Kennungen werden übersprungen und geloggt.
+static bool sayParts(const SpeechPart* parts, uint8_t n, const char* forceId, uint16_t forceN, String& err) {
     if(!speechPackValid() || speechUploadRunning()) {
         err = "Kein gültiges Ansage-Paket.";
         return false;
@@ -139,49 +154,86 @@ bool speechPlay(const char* id, uint16_t n, String& err) {
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     const SpeechHeader h = s_header;
     xSemaphoreGive(s_mutex);
-    uint16_t first = 0;
-    const uint16_t count = speechFindVariants(readPart, nullptr, h, id, first);
-    if(count == 0 || n < 1 || n > count) {
-        err = "Diese Ansage gibt es nicht.";
-        return false;
-    }
-    SpeechEntry e;
-    if(!speechReadEntry(readPart, nullptr, first + n - 1, e)) {
-        err = "Lesefehler.";
-        return false;
-    }
+    // gewählte Variante je Kennung (höchstens so viele verschiedene wie Bausteine)
+    struct Choice {
+        const char* id;
+        bool found;
+        SpeechEntry e;
+    } chosen[SPEECH_PLAN_MAX];
+    uint8_t nChosen = 0;
     AudioClipRange ranges[AUDIO_CLIP_MAX];
     uint8_t k = 0;
-    if(e.parts == 1) {
-        ranges[k++] = {e.offset, e.length};
-    } else {
-        // Uhrzeit-Stimme: „Es ist“ + Stunde + Minute (volle Stunde ohne Minutenteil)
-        const time_t now = time(nullptr);
-        struct tm t;
-        localtime_r(&now, &t);
-        if(t.tm_year + 1900 < 2020) {
-            err = "Uhrzeit noch unbekannt.";
-            return false;
+    for(uint8_t i = 0; i < n && k < AUDIO_CLIP_MAX; i++) {
+        Choice* c = nullptr;
+        for(uint8_t j = 0; j < nChosen; j++)
+            if(strcmp(chosen[j].id, parts[i].id) == 0)
+                c = &chosen[j];
+        if(c == nullptr && nChosen < SPEECH_PLAN_MAX) {
+            c = &chosen[nChosen++];
+            c->id = parts[i].id;
+            uint16_t first = 0;
+            const uint16_t count = speechFindVariants(readPart, nullptr, h, c->id, first);
+            uint16_t pick = 0; // 0-basiert
+            if(forceId != nullptr && strcmp(forceId, c->id) == 0)
+                pick = forceN >= 1 && forceN <= count ? forceN - 1 : count; // ungültig → nicht gefunden
+            else if(count > 0)
+                pick = (uint16_t)(esp_random() % count); // nichts merken: dieselbe zweimal hintereinander ist ok
+            c->found = count > 0 && pick < count && speechReadEntry(readPart, nullptr, first + pick, c->e);
+            if(!c->found)
+                serialPrintf("Ansagen: '%s' fehlt im Paket, uebersprungen", c->id);
+            else if(count > 1)
+                serialPrintf("Ansagen: %s Variante %u von %u", c->id, (unsigned)(pick + 1), (unsigned)count);
         }
-        uint16_t parts[3] = {SPEECH_PART_ES_IST, (uint16_t)SPEECH_PART_HOUR(t.tm_hour), 0};
-        uint8_t np = 2;
-        if(t.tm_min > 0)
-            parts[np++] = SPEECH_PART_MINUTE(t.tm_min);
-        for(uint8_t p = 0; p < np; p++) {
-            uint32_t off, len;
-            if(!speechPartRange(readPart, nullptr, e, parts[p], off, len)) {
-                err = "Lesefehler.";
-                return false;
-            }
-            ranges[k++] = {off, len};
+        if(c == nullptr || !c->found)
+            continue;
+        uint32_t off, len;
+        if(c->e.parts == 1) {
+            off = c->e.offset;
+            len = c->e.length;
+        } else if(!speechPartRange(readPart, nullptr, c->e, parts[i].part, off, len)) {
+            continue;
         }
+        ranges[k++] = {off, len, c->e.volumeQ12};
     }
-    if(!audioPlayClips(ranges, k, e.volumeQ12)) {
+    if(k == 0) {
+        err = "Keine passende Ansage im Paket.";
+        return false;
+    }
+    if(!audioPlayClips(ranges, k)) {
         err = "Lautsprecher nicht bereit (RDS an oder schon eine Ansage).";
         return false;
     }
-    serialPrintf("Ansagen: spiele %s %u (%u Bausteine)", id, (unsigned)n, (unsigned)k);
+    serialPrintf("Ansagen: spiele %u Bausteine", (unsigned)k);
     return true;
+}
+
+bool speechSay(SpeechEvent ev, String& err) {
+    SpeechPart parts[SPEECH_PLAN_MAX];
+    const uint8_t n = speechPlanFor(ev, nowForSpeech(), parts, SPEECH_PLAN_MAX);
+    if(n == 0) {
+        err = "Uhrzeit noch unbekannt.";
+        return false;
+    }
+    return sayParts(parts, n, nullptr, 0, err);
+}
+
+bool speechSayParts(const SpeechPart* parts, uint8_t n, String& err) {
+    return sayParts(parts, n, nullptr, 0, err);
+}
+
+bool speechPlay(const char* id, uint16_t n, String& err) {
+    SpeechPart parts[SPEECH_PLAN_MAX];
+    uint8_t np = 0;
+    if(speechIdParts(id) == SPEECH_TIME_PARTS) {
+        np = speechPlanFor(SPEECH_EVENT_TIME, nowForSpeech(), parts, SPEECH_PLAN_MAX);
+        if(np == 0) {
+            err = "Uhrzeit noch unbekannt.";
+            return false;
+        }
+    } else {
+        parts[np++] = {id, 0};
+    }
+    return sayParts(parts, np, id, n, err);
 }
 
 // --- Hochladen ---

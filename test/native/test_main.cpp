@@ -17,6 +17,7 @@
 #include "sleep_calc.h"
 #include "speech_ids.h"
 #include "speech_pack.h"
+#include "speech_plan.h"
 #include <string>
 #include <vector>
 #include "tsf_math.h"
@@ -1056,6 +1057,38 @@ static void speech_rejects_broken_packs() {
     CHECK_EQ(speechValidate(readVec, &v, 262144, h), SPEECH_BAD_ENTRY);
 }
 
+// --- Ansagen je Ereignis (speech_plan) ---
+
+// Bausteine als Text „id:teil id:teil …“ (zum Vergleichen)
+static std::string planText(SpeechEvent ev, SpeechTime t) {
+    SpeechPart p[SPEECH_PLAN_MAX];
+    const uint8_t n = speechPlanFor(ev, t, p, SPEECH_PLAN_MAX);
+    std::string s;
+    for(uint8_t i = 0; i < n; i++) {
+        char b[32];
+        std::snprintf(b, sizeof(b), "%s%s:%u", i ? " " : "", p[i].id, (unsigned)p[i].part);
+        s += b;
+    }
+    return s;
+}
+
+static void speech_plan_events() {
+    // 7:00 Montag: ohne Minute, Wochentag 1
+    CHECK(planText(SPEECH_EVENT_ALARM_START, {true, 7, 0, 1}) == "morgen:0 uhrzeit:0 uhrzeit:8 uhrzeit:84");
+    // 8:30 Sonntag
+    CHECK(planText(SPEECH_EVENT_ALARM_START, {true, 8, 30, 7}) == "morgen:0 uhrzeit:0 uhrzeit:9 uhrzeit:54 uhrzeit:90");
+    CHECK(planText(SPEECH_EVENT_ALARM_GETUP, {true, 0, 5, 3}) == "aufstehen:0 uhrzeit:0 uhrzeit:1 uhrzeit:29");
+    CHECK(planText(SPEECH_EVENT_TIME, {true, 23, 59, 3}) == "uhrzeit:0 uhrzeit:24 uhrzeit:83");
+    CHECK(planText(SPEECH_EVENT_GOOD_NIGHT, {true, 22, 0, 2}) == "nacht:0");
+    // Uhrzeit unbekannt: nur der Gruß
+    CHECK(planText(SPEECH_EVENT_ALARM_START, {false, 0, 0, 0}) == "morgen:0");
+    CHECK(planText(SPEECH_EVENT_TIME, {false, 0, 0, 0}) == "");
+    CHECK_EQ(speechWeekdayFromTm(0), 7); // Sonntag
+    CHECK_EQ(speechWeekdayFromTm(1), 1);
+    SpeechPart p[2];
+    CHECK_EQ(speechPlanFor(SPEECH_EVENT_ALARM_START, {true, 8, 30, 7}, p, 2), 2); // Platz begrenzt
+}
+
 int main() {
     setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1); // wie TIMEZONE in wifi_controller.cpp
     tzset();
@@ -1120,6 +1153,7 @@ int main() {
     RUN(speech_ids_and_parts);
     RUN(speech_valid_pack);
     RUN(speech_rejects_broken_packs);
+    RUN(speech_plan_events);
 
     std::printf("\n%d Prüfungen, %d Fehler\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

@@ -13,6 +13,7 @@
 #include "store.h"
 #include "tsf_clock.h"
 #include "audio.h"
+#include "speech_store.h"
 #include "button.h"
 
 #define CONSOLE_LINE_MAX 512 // längste Zeile (set {json} mit Passwörtern passt locker hinein)
@@ -218,7 +219,8 @@ static void runLine(char* line) {
         }
     } else if(strcmp(cmd, "audio") == 0) {
         // Lautsprecher: "audio" = Zustand, "audio play <nr>" = Klang starten (audio_sounds.h), "audio stop" = Ruhe,
-        // "audio opus" = Opus-Testclip (Prototyp P4.1, nur wenn src/opus_test_clip.h erzeugt wurde)
+        // "audio opus" = Opus-Testclip (Prototyp P4.1, nur wenn src/opus_test_clip.h erzeugt wurde),
+        // "audio say <kennung> …" = Ansage aus dem Paket („uhrzeit“ = jetzige Uhrzeit, Varianten zufällig)
         if(*arg == '\0') {
             JsonDocument doc;
             doc["busy"] = isAudioBusy();
@@ -242,8 +244,35 @@ static void runLine(char* line) {
                 reply("audio", "ok");
             else
                 reply("err", "audio opus: Testclip nicht eingebaut, RDS an oder Ton laeuft");
+        } else if(strncmp(arg, "say ", 4) == 0) {
+            SpeechPart parts[SPEECH_PLAN_MAX];
+            uint8_t n = 0;
+            static char words[96]; // Kennungen müssen bis zum Aufruf leben (SpeechPart zeigt hinein)
+            strncpy(words, arg + 4, sizeof(words) - 1);
+            words[sizeof(words) - 1] = '\0';
+            for(char* w = strtok(words, " "); w != nullptr && n < SPEECH_PLAN_MAX; w = strtok(nullptr, " ")) {
+                if(strcmp(w, "uhrzeit") == 0) { // Uhrzeit-Teile wie bei der Wecker-Ansage
+                    SpeechPart t[SPEECH_PLAN_MAX];
+                    String e;
+                    const time_t now = time(nullptr);
+                    struct tm tm;
+                    localtime_r(&now, &tm);
+                    const SpeechTime st = {tm.tm_year + 1900 >= 2020, (uint8_t)tm.tm_hour, (uint8_t)tm.tm_min,
+                                           speechWeekdayFromTm(tm.tm_wday)};
+                    const uint8_t nt = speechPlanFor(SPEECH_EVENT_TIME, st, t, SPEECH_PLAN_MAX);
+                    for(uint8_t i = 0; i < nt && n < SPEECH_PLAN_MAX; i++)
+                        parts[n++] = t[i];
+                } else {
+                    parts[n++] = {w, 0};
+                }
+            }
+            String err;
+            if(n > 0 && speechSayParts(parts, n, err))
+                reply("audio", "ok");
+            else
+                reply("err", (String("audio say: ") + (n == 0 ? "keine Kennung" : err)).c_str());
         } else {
-            reply("err", "audio | audio play <nr> | audio stop | audio opus");
+            reply("err", "audio | audio play <nr> | audio stop | audio opus | audio say <kennung> …");
         }
     } else if(strcmp(cmd, "factory_reset") == 0) {
         // Vollständiger Werksreset (für Tests und zum sicheren Zurücksetzen): WLAN aus, ganze NVS-Partition

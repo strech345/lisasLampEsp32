@@ -96,6 +96,7 @@ scripts/lampe-cmd factory_reset                 # vollständiger Werksreset (gan
 scripts/lampe-cmd audio play 1                  # Lautsprecher: Sanften Ton starten (Nummern: audio_sounds.h)
 scripts/lampe-cmd audio                         # {"busy","sound","underruns"} — Unterläufe seit dem Start
 scripts/lampe-cmd audio stop                    # Ton beenden (100 ms Stille, dann I²S aus, Pins LOW)
+scripts/lampe-cmd audio say morgen uhrzeit       # Ansage aus dem Paket (Varianten zufällig, „uhrzeit“ = jetzt)
 scripts/lampe-cmd led 0                         # Helligkeit wie am Drehknopf (0 = aus, NeoPixel-Daten stoppen; led allein = Stufe)
 scripts/lampe-cmd set '{"deepSleepEnabled":false}'  # Deep Sleep aus (z. B. für lange Messungen)
 scripts/lampe-tsf backup [datei]                # TSF-Router (Liste, Gang, Reichweite) in Datei sichern
