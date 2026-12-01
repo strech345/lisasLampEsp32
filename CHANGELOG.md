@@ -2,6 +2,12 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **Ansagen bei Wecker und Gute Nacht:** Beginnt der Wecker, sagt die Lampe den Gruß (`morgen`), die Uhrzeit und den
+  Wochentag an; Gute Nacht beginnt mit `nacht`. Neu auf der Startseite unter dem Wecker-Klang: **„Aufstehen ansagen
+  nach … min“** (0 = aus) — dann folgen `aufstehen` und die Uhrzeit. Je Ansage wird eine Variante zufällig gewählt;
+  ein laufender Klang wird währenddessen um 12 dB leiser statt auszugehen. Fehlt etwas im Paket, wird es
+  übersprungen. **Die Lampen-Konfiguration wird beim Update einmal auf Standard gesetzt** (neues Feld).
+
 - **Leiser einstellbar:** Die 8 Lautstärke-Stufen reichen jetzt von −56 bis 0 dB (8 dB je Stufe, vorher −28 bis 0 dB);
   die leiseste ist 28 dB leiser. Gespeicherte Stufen bleiben, klingen aber ab Stufe 7 abwärts leiser.
 - **Handpan scheppert weniger:** Hochpass bei ≈ 200 Hz, weicherer Anschlag (15 ms), niedrigere Spitzen.
@@ -11,7 +17,6 @@
   Übersprungenes, Lautstärke je Datei angeglichen, **Hochladen** ersetzt das ganze Paket in der Flash-Partition
   `audio` (256 KB). Auf der Lampe: Liste mit ▶ je Variante, Uhrzeit spricht „Es ist“ + aktuelle Zeit. Abgebrochene
   oder kaputte Uploads hinterlassen nie ein halb gültiges Paket; zu große werden abgelehnt, bevor etwas gelöscht ist.
-  Abspielen bei Ereignissen (Wecker, Gute Nacht) folgt (P4.5/P4.6).
 
 - **Klang für Wecker und Gute Nacht:** Auf der Startseite lässt sich unter der Weck- bzw. Gute-Nacht-Dauer je ein Klang
   wählen (bei Lautsprecher an). Der Wecker-Klang blendet wie das Licht über 70 % der Weckdauer von leise bis zur

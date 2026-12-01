@@ -109,8 +109,10 @@ baut das Paket und lädt es komplett hoch. Die Lampe bearbeitet das Paket nie, s
 |---|---|
 | `lib/lamp_logic/src/speech_ids.h/.cpp` | feste Kennungen (`morgen`, `aufstehen`, `nacht`, `uhrzeit` mit 91 Teilen) — nur anhängen |
 | `lib/lamp_logic/src/speech_pack.h/.cpp` | Format lesen und prüfen (Kopf, CRC-32, Einträge, jede Paketfolge), stückweise über eine Lese-Funktion |
-| `src/speech_store.cpp` | Prüfen beim Start, `GET /get_speech`, `POST /upload_speech_pack`, `POST /play_speech` |
-| `src/audio.cpp` (Clip-Task) | Bausteine in einen Puffer (≤ 16 KB), Opus dekodieren, 80 ms Pause dazwischen, danach alles frei |
+| `lib/lamp_logic/src/speech_plan.h/.cpp` | welche Bausteine bei welchem Ereignis (Wecker, Aufstehen, Gute Nacht, Uhrzeit) |
+| `src/speech_store.cpp` | Prüfen beim Start, `GET /get_speech`, `POST /upload_speech_pack`, `POST /play_speech`, Variante wählen (`speechSay`) |
+| `src/audio.cpp` (Clip-Task) | Bausteine in einen Puffer (≤ 16 KB), Opus dekodieren, 80 ms Pause dazwischen, in einen Stream-Puffer (100 ms); der Audio-Task mischt ihn ein |
+| `src/audio_control.cpp` | Ansagen bei Ereignissen auslösen |
 | `svelte-ui/src/lib/speechPack.js` | Ogg zerlegen, Dateien zuordnen, Paket bauen (gleiches Format, Tests in `speechPack.test.js`) |
 | `svelte-ui/src/components/SpeechAnnouncements.svelte` | Liste mit ▶, Ordner wählen, Vorschau, Größe, Hochladen |
 
@@ -137,8 +139,27 @@ hinterlässt **kein** gültiges Paket (die Oberfläche lädt danach den Stand ne
 Szenen-Steuerung wartet. Im RAM liegt nur das aktuelle Stück der HTTP-Verbindung.
 
 **Anhören** (`POST /play_speech {"id","n"}`): Variante n (ab 1); bei `uhrzeit` „Es ist“ + Stunde + Minute (volle
-Stunde ohne Minute). 404 ohne diese Variante, 409 ohne gültiges Paket oder bei RDS an. Ein laufender Klang blendet
-dafür kurz aus und startet danach neu (Absenken statt Ausblenden kommt mit P4.5).
+Stunde ohne Minute). 404 ohne diese Variante, 409 ohne gültiges Paket oder bei RDS an.
+
+**Abspielen** (`speechSay` / `audioPlayClips`): je Kennung wird **eine Variante zufällig** gewählt (`esp_random`,
+nichts gespeichert); alle Uhrzeit-Teile einer Ansage kommen aus derselben Stimme. Fehlt eine Kennung im Paket, wird
+der Baustein übersprungen (Log), der Rest läuft. Der Clip-Task dekodiert in einen Stream-Puffer; der Audio-Task mischt
+die Ansage mit der eingestellten Lautstärke · Faktor des Eintrags in seine Blöcke. Ein **laufender Klang spielt weiter,
+um 12 dB abgesenkt** (über 300 ms), und kommt danach zurück. Ohne Klang spielt der Audio-Task Stille als Hintergrund
+und hört mit der Ansage auf. `audioStop(ms, false)` (Szenen-Steuerung) lässt eine Ansage zu Ende sprechen,
+`audioStop(ms)` (Befehlszeile, Probeton, OTA, Hochladen) bricht sie ab.
+
+**Ereignisse** (`speech_plan.cpp`, ausgelöst in `audio_control.cpp`, auch ohne gewählten Klang; nur mit
+eingeschaltetem Lautsprecher und gültigem Paket):
+
+| Ereignis | Bausteine |
+|---|---|
+| Wecker beginnt (auch beim Wecken aus dem Deep Sleep) | `morgen`, „Es ist“, Stunde, Minute (volle Stunde ohne), Wochentag |
+| Wecker läuft seit `alarmAnnounceMin` Minuten (0 = aus, 1–60; Hauptseite → Wecker → „Aufstehen ansagen nach“) | `aufstehen`, „Es ist“, Stunde, Minute |
+| Gute Nacht beginnt | `nacht` |
+
+Ist die Uhrzeit unbekannt, fallen die Uhrzeit-Teile weg. Probeton, Hochladen oder eine laufende Ansage: Die Ansage
+wartet. Endet der Wecker vorher, entfällt sie.
 
 Gemessen (01.12.2026, Testpaket 68,9 KB, 4 Einträge mit 91-teiliger Uhrzeit): Prüfung beim Start 88 ms; Heap nach
 mehreren Ansagen wie vorher; 0 Unterläufe.
@@ -169,7 +190,8 @@ Verdrahtung. Ausschalten geht immer am Schalter.
 
 ## Befehle und Tests
 
-- Befehlszeile (über den Test-Adapter): `audio`, `audio play 1`, `audio stop` (300 ms ausblenden) — siehe
+- Befehlszeile (über den Test-Adapter): `audio`, `audio play 1`, `audio stop` (300 ms ausblenden),
+  `audio say morgen uhrzeit` (Bausteine aus dem Paket, `uhrzeit` = jetzige Uhrzeit) — siehe
   [testrig.md](testrig.md#befehlszeile-der-lampe-über-rx).
 - Hardware-Test `test_ton`: Felder von `/get_speaker`, Probeton im Log (Start, Ende nach ≤ 5 s), Ausschluss RDS ↔
   Lautsprecher in beide Richtungen (409), Klang je Szene unter Last (Wellen + 12 s Dauerabfragen über den Hotspot →

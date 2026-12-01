@@ -25,8 +25,8 @@ Zustand davor, `getBaseLampState()` — Überlagerungen unterbrechen den Klang n
 
 | Grundzustand | Klang |
 |---|---|
-| Wecker | `alarmSound`: blendet in dB über 70 % der Weckdauer (bzw. deren Rest) von Stille bis zur Lautstärke ein; gestoppt → 1,5 s aus |
-| Gute Nacht | `goodNightSound`: 2 s ein, dann in dB über die restliche Gute-Nacht-Dauer bis zur Stille aus |
+| Wecker | `alarmSound`: blendet in dB über 70 % der Weckdauer (bzw. deren Rest) von Stille bis zur Lautstärke ein; gestoppt → 1,5 s aus; zu Beginn Ansage `morgen` + Uhrzeit + Wochentag, nach `alarmAnnounceMin` Minuten `aufstehen` + Uhrzeit |
+| Gute Nacht | `goodNightSound`: 2 s ein, dann in dB über die restliche Gute-Nacht-Dauer bis zur Stille aus; zu Beginn Ansage `nacht` |
 | Normalbetrieb, Systemwarnung, Systemfehler (Helligkeit > 0) | Klang der aktiven Szene, 2 s ein; Licht aus → 1,5 s aus |
 | Feier-Modus, Sleep | keiner |
 

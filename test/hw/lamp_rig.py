@@ -29,7 +29,7 @@ TESTNET_NTP = "192.168.4.1"  # Adresse des Adapters im Testnetz = NTP-Server (ri
 
 # Felder, die die API-Tests ändern und am Ende wiederherstellen
 CONFIG_FIELDS = ["sets", "activeSet", "goodNightDuration", "alarmDuration", "animationSpeed", "alarms",
-                 "alarmSound", "goodNightSound"]
+                 "alarmSound", "goodNightSound", "alarmAnnounceMin"]
 SYSTEM_FIELDS = ["lampName", "celebrations", "apTimeoutMin", "syncIntervalMin", "syncRetryMin", "ntpServer",
                  "rdsIntervalMin", "staRetries"]
 

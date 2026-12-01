@@ -55,6 +55,7 @@ struct FullConfig {
     // Klang je Modus (audio_sounds.h, SOUND_OFF = keiner); Lautstärke ist die eine aus den Systemeinstellungen
     uint8_t alarmSound     : 4; // Wecker: blendet über 70 % der Weckdauer ein
     uint8_t goodNightSound : 4; // Gute Nacht: blendet über die Gute-Nacht-Dauer aus
+    uint8_t alarmAnnounceMin;   // Wecker: „Aufstehen“ + Uhrzeit ansagen nach so vielen Minuten (0 = aus, 1–60)
 };
 
 #define MAX_TSF_ENTRIES 24 // so viele Router merkt sich der TSF-Fallback (je Router ein Eintrag)

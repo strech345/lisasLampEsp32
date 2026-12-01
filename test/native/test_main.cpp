@@ -176,6 +176,7 @@ static void sanitize_repairs_sets_and_indices() {
     d.sets[1].sound = 15; // ungültiger Klang → aus
     d.alarmSound = 15;
     d.goodNightSound = 9;
+    d.alarmAnnounceMin = 61;
     CHECK(sanitizeFullConfig(d));
     CHECK_EQ(d.setCount, MAX_LIGHT_SETS);
     CHECK_EQ(d.sets[1].colorMode, 1);
@@ -183,6 +184,7 @@ static void sanitize_repairs_sets_and_indices() {
     CHECK_EQ(d.sets[1].sound, SOUND_OFF);
     CHECK_EQ(d.alarmSound, SOUND_OFF);
     CHECK_EQ(d.goodNightSound, SOUND_OFF);
+    CHECK_EQ(d.alarmAnnounceMin, 0);
 }
 
 // Klang einer Szene: gültige Werte bleiben, die Szene bleibt 5 Byte groß (Bitfelder teilen sich ein Byte)

@@ -31,6 +31,15 @@
   // Klang für Gute Nacht und Wecker (nur bei eingeschaltetem Lautsprecher sichtbar); Liste von der Firmware
   $: goodNightSound = $configStore.goodNightSound ?? 0;
   $: alarmSound = $configStore.alarmSound ?? 0;
+  // Wecker: „Aufstehen“ + Uhrzeit nach so vielen Minuten ansagen (0 = aus; braucht Ansagen im Paket)
+  $: alarmAnnounceMin = $configStore.alarmAnnounceMin ?? 0;
+
+  // Minutenfeld „Aufstehen ansagen nach“: auf 0–60 begrenzen und speichern
+  function handleAnnounceChange(e) {
+    const v = Math.max(0, Math.min(60, parseInt(e.target.value) || 0));
+    e.target.value = v;
+    configStore.updateDuration("alarmAnnounceMin", v);
+  }
   $: sounds = Array.from({ length: $limits.soundCount || 1 }, (_, id) => id);
 
   // „Standard: 30 min“ unter der Bezeichnung (Wert aus limits.defaults der Firmware)
@@ -191,6 +200,10 @@
             on:change={(e) => configStore.updateDuration("alarmSound", parseInt(e.target.value))}>
             {#each sounds as id}<option value={id}>{$t("sound." + id)}</option>{/each}
           </select>
+          <!-- Ansage „Aufstehen“ + Uhrzeit nach so vielen Minuten Wecker (0 = aus) -->
+          <label for="alarmAnnounceMin" class="sound-label">{$t("main.announce")}<small class="std">{$t("main.announceHint")}</small></label>
+          <input type="number" id="alarmAnnounceMin" value={alarmAnnounceMin} on:change={handleAnnounceChange} min="0" max="60" />
+          <span class="unit">{$t("main.min")}</span>
         {/if}
       </div>
     </section>

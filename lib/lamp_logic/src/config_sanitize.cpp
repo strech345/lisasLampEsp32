@@ -64,5 +64,6 @@ bool sanitizeFullConfig(FullConfig& c) {
     snd = c.goodNightSound;
     clampTo<uint8_t>(snd, 0, SOUND_COUNT - 1, SOUND_OFF, changed);
     c.goodNightSound = snd;
+    clampTo<uint8_t>(c.alarmAnnounceMin, 0, 60, 0, changed);
     return changed;
 }

@@ -41,6 +41,8 @@ export default {
   "main.goodNight": "Gute Nacht",
   "main.alarm": "Wecker",
   "main.sound": "Klang",
+  "main.announce": "Aufstehen ansagen nach",
+  "main.announceHint": "0 = aus, braucht Ansagen",
   "main.min": "min",
   "main.goodNightLabel": "Gute-Nacht-Dauer",
   "main.alarmLabel": "Wecker-Dauer",

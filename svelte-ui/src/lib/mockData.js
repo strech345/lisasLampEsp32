@@ -31,6 +31,7 @@ export const mockConfig = {
   alarmDuration: 30,
   animationSpeed: 200,
   goodNightSound: 4,
+  alarmAnnounceMin: 5,
   alarmSound: 6,
 };
 

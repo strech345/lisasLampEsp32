@@ -747,7 +747,11 @@ noch einmal in der Modellbeschreibung prüfen und in `doc/audio.md` vermerken.
 2. Persönliches (z. B. „Guten Morgen, Lisa“) steht direkt im Text, keine eigene Kennung für den Namen.
 3. Größe: eine Uhrzeit-Stimme ≈ 91 Teile · 0,8 s ≈ 75 s · 1,5 KB/s ≈ **110 KB**; ein Gruß ≈ 2 KB.
 
-## P4.5 Clips abspielen: Varianten und Sätze
+## P4.5 Clips abspielen: Varianten und Sätze ✅ (01.12.2026)
+
+*Umgesetzt:* `speechSay`/`speechSayParts` in `speech_store.cpp`, Mischen im Audio-Task über einen Stream-Puffer
+(Clip-Task dekodiert), Hintergrund −12 dB über 300 ms. Gemessen: Ansage über Wellen, 0 Unterläufe, Clip-Task
+6,2 KB Stack frei. Bis zu 8 Bausteine (`AUDIO_CLIP_MAX`).
 
 1. `audio.cpp`: zweite Ebene „Clip“ über dem Hintergrund. `audioSay(const SpeechPart parts[], uint8_t n)` spielt die
    Bausteine nacheinander mit 80 ms Pause (`SpeechPart` = Kennung + Teil, bei einteiligen Kennungen Teil 0).
@@ -764,7 +768,7 @@ noch einmal in der Modellbeschreibung prüfen und in `doc/audio.md` vermerken.
 5. Hat eine Kennung keinen Eintrag (oder kein gültiges Paket) → Baustein überspringen und loggen, der Rest der Ansage läuft weiter.
 6. Befehlszeile zum Testen: `audio say morgen uhrzeit`.
 
-## P4.6 Ansagen bei Ereignissen (Wecker, Gute Nacht, Uhrzeit)
+## P4.6 Ansagen bei Ereignissen (Wecker, Gute Nacht, Uhrzeit) ✅ (01.12.2026)
 
 1. Reine Logik „welche Bausteine bei welchem Ereignis“ in `lib/lamp_logic/src/speech_plan.h/.cpp` mit Tests:
    | Ereignis | Bausteine |
