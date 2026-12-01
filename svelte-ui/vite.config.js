@@ -3,6 +3,7 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { resolve } from 'path';
 import { defineConfig } from 'vite';
 import { execSync } from 'child_process';
+import i18nKeys from './vite-i18n-keys.js';
 
 // Build-Version aus git — dieselbe wie in der Firmware (scripts/version.py). Die UI vergleicht beide.
 function gitVersion() {
@@ -15,7 +16,8 @@ function gitVersion() {
 
 export default defineConfig({
   plugins: [
-    svelte()
+    svelte(),
+    i18nKeys() // nur im Build: lange Übersetzungsschlüssel → Kurzkennungen
   ],
   define: {
     __APP_VERSION__: JSON.stringify(gitVersion())
