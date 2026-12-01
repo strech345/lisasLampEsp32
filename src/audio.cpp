@@ -25,7 +25,10 @@
 #define AUDIO_DMA_DESC 8          // DMA-Puffer à AUDIO_FRAMES → 80 ms Vorrat
 #define AUDIO_STOP_SILENCE_BLOCKS 10 // 100 ms Stille vor dem Abschalten (kein Knacken durch abgeschnittene Welle)
 #define AUDIO_TASK_STACK 3072
-#define AUDIO_TASK_PRIO 4         // über loop() (1), unter WLAN/lwIP
+// Über dem Webserver (async_tcp: 10) und loop() (1), unter lwIP (18) und WLAN (23). Mit 4 lag er unter async_tcp:
+// Bei ≈ 36 HTTP-Abfragen/s über den Hotspot kam er länger als den DMA-Vorrat (80 ms) nicht dran → 9 Unterläufe
+// in 12 s (test_ton, 01.12.2026). Er schläft fast immer in i2s_channel_write (≈ 6 % CPU), höher kostet nichts.
+#define AUDIO_TASK_PRIO 11
 #define AUDIO_QUEUE_LEN 4
 #define AUDIO_MIN_FADE_MS 10       // kürzeste Blende (1 Block): kein Knacken beim Ein-/Ausschalten
 #define AUDIO_LEVEL_CHANGE_MS 300  // neue Lautstärke während eines Tons: Übergang
