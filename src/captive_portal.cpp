@@ -6,6 +6,7 @@
 // Alle POST-Routen: nur Content-Type application/json (sonst 415), Origin muss zum Host passen
 // (sonst 403, CSRF-Schutz), Body maximal 4096 Bytes (sonst 413).
 #include "captive_portal.h"
+#include "speech_store.h"
 #include <Arduino.h>
 #include "route_handlers.h"
 #include "debug_utils.h"
@@ -208,6 +209,8 @@ void setUpWebserver(AsyncWebServer& server, const IPAddress& localIP, const std:
     setUpEvents(server);
     // Update über die Weboberfläche (/update, multipart-Upload)
     setUpOta(server);
+    // Ansage-Paket hochladen (/upload_speech_pack, Body stückweise in die Partition „audio“)
+    setUpSpeechUpload(server);
 
     // Alle unbekannten URLs zum Portal weiterleiten — nur am Hotspot (Captive Portal); im Heimnetz 404
     server.onNotFound([localIPURL](AsyncWebServerRequest* request) {

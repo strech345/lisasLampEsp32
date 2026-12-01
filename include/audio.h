@@ -13,6 +13,16 @@ void initAudio(const SystemSettings* settings);
 // lib/lamp_logic/src/audio_gain.h); blendet über fadeInMs ein (mindestens 10 ms). Tut nichts, wenn RDS an ist.
 // Liefert false, wenn der Klang nicht gestartet wurde (RDS an, unbekannter Klang, Queue voll).
 bool audioPlay(uint8_t sound, uint32_t fadeInMs);
+// Ein Bereich der Partition „audio“ (Paketfolge eines Ansage-Bausteins: uint16 Länge + Opus-Paket …, Ende 0)
+#define AUDIO_CLIP_MAX 4 // Bausteine je Ansage höchstens
+struct AudioClipRange {
+    uint32_t offset; // ab Partitionsanfang
+    uint32_t length;
+};
+// Spielt Ansage-Bausteine nacheinander (80 ms Pause) mit der eingestellten Lautstärke · volumeQ12/4096. Ein laufender
+// Klang blendet dafür kurz aus (die Szenen-Steuerung startet ihn danach neu). false bei RDS an, ohne Partition oder
+// wenn schon eine Ansage wartet.
+bool audioPlayClips(const AudioClipRange* ranges, uint8_t count, uint16_t volumeQ12);
 // Prototyp P4.1: spielt den eingebauten Opus-Testclip (src/opus_test_clip.h, erzeugt von
 // scripts/make_opus_test_clip.py) und loggt Rechenzeit, Heap und Stack. false, wenn der Clip nicht eingebaut ist,
 // RDS an ist oder schon ein Ton läuft.

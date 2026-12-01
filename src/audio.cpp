@@ -15,8 +15,8 @@
 #include "debug_utils.h"
 #include "pins.h"
 // Prototyp P4.1: Opus-Testclip, nur wenn der Header erzeugt wurde (scripts/make_opus_test_clip.py, nicht im Repo)
+#include <opus.h> // Clips aus dem Ansage-Paket (und Prototyp P4.1)
 #if __has_include("opus_test_clip.h")
-#include <opus.h>
 #include "opus_test_clip.h"
 #define AUDIO_HAS_OPUS_TEST 1
 #endif
@@ -43,7 +43,18 @@
 #define OPUS_TASK_STACK 16384 // gemessen: 10,1 KB (20 ms, Sprache) bis 12,9 KB (60 ms, Musikmodus) → 3 KB Reserve
 #define OPUS_MAX_FRAME 1440 // Proben je Paket höchstens (60 ms bei 24 kHz)
 
-enum AudioCmdType : uint8_t { AUDIO_CMD_PLAY, AUDIO_CMD_STOP, AUDIO_CMD_OPUS_TEST };
+enum AudioCmdType : uint8_t { AUDIO_CMD_PLAY, AUDIO_CMD_STOP, AUDIO_CMD_OPUS_TEST, AUDIO_CMD_CLIPS };
+
+// Clips aus der Partition „audio“ (Ansagen): Auftrag liegt hier, bis der Audio-Task ihn abholt
+#define AUDIO_CLIP_BUFFER_MAX 16384 // RAM für die Opus-Pakete einer Ansage höchstens (längere werden gekürzt)
+#define AUDIO_CLIP_GAP_MS 80        // Pause zwischen zwei Bausteinen
+struct ClipJob {
+    AudioClipRange ranges[AUDIO_CLIP_MAX];
+    uint8_t count;
+    uint16_t volumeQ12;
+};
+static ClipJob s_clipJob;             // geschrieben in audioPlayClips (nur wenn s_clipPending false), gelesen im Task
+static volatile bool s_clipPending = false;
 struct AudioCmd {
     uint8_t type;   // AudioCmdType
     uint8_t sound;  // nur PLAY
@@ -193,6 +204,12 @@ static void playLoop(uint8_t sound, uint32_t fadeInMs) {
                     stopping = true;
                     startFade(env, fadeValue(env), 0, cmd.fadeMs);
                 }
+            } else if(cmd.type == AUDIO_CMD_CLIPS) {
+                // Ansage: Hintergrund kurz ausblenden, danach spielt der Task die Clips (P4.5: absenken statt aus)
+                if(!stopping || fadeSamples(200) < env.total - env.done) {
+                    stopping = true;
+                    startFade(env, fadeValue(env), 0, 200);
+                }
             } else { // anderer Klang: neu einblenden, gleich weiter
                 synthInit(st, cmd.sound, esp_random());
                 s_sound = cmd.sound;
@@ -339,6 +356,121 @@ static void runOpusTest() {
 }
 #endif
 
+static TaskHandle_t s_clipWaiter = nullptr; // Audio-Task, der auf das Ende der Clips wartet
+
+// Spielt die Clips des Auftrags: Opus-Pakete aller Bausteine in EINEN Puffer laden (höchstens 16 KB, kein
+// Flash-Zugriff während der Wiedergabe), dekodieren und ausgeben; zwischen den Bausteinen 80 ms Pause.
+// Eigener Task mit großem Stack (der Decoder legt Zwischenwerte als VLAs auf den Stack), danach alles frei.
+static void clipTask(void*) {
+    const ClipJob job = s_clipJob;
+    s_clipPending = false;
+    uint32_t total = 0;
+    uint8_t used = 0;
+    for(uint8_t i = 0; i < job.count; i++) {
+        if(total + job.ranges[i].length > AUDIO_CLIP_BUFFER_MAX) {
+            serialPrintf("Audio: Ansage gekuerzt (%u von %u Bausteinen, Puffer %u Byte)", (unsigned)used,
+                         (unsigned)job.count, (unsigned)AUDIO_CLIP_BUFFER_MAX);
+            break;
+        }
+        total += job.ranges[i].length;
+        used++;
+    }
+    uint8_t* data = total > 0 ? (uint8_t*)malloc(total) : nullptr;
+    const int decSize = opus_decoder_get_size(1);
+    OpusDecoder* dec = (OpusDecoder*)malloc(decSize);
+    bool ok = data != nullptr && dec != nullptr && s_packPart != nullptr
+              && opus_decoder_init(dec, AUDIO_SAMPLE_RATE, 1) == OPUS_OK;
+    uint32_t pos = 0;
+    for(uint8_t i = 0; ok && i < used; i++) {
+        ok = esp_partition_read(s_packPart, job.ranges[i].offset, data + pos, job.ranges[i].length) == ESP_OK;
+        pos += job.ranges[i].length;
+    }
+    if(!ok || !startI2s()) {
+        serialPrintf("Audio: Ansage-Start fehlgeschlagen (Puffer %u, Decoder %d Byte, Heap %u)", (unsigned)total,
+                     decSize, (unsigned)ESP.getFreeHeap());
+        free(data);
+        free(dec);
+        xTaskNotifyGive(s_clipWaiter);
+        vTaskDelete(nullptr);
+        return;
+    }
+    s_sound = SOUND_OFF;
+    // Lautstärke = Einstellung · Faktor des Eintrags (Q12, gleicht leise Sprachnachrichten an)
+    int32_t gain = (int32_t)(((int64_t)settingsLevel() * job.volumeQ12) >> 12);
+    if(gain > GAIN_FULL_Q15)
+        gain = GAIN_FULL_Q15;
+    serialPrintf("Audio: Ansage %u Bausteine, %u Byte, Faktor %u/4096", (unsigned)used, (unsigned)total,
+                 (unsigned)job.volumeQ12);
+    int16_t pcm[OPUS_MAX_FRAME];
+    int fill = 0;          // Proben, die schon in s_buf (erste Hälfte, mono) stehen
+    bool first = true;     // erster Block blendet ein (kein Knacken)
+    bool stop = false;
+    uint8_t part = 0;
+    pos = 0;
+    while(pos + 2 <= total && !stop) {
+        AudioCmd cmd;
+        if(xQueuePeek(s_queue, &cmd, 0) == pdTRUE && cmd.type == AUDIO_CMD_STOP) {
+            xQueueReceive(s_queue, &cmd, 0);
+            stop = true;
+            break;
+        }
+        const uint16_t len = (uint16_t)(data[pos] | (data[pos + 1] << 8));
+        pos += 2;
+        int n = 0;
+        bool gap = false;
+        if(len == 0) { // Ende eines Bausteins: Pause vor dem nächsten
+            part++;
+            if(part >= used)
+                break;
+            // Stille direkt in die Blöcke, NICHT in pcm: 80 ms = 1920 Proben > OPUS_MAX_FRAME (1440) — das hatte den
+            // Stack überschrieben (Absturz beim Freigeben des Tasks, 01.12.2026)
+            n = AUDIO_SAMPLE_RATE * AUDIO_CLIP_GAP_MS / 1000;
+            gap = true;
+        } else {
+            if(pos + len > total)
+                break;
+            n = opus_decode(dec, data + pos, len, pcm, OPUS_MAX_FRAME, 0);
+            pos += len;
+            if(n < 0)
+                continue;
+        }
+        for(int i = 0; i < n; i++) {
+            s_buf[fill++] = gap ? 0 : pcm[i];
+            if(fill == AUDIO_FRAMES) {
+                writeBlock(first ? 0 : gain, gain);
+                first = false;
+                fill = 0;
+            }
+        }
+    }
+    if(fill > 0) {
+        memset(s_buf + fill, 0, (AUDIO_FRAMES - fill) * sizeof(int16_t));
+        writeBlock(gain, 0);
+    }
+    for(int i = 0; i < AUDIO_STOP_SILENCE_BLOCKS; i++) {
+        memset(s_buf, 0, AUDIO_FRAMES * sizeof(int16_t));
+        writeBlock(0, 0);
+    }
+    stopI2s();
+    free(data);
+    free(dec);
+    serialPrintf("Audio: Ansage fertig%s, Stack frei %u", stop ? " (abgebrochen)" : "",
+                 (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+    xTaskNotifyGive(s_clipWaiter);
+    vTaskDelete(nullptr);
+}
+
+// Startet den Clip-Task und wartet, bis er fertig ist (I²S gehört solange ihm)
+static void runClips() {
+    s_clipWaiter = xTaskGetCurrentTaskHandle();
+    if(xTaskCreate(clipTask, "clip", OPUS_TASK_STACK, nullptr, AUDIO_TASK_PRIO, nullptr) != pdPASS) {
+        serialPrint("Audio: Clip-Task konnte nicht starten (zu wenig Speicher)");
+        s_clipPending = false;
+        return;
+    }
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+}
+
 // Audio-Task: wartet auf PLAY und spielt dann bis STOP; STOP ohne laufenden Ton wird ignoriert
 static void audioTask(void*) {
     for(;;) {
@@ -354,9 +486,14 @@ static void audioTask(void*) {
         }
 #endif
         if(cmd.type == AUDIO_CMD_PLAY)
-            playLoop(cmd.sound, cmd.fadeMs);
-        else if(uxQueueMessagesWaiting(s_queue) == 0)
+            playLoop(cmd.sound, cmd.fadeMs); // endet ggf. für eine Ansage (s_clipPending)
+        if(cmd.type == AUDIO_CMD_CLIPS || s_clipPending) {
+            runClips();
+            if(uxQueueMessagesWaiting(s_queue) == 0)
+                s_running = false;
+        } else if(cmd.type != AUDIO_CMD_PLAY && uxQueueMessagesWaiting(s_queue) == 0) {
             s_running = false; // STOP ohne Ton (z. B. OTA-Start): nichts zu tun
+        }
     }
 }
 
@@ -394,6 +531,25 @@ bool audioPlay(uint8_t sound, uint32_t fadeInMs) {
     s_running = true; // sofort „beschäftigt“, auch bevor der Task den Befehl abholt (kein Deep Sleep dazwischen)
     if(xQueueSend(s_queue, &cmd, 0) != pdTRUE)
         return false;
+    return true;
+}
+
+bool audioPlayClips(const AudioClipRange* ranges, uint8_t count, uint16_t volumeQ12) {
+    if(s_queue == nullptr || s_settings == nullptr || s_settings->rdsClockEnabled || s_packPart == nullptr)
+        return false;
+    if(count == 0 || count > AUDIO_CLIP_MAX || s_clipPending)
+        return false;
+    for(uint8_t i = 0; i < count; i++)
+        s_clipJob.ranges[i] = ranges[i];
+    s_clipJob.count = count;
+    s_clipJob.volumeQ12 = volumeQ12;
+    s_clipPending = true;
+    AudioCmd cmd = {AUDIO_CMD_CLIPS, SOUND_OFF, 0};
+    s_running = true;
+    if(xQueueSend(s_queue, &cmd, 0) != pdTRUE) {
+        s_clipPending = false;
+        return false;
+    }
     return true;
 }
 

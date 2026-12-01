@@ -16,6 +16,7 @@
 #include "debug_utils.h"
 #include "good_night.h"
 #include "lamp_state.h"
+#include "speech_store.h"  // speechUploadRunning
 #include "web_commands.h" // isSpeakerTestRunning
 
 #define SCENE_FADE_IN_MS 2000    // Szene / Gute Nacht: einblenden
@@ -91,8 +92,8 @@ void audioControlLoop(const FullConfig& config, const SystemSettings& settings) 
         }
         return;
     }
-    if(isSpeakerTestRunning())
-        return; // Probeton hat Vorrang; danach geht es weiter
+    if(isSpeakerTestRunning() || speechUploadRunning())
+        return; // Probeton bzw. Hochladen der Ansagen hat Vorrang; danach geht es weiter
     // Ton wurde von außen beendet (Probeton, `audio stop`, OTA): Wecker und Szene starten neu, Gute Nacht nicht
     if(s_started != SOUND_OFF && !isAudioBusy()) {
         s_started = SOUND_OFF;

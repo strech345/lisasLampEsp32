@@ -11,6 +11,7 @@
 #include "alarm.h"
 #include "audio.h"
 #include "audio_sounds.h"
+#include "speech_store.h"
 #include "clock_sync.h"
 #include "debug_utils.h"
 #include "ota.h"
@@ -58,6 +59,8 @@ struct PendingCommands {
     bool ntpResync = false;
     bool rdsSync = false;
     bool speakerTest = false;
+    bool hasSpeech = false;
+    SpeechRequest speech = {};
     bool hasClientTime = false;
     ClientTime clientTime = {0, 0};
     bool restart = false;
@@ -256,6 +259,10 @@ void queueWebCommand(StateChangeType type, void* data) {
     case STATE_CHANGE_SPEAKER_TEST:
         s_pending.speakerTest = true;
         break;
+    case STATE_CHANGE_PLAY_SPEECH:
+        s_pending.speech = *static_cast<SpeechRequest*>(data);
+        s_pending.hasSpeech = true;
+        break;
     case STATE_CHANGE_SET_TIME:
         s_pending.clientTime = *static_cast<ClientTime*>(data);
         s_pending.hasClientTime = true;
@@ -292,7 +299,7 @@ void processWebCommands() {
     xSemaphoreTake(s_pendingMutex, portMAX_DELAY);
     bool any = s_pending.hasWarnings || s_pending.hasDeepSleep ||
                s_pending.hasTsf || s_pending.hasRds || s_pending.hasRtc || s_pending.hasLedCount || s_pending.hasStatusLed ||
-               s_pending.hasSerialLog || s_pending.hasEventLog || s_pending.hasLogUsb || s_pending.hasSpeaker || s_pending.ntpResync || s_pending.rdsSync || s_pending.speakerTest || s_pending.hasClientTime ||
+               s_pending.hasSerialLog || s_pending.hasEventLog || s_pending.hasLogUsb || s_pending.hasSpeaker || s_pending.ntpResync || s_pending.rdsSync || s_pending.speakerTest || s_pending.hasSpeech || s_pending.hasClientTime ||
                s_pending.restart || s_pending.factoryReset;
     if(any) {
         cmd = s_pending;
@@ -373,6 +380,11 @@ void processWebCommands() {
             requestRdsSync(); // protokolliert selbst („RDS: sync requested“)
         // Probeton: Sanfter Ton für 3 s, danach ausklingen (unten bei den verzögerten Aktionen). Bei RDS an
         // gehören G5–G7 dem RDS-Modul; audioPlay() lehnt dann ab.
+        if(cmd.hasSpeech) {
+            String err;
+            if(!speechPlay(cmd.speech.id, cmd.speech.n, err))
+                serialPrintf("Ansagen: %s", err.c_str());
+        }
         if(cmd.speakerTest) {
             if(!s_systemSettings->rdsClockEnabled && audioPlay(SOUND_CHIME, 0)) {
                 s_speakerTestStopAt = millis() + SPEAKER_TEST_MS;

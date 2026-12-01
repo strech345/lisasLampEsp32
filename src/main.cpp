@@ -19,6 +19,7 @@
 #include "rds_clock.h"
 #include "audio.h"
 #include "audio_control.h"
+#include "speech_store.h"
 #include "rtc_persist.h"
 #include "route_handlers.h"
 #include "rtc_crystal.h"
@@ -113,6 +114,7 @@ void setup() {
     initTsfClock(&systemSettings, &wifiTracker);
     initRdsClock(&systemSettings, &wifiTracker, fromDeepSleep);
     initAudio(&systemSettings); // Lautsprecher: Queue + Task; I²S erst beim ersten Ton (nach RDS: wem gehören G5–G7)
+    initSpeechStore();          // Ansage-Paket in der Partition „audio“ prüfen
     initCelebration(&systemSettings);
     setAlarms(appConfig.alarms); // nächste Auslösezeit berechnen
 

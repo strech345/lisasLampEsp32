@@ -21,6 +21,7 @@
 #include "wifi_controller.h"
 #include "captive_portal.h" // requestFromHotspot
 #include "auth.h"
+#include "speech_store.h" // speechStatusJson, speechPackValid
 #include "audio.h" // isAudioBusy, audioCurrentSound, audioUnderruns (threadsicher: nur volatile lesen)
 #include <vector>
 #include <Arduino.h>
@@ -362,6 +363,43 @@ static void handleGetSpeaker(AsyncWebServerRequest* request, const String&) {
     request->send(200, "application/json", out);
 }
 
+// GET /get_speech: Inhaltsverzeichnis des Ansage-Pakets (speech_store.cpp, liest stückweise aus dem Flash)
+static void handleGetSpeech(AsyncWebServerRequest* request, const String&) {
+    request->send(200, "application/json", speechStatusJson());
+}
+
+// POST /play_speech {"id":"morgen","n":1}: diese Variante auf der Lampe anhören (Auftrag in loop()).
+// 409, wenn kein gültiges Paket da ist oder RDS an ist; 404, wenn es die Variante nicht gibt.
+static void handlePlaySpeech(AsyncWebServerRequest* request, const String& body) {
+    JsonDocument doc;
+    if(body.isEmpty() || deserializeJson(doc, body) || !doc["id"].is<const char*>() || !doc["n"].is<int>()) {
+        sendError(request, 400, "Ungültiges JSON: id (Text) und n (Zahl ab 1) erforderlich.");
+        return;
+    }
+    if(!speechPackValid()) {
+        sendError(request, 409, "Kein gültiges Ansage-Paket auf der Lampe.");
+        return;
+    }
+    if(readSystemSettingsSnapshot().rdsClockEnabled) {
+        sendError(request, 409, "Erst RDS ausschalten.");
+        return;
+    }
+    SpeechRequest req = {};
+    strlcpy(req.id, doc["id"].as<const char*>(), sizeof(req.id));
+    const int n = doc["n"].as<int>();
+    if(n < 1 || n > 65535) {
+        sendError(request, 400, "n muss ab 1 sein.");
+        return;
+    }
+    req.n = (uint16_t)n;
+    if(n > speechVariantCount(req.id)) {
+        sendError(request, 404, "Diese Ansage gibt es nicht.");
+        return;
+    }
+    g_stateCallback(STATE_CHANGE_PLAY_SPEECH, &req); // Callback kopiert den Auftrag
+    request->send(200, "application/json", "{\"status\":\"ok\"}");
+}
+
 // POST /speaker_test: spielt 3 s den Probeton (Sanfter Ton) als Auftrag in loop(), auch bei ausgeschaltetem
 // Lautsprecher (zum Prüfen der Verdrahtung); 409, wenn RDS an ist (dann gehören G5–G7 dem RDS-Modul)
 static void handleSpeakerTest(AsyncWebServerRequest* request, const String&) {
@@ -607,6 +645,8 @@ std::vector<Route> initRouteHandlers(GenericStateUpdateCallback stateCallback) {
             {"/trigger_ntp_sync", HTTP_POST, handleTriggerNtpSync},
             {"/trigger_rds_sync", HTTP_POST, handleTriggerRdsSync},
             {"/get_speaker", HTTP_GET, handleGetSpeaker},
+            {"/get_speech", HTTP_GET, handleGetSpeech},
+            {"/play_speech", HTTP_POST, handlePlaySpeech},
             {"/speaker_test", HTTP_POST, handleSpeakerTest},
             {"/set_time", HTTP_POST, handleSetTime},
             {"/trigger_wifi_scan", HTTP_POST, handleTriggerWifiScan},

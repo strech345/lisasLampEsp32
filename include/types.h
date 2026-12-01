@@ -165,6 +165,12 @@ struct WifiTuneStats {
 
 // MAX_TSF_ENTRIES, TsfEntry: siehe lamp_model.h
 
+// Auftrag für STATE_CHANGE_PLAY_SPEECH: Kennung und Variante (ab 1)
+struct SpeechRequest {
+    char id[17];
+    uint16_t n;
+};
+
 // Uhrzeit des Browsers für STATE_CHANGE_SET_TIME: Date.now() und Empfangszeitpunkt (esp_timer_get_time)
 struct ClientTime {
     int64_t unixMs;
@@ -193,7 +199,8 @@ enum StateChangeType {
     STATE_CHANGE_EVENT_LOG,     // (bool*) Debug: Ereignisprotokoll aufzeichnen
     STATE_CHANGE_LOG_USB,       // (bool*) Debug: serielle Logs über USB (sonst UART RX/TX)
     STATE_CHANGE_SPEAKER,       // (bool*) Lautsprecher an/aus (an nur, wenn RDS aus ist)
-    STATE_CHANGE_SPEAKER_TEST   // (nullptr) Probeton 3 s abspielen (nur, wenn RDS aus ist)
+    STATE_CHANGE_SPEAKER_TEST,  // (nullptr) Probeton 3 s abspielen (nur, wenn RDS aus ist)
+    STATE_CHANGE_PLAY_SPEECH    // (SpeechRequest*) eine Ansage-Variante abspielen (/play_speech)
 };
 
 // Aktueller Betriebszustand der Lampe — bestimmt welcher LED-Effekt aktiv ist
