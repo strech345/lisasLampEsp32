@@ -229,6 +229,22 @@
     }
   }
 
+  // Probeton: die Lampe spielt 3 s den Sanften Ton (auch bei ausgeschaltetem Lautsprecher, zum Prüfen der
+  // Verdrahtung); der Knopf bleibt so lange gesperrt. Bei RDS an lehnt die Lampe mit 409 ab.
+  let speakerTestBusy = false;
+  async function handleSpeakerTest() {
+    speakerTestBusy = true;
+    try {
+      await postJson("/speaker_test");
+      messageStore.show("success", $t("set.sound.testPlaying"));
+      await new Promise((r) => setTimeout(r, 3300));
+    } catch (e) {
+      showError($t("set.sound.testFailed"), e);
+    } finally {
+      speakerTestBusy = false;
+    }
+  }
+
   // Belastbarkeit als Text in der gewählten Sprache, z. B. Stufe 0 → "0,25 W" (de) bzw. "0.25 W" (en)
   function wattText(level, _lang) {
     return `${SPEAKER_WATTS[level].toLocaleString(localeFor(_lang))} W`;
@@ -1683,6 +1699,15 @@
             </select>
           </div>
           <small class="nrow-hint">{$t("set.sound.powerHint")}</small>
+        </div>
+
+        <!-- Probeton: 3 s Sanfter Ton; nicht bei RDS an (gleiche Pins) -->
+        <div class="group">
+          <button class="btn-small btn-blue" type="button" disabled={speakerTestBusy || rdsClockEnabled}
+            on:click={handleSpeakerTest}>
+            {speakerTestBusy ? $t("set.sound.testBusy") : $t("set.sound.test")}
+          </button>
+          <small class="nrow-hint">{$t("set.sound.testHint")}</small>
         </div>
         </fieldset>
       </div>

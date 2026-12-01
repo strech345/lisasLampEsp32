@@ -348,6 +348,17 @@ static void handleTriggerRdsSync(AsyncWebServerRequest* request, const String&) 
     request->send(200, "application/json", "{\"status\":\"ok\"}");
 }
 
+// POST /speaker_test: spielt 3 s den Probeton (Sanfter Ton) als Auftrag in loop(), auch bei ausgeschaltetem
+// Lautsprecher (zum Prüfen der Verdrahtung); 409, wenn RDS an ist (dann gehören G5–G7 dem RDS-Modul)
+static void handleSpeakerTest(AsyncWebServerRequest* request, const String&) {
+    if(readSystemSettingsSnapshot().rdsClockEnabled) {
+        sendError(request, 409, "Erst RDS ausschalten.");
+        return;
+    }
+    g_stateCallback(STATE_CHANGE_SPEAKER_TEST, nullptr);
+    request->send(200, "application/json", "{\"status\":\"ok\"}");
+}
+
 // NTP-Resync als Auftrag (wird in loop() ausgeführt); 409 ohne gespeichertes Heimnetz
 static void handleTriggerNtpSync(AsyncWebServerRequest* request, const String&) {
     if(readStatusSnapshot().nextSyncInMs == -1) {
@@ -581,6 +592,7 @@ std::vector<Route> initRouteHandlers(GenericStateUpdateCallback stateCallback) {
             {"/search_rtc_crystal", HTTP_POST, handleSearchRtcCrystal},
             {"/trigger_ntp_sync", HTTP_POST, handleTriggerNtpSync},
             {"/trigger_rds_sync", HTTP_POST, handleTriggerRdsSync},
+            {"/speaker_test", HTTP_POST, handleSpeakerTest},
             {"/set_time", HTTP_POST, handleSetTime},
             {"/trigger_wifi_scan", HTTP_POST, handleTriggerWifiScan},
             {"/get_wifi_scan", HTTP_GET, handleGetWifiScan},

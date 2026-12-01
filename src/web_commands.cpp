@@ -9,6 +9,8 @@
 #include <freertos/queue.h>
 #include <freertos/semphr.h>
 #include "alarm.h"
+#include "audio.h"
+#include "audio_sounds.h"
 #include "clock_sync.h"
 #include "debug_utils.h"
 #include "ota.h"
@@ -55,6 +57,7 @@ struct PendingCommands {
     uint8_t ledCount = 0;
     bool ntpResync = false;
     bool rdsSync = false;
+    bool speakerTest = false;
     bool hasClientTime = false;
     ClientTime clientTime = {0, 0};
     bool restart = false;
@@ -72,6 +75,9 @@ static unsigned long s_restartAt = 0;      // ESP.restart() (ggf. mit vorherigem
 static bool s_settingsDirty = false;       // SystemSettings geändert, am Ende von processWebCommands() speichern
 static bool s_factoryResetOnRestart = false;
 static const unsigned long DEFERRED_ACTION_DELAY_MS = 500;
+static unsigned long s_speakerTestStopAt = 0; // Probeton beenden (0 = keiner läuft)
+static const unsigned long SPEAKER_TEST_MS = 3000;  // Dauer des Probetons
+static const uint16_t SPEAKER_TEST_FADE_MS = 300;   // Ausklingen am Ende
 
 // Merkt sich die Zeiger auf den globalen Zustand (einmal in setup() aufrufen)
 void initWebCommands(FullConfig* appConfig, SystemSettings* systemSettings) {
@@ -243,6 +249,9 @@ void queueWebCommand(StateChangeType type, void* data) {
     case STATE_CHANGE_RDS_SYNC:
         s_pending.rdsSync = true;
         break;
+    case STATE_CHANGE_SPEAKER_TEST:
+        s_pending.speakerTest = true;
+        break;
     case STATE_CHANGE_SET_TIME:
         s_pending.clientTime = *static_cast<ClientTime*>(data);
         s_pending.hasClientTime = true;
@@ -279,7 +288,7 @@ void processWebCommands() {
     xSemaphoreTake(s_pendingMutex, portMAX_DELAY);
     bool any = s_pending.hasWarnings || s_pending.hasDeepSleep ||
                s_pending.hasTsf || s_pending.hasRds || s_pending.hasRtc || s_pending.hasLedCount || s_pending.hasStatusLed ||
-               s_pending.hasSerialLog || s_pending.hasEventLog || s_pending.hasLogUsb || s_pending.hasSpeaker || s_pending.ntpResync || s_pending.rdsSync || s_pending.hasClientTime ||
+               s_pending.hasSerialLog || s_pending.hasEventLog || s_pending.hasLogUsb || s_pending.hasSpeaker || s_pending.ntpResync || s_pending.rdsSync || s_pending.speakerTest || s_pending.hasClientTime ||
                s_pending.restart || s_pending.factoryReset;
     if(any) {
         cmd = s_pending;
@@ -358,6 +367,16 @@ void processWebCommands() {
             markClockValid(); // gilt wie NTP/RDS als gültige Zeitquelle (/get_status everSynced)
         if(cmd.rdsSync)
             requestRdsSync(); // protokolliert selbst („RDS: sync requested“)
+        // Probeton: Sanfter Ton für 3 s, danach ausklingen (unten bei den verzögerten Aktionen). Bei RDS an
+        // gehören G5–G7 dem RDS-Modul; audioPlay() lehnt dann ab.
+        if(cmd.speakerTest) {
+            if(!s_systemSettings->rdsClockEnabled && audioPlay(SOUND_CHIME, 0)) {
+                s_speakerTestStopAt = millis() + SPEAKER_TEST_MS;
+                if(s_speakerTestStopAt == 0) s_speakerTestStopAt = 1;
+            } else {
+                serialPrint("Probeton: nicht gestartet (RDS an oder Ton-Queue voll)");
+            }
+        }
         if(cmd.ntpResync) {
             logEventf(Ev::NTP_SYNC_TRIGGERED_WEB, "NTP sync triggered via web");
             requestTimeSync(); // verbindet bei Bedarf erst das Heimnetz
@@ -387,6 +406,11 @@ void processWebCommands() {
         if(s_restartSta)
             restartStaSync();     // neuer Abgleich mit den neuen Daten; Hotspot unberührt
         s_restartAp = s_restartSta = false;
+    }
+    if(s_speakerTestStopAt != 0 && (long)(millis() - s_speakerTestStopAt) >= 0) {
+        s_speakerTestStopAt = 0;
+        if(audioCurrentSound() == SOUND_CHIME)
+            audioStop(SPEAKER_TEST_FADE_MS); // nur den Probeton beenden, keinen inzwischen anderen Klang
     }
     if(s_restartAt != 0 && (long)(millis() - s_restartAt) >= 0) {
         if(s_factoryResetOnRestart) {

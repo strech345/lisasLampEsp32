@@ -192,7 +192,8 @@ enum StateChangeType {
     STATE_CHANGE_SERIAL_LOG,    // (bool*) Debug: serielle Logs an/aus
     STATE_CHANGE_EVENT_LOG,     // (bool*) Debug: Ereignisprotokoll aufzeichnen
     STATE_CHANGE_LOG_USB,       // (bool*) Debug: serielle Logs über USB (sonst UART RX/TX)
-    STATE_CHANGE_SPEAKER        // (bool*) Lautsprecher an/aus (an nur, wenn RDS aus ist)
+    STATE_CHANGE_SPEAKER,       // (bool*) Lautsprecher an/aus (an nur, wenn RDS aus ist)
+    STATE_CHANGE_SPEAKER_TEST   // (nullptr) Probeton 3 s abspielen (nur, wenn RDS aus ist)
 };
 
 // Aktueller Betriebszustand der Lampe — bestimmt welcher LED-Effekt aktiv ist
