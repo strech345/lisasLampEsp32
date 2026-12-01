@@ -1,6 +1,6 @@
 # Plan: Lautsprecher (MAX98357A) an den RDS-Pins
 
-_Stand: 28.11.2026 · Status: P1.1 und P1.2 umgesetzt (Abschnitt „Töne“, I²S-Treiber, Sanfter Ton über die Befehlszeile), ab P1.3 offen; vorgezogen: P4.1 (Opus-Prototyp, gemessen) und P4.2 (Partition `audio`) umgesetzt_
+_Stand: 01.12.2026 · Status: P1.1–P1.4 umgesetzt (Abschnitt „Töne“, I²S-Treiber, Probeton mit „Ton gehört?“, Lautstärke und Blenden), ab P1.5 offen; vorgezogen: P4.1 (Opus-Prototyp, gemessen) und P4.2 (Partition `audio`) umgesetzt_
 
 Dieses Dokument ist eine **Arbeitsanleitung**. Jeder Schritt ist so beschrieben, dass er einzeln umgesetzt,
 geprüft und committet werden kann. Schritte **der Reihe nach** abarbeiten; ein Schritt beginnt erst, wenn der
@@ -332,7 +332,7 @@ sonst mit Flanken (`doc/testrig.md`).
 
 ---
 
-## P1.3 Abschnitt „Töne“: Ton abspielen und fragen
+## P1.3 Abschnitt „Töne“: Ton abspielen und fragen ✅ (01.12.2026)
 
 **Ziel:** Abschnitt „Töne“ (aus P1.1) um Probeton und „Ton gehört?“ erweitern; Lautstärke und Grenze wirken hörbar.
 
@@ -359,11 +359,14 @@ sonst mit Flanken (`doc/testrig.md`).
 **Fertig, wenn:** Probeton hörbar, „Ja“ schaltet ein, „Nein“ lässt aus; Lautstärke-Stufen hörbar verschieden;
 RDS-Ausschluss wirkt in beide Richtungen; `rig test test_api_lesen` grün.
 
+*Umgesetzt:* Knopf heißt „Testen“ (Wunsch des Benutzers). Aufgabe 4 entfällt: Der Audio-Task liest Stufe, Ohm und
+Belastbarkeit je Block selbst aus `SystemSettings` (P1.4, `settingsLevel()`), kein `audioSetLevel()` nötig.
+
 **Commit-Vorschlag:** `feat(ton): Probeton und „Ton gehört?“ im Abschnitt Töne`
 
 ---
 
-## P1.4 Lautstärke-Stufen und weiches Ein-/Ausblenden
+## P1.4 Lautstärke-Stufen und weiches Ein-/Ausblenden ✅ (01.12.2026)
 
 **Ziel:** Lautstärke wirkt in gleichmäßigen Schritten, Ein-/Ausblenden ohne Knacken und Stufen.
 

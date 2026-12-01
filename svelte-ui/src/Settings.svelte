@@ -231,18 +231,35 @@
 
   // Probeton: die Lampe spielt 3 s den Sanften Ton (auch bei ausgeschaltetem Lautsprecher, zum Prüfen der
   // Verdrahtung); der Knopf bleibt so lange gesperrt. Bei RDS an lehnt die Lampe mit 409 ab.
+  // Ist der Lautsprecher noch aus, fragt die Oberfläche danach „Ton gehört?“ — nur „Ja“ schaltet ihn ein.
   let speakerTestBusy = false;
+  let askHeard = false;   // Frage „Ton gehört?“ sichtbar
+  let heardNo = false;    // „Nein“ gewählt → Hinweis zur Verdrahtung
   async function handleSpeakerTest() {
     speakerTestBusy = true;
+    askHeard = false;
+    heardNo = false;
     try {
       await postJson("/speaker_test");
       messageStore.show("success", $t("set.sound.testPlaying"));
       await new Promise((r) => setTimeout(r, 3300));
+      askHeard = !speakerOn;
     } catch (e) {
       showError($t("set.sound.testFailed"), e);
     } finally {
       speakerTestBusy = false;
     }
+  }
+
+  // Antwort auf „Ton gehört?“: Ja → Lautsprecher einschalten; Nein → Hinweis, Lautsprecher bleibt aus
+  async function answerHeard(heard) {
+    askHeard = false;
+    if (!heard) {
+      heardNo = true;
+      return;
+    }
+    speakerOn = true;
+    await handleSpeakerToggle();
   }
 
   // Belastbarkeit als Text in der gewählten Sprache, z. B. Stufe 0 → "0,25 W" (de) bzw. "0.25 W" (en)
@@ -1661,13 +1678,16 @@
         <fieldset class="plain" disabled={!$online}>
         <section class="warnings-section group">
           <label class="warnings-label">
-            <!-- Einschalten nur, wenn RDS aus ist (gleiche Pins); ausschalten geht immer -->
+            <!-- Einschalten nur über „Testen“ → „Ton gehört? Ja“ (Verdrahtung bestätigt); ausschalten geht immer -->
             <input type="checkbox" bind:checked={speakerOn}
-              disabled={!speakerOn && rdsClockEnabled}
+              disabled={!speakerOn}
               on:change={handleSpeakerToggle} />
             {$t("set.sound.speaker")}
           </label>
           <small>{$t("set.sound.speakerHint")}</small>
+          {#if !speakerOn && !rdsClockEnabled}
+            <small>{$t("set.sound.enableHint")}</small>
+          {/if}
           {#if rdsClockEnabled && !speakerOn}
             <div class="fallback-status"><span>{$t("set.sound.rdsOn")}</span></div>
           {/if}
@@ -1708,6 +1728,18 @@
             {speakerTestBusy ? $t("set.sound.testBusy") : $t("set.sound.test")}
           </button>
           <small class="nrow-hint">{$t("set.sound.testHint")}</small>
+          {#if askHeard}
+            <div class="nrow nrow-text heard-ask">
+              <span>{$t("set.sound.heardAsk")}</span>
+              <span>
+                <button class="btn-small btn-blue" type="button" on:click={() => answerHeard(true)}>{$t("set.sound.heardYes")}</button>
+                <button class="btn-small" type="button" on:click={() => answerHeard(false)}>{$t("set.sound.heardNo")}</button>
+              </span>
+            </div>
+          {/if}
+          {#if heardNo}
+            <div class="fallback-status"><span>{$t("set.sound.heardNoHint")}</span></div>
+          {/if}
         </div>
         </fieldset>
       </div>
@@ -2151,6 +2183,13 @@
   /* Textzeile: Bezeichnung | breites Feld (NTP-Server) */
   .nrow.nrow-text {
     grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  /* Töne: Frage „Ton gehört?“ mit Ja/Nein in einer Zeile */
+  .heard-ask {
+    margin-top: 0.5rem;
+    gap: 0.5rem;
+    flex-wrap: wrap;
   }
 
   /* Töne: Stufe rechtsbündig neben „Lautstärke“, Regler über die ganze Breite darunter */

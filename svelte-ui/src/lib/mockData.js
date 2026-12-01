@@ -154,6 +154,9 @@ export const mockFetch = (url, options) => {
           ok: true,
           text: () => Promise.resolve("Mock save successful"),
         });
+      } else if (url.includes("/get_speaker")) {
+        // Lautsprecher-Zustand wie GET /get_speaker der Lampe
+        resolve({ ok: true, json: () => Promise.resolve({ on: mockSystemSettings.speakerOn, playing: false, sound: 0, underruns: 0 }) });
       } else if (url.includes("/ping")) {
         resolve({ ok: true, text: () => Promise.resolve("pong") });
       } else if (url.includes("/get_status")) {

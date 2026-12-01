@@ -21,6 +21,7 @@
 #include "wifi_controller.h"
 #include "captive_portal.h" // requestFromHotspot
 #include "auth.h"
+#include "audio.h" // isAudioBusy, audioCurrentSound, audioUnderruns (threadsicher: nur volatile lesen)
 #include <vector>
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -348,6 +349,19 @@ static void handleTriggerRdsSync(AsyncWebServerRequest* request, const String&) 
     request->send(200, "application/json", "{\"status\":\"ok\"}");
 }
 
+// GET /get_speaker: {"on","playing","sound","underruns"} — Schalter aus dem Schnappschuss, Ton-Zustand direkt
+// aus audio.cpp (volatile Werte, aus jedem Task lesbar)
+static void handleGetSpeaker(AsyncWebServerRequest* request, const String&) {
+    JsonDocument doc;
+    doc["on"] = (bool)readSystemSettingsSnapshot().speakerOn;
+    doc["playing"] = isAudioBusy();
+    doc["sound"] = audioCurrentSound();
+    doc["underruns"] = audioUnderruns();
+    String out;
+    serializeJson(doc, out);
+    request->send(200, "application/json", out);
+}
+
 // POST /speaker_test: spielt 3 s den Probeton (Sanfter Ton) als Auftrag in loop(), auch bei ausgeschaltetem
 // Lautsprecher (zum Prüfen der Verdrahtung); 409, wenn RDS an ist (dann gehören G5–G7 dem RDS-Modul)
 static void handleSpeakerTest(AsyncWebServerRequest* request, const String&) {
@@ -592,6 +606,7 @@ std::vector<Route> initRouteHandlers(GenericStateUpdateCallback stateCallback) {
             {"/search_rtc_crystal", HTTP_POST, handleSearchRtcCrystal},
             {"/trigger_ntp_sync", HTTP_POST, handleTriggerNtpSync},
             {"/trigger_rds_sync", HTTP_POST, handleTriggerRdsSync},
+            {"/get_speaker", HTTP_GET, handleGetSpeaker},
             {"/speaker_test", HTTP_POST, handleSpeakerTest},
             {"/set_time", HTTP_POST, handleSetTime},
             {"/trigger_wifi_scan", HTTP_POST, handleTriggerWifiScan},

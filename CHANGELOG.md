@@ -2,6 +2,10 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **Töne: „Ton gehört?“:** Nach „Testen“ fragt die Oberfläche bei ausgeschaltetem Lautsprecher „Ton gehört?“ — nur
+  **Ja** schaltet ihn ein, **Nein** zeigt einen Hinweis zur Verdrahtung. Neu: `GET /get_speaker`
+  (`on`, `playing`, `sound`, `underruns`).
+
 - **Lautstärke wirkt:** Die 8 Stufen (−28 … 0 dB) und die Grenze aus Ohm und Belastbarkeit regeln jetzt den Ton
   (vorher fest Stufe 4). Eine Änderung gleitet in 300 ms auf den neuen Wert, auch während ein Ton läuft; Töne blenden
   ein und aus (mindestens 10 ms, kein Knacken beim Ein-/Ausschalten), `audio stop` blendet 300 ms aus. Rechnung in
