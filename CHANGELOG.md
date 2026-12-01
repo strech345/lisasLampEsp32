@@ -2,6 +2,10 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **Leiser einstellbar:** Die 8 Lautstärke-Stufen reichen jetzt von −56 bis 0 dB (8 dB je Stufe, vorher −28 bis 0 dB);
+  die leiseste ist 28 dB leiser. Gespeicherte Stufen bleiben, klingen aber ab Stufe 7 abwärts leiser.
+- **Handpan scheppert weniger:** Hochpass bei ≈ 200 Hz, weicherer Anschlag (15 ms), niedrigere Spitzen.
+
 - **Ansagen (eigene Clips):** Einstellungen → Töne → **Ansagen**: Ordner mit Opus-Dateien am Rechner wählen
   (`morgen.1.opus`, `nacht.mama.ogg`, Uhrzeit-Stimme `uhrzeit.<name>/`), Vorschau mit Dauer, Größe und Gründen für
   Übersprungenes, Lautstärke je Datei angeglichen, **Hochladen** ersetzt das ganze Paket in der Flash-Partition

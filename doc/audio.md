@@ -50,7 +50,7 @@ gleiche Ausgabe, im Audio-Task je Start `esp_random()`).
 | 3 | Wellen | gleichmäßiger Puls wie Brandung: Hauptwelle ≈ 10 s (±10 %, je Welle 75–100 % stark) plus schwächere Nebenwelle ≈ 14 s; braunes Rauschen durch zwei Tiefpässe, die am Kamm heller werden (175 → 850 Hz); im Tal nie unter 40 % (nie still); etwas Gischt nur am Kamm |
 | 4 | Regen | gedämpftes rosa Rauschen (zwei Tiefpässe ≈ 600 Hz) plus ≈ 15 weiche Tropfen je Sekunde (30–100 % stark, ≈ 4 ms, höchstens 4 gleichzeitig) |
 | 5 | Gewitter | Regen plus fernes Donnergrollen alle 25–70 s (erstes nach 6–16 s): tiefes, rollendes Rauschen (≈ 140 Hz), schwillt 0,6–1,8 s an, klingt 2,5–5 s ab, kein Knall |
-| 6 | Handpan | ruhige Melodie in D-Kurd (D3 · A3 B♭3 C4 D4 E4 F4 G4 A4), 60–72 Schläge/min, Phrasen aus 4–8 Tönen meist schrittweise, 2–4 Schläge Pause, manchmal Zweiklang oder Ding; Ton = Grundton + Oktave (0,5 Hz verstimmt gedoppelt → Schweben) + Duodezime, Nachklang 2,8 / 1,8 / 0,9 s; Grundton unter ≈ 400 Hz zurückgenommen (kleine Lautsprecher klirren bei tiefen reinen Tönen), jedes Mal anders (Zufall) |
+| 6 | Handpan | ruhige Melodie in D-Kurd (D3 · A3 B♭3 C4 D4 E4 F4 G4 A4), 60–72 Schläge/min, Phrasen aus 4–8 Tönen meist schrittweise, 2–4 Schläge Pause, manchmal Zweiklang oder Ding; Ton = Grundton + Oktave (0,5 Hz verstimmt gedoppelt → Schweben) + Duodezime, Nachklang 2,8 / 1,8 / 0,9 s; Grundton unter ≈ 400 Hz zurückgenommen und Hochpass ≈ 200 Hz, Anschlag 15 ms weich (kleine Lautsprecher klirren und scheppern bei tiefen reinen Tönen und harten Spitzen), jedes Mal anders (Zufall) |
 | 7 | Wind im Baum | Böen alle 2–7 s (20–100 %, sanft angesteuert): Rosa-Rauschen, in der Böe heller und lauter (nie unter 30 %), dazu raschelnde Blätter (Hochpass-Rauschen mit schnellem Flattern, Stärke ≈ Böe²) |
 
 Sinus aus einer Tabelle mit 2048 Werten (256 erzeugten bei klaren Tönen hörbare Nebentöne). Die Tabellen füllt
@@ -90,7 +90,7 @@ kürzere linear. Log je Änderung: `Audio: Kontext <alarm|goodnight|scene|none> 
 
 Verstärkung je Probe = **Lautstärke** · **Blende** (beides Q15, 32767 = 1,0):
 
-- **Lautstärke** = Stufe (`volume` 0–7: −28 … 0 dB in 4-dB-Schritten) · Grenze aus `speaker4Ohm`/`speakerPower`
+- **Lautstärke** = Stufe (`volume` 0–7: −56 … 0 dB in 8-dB-Schritten; vorher −28 … 0 dB, die leiseste Stufe war zu laut) · Grenze aus `speaker4Ohm`/`speakerPower`
   (`min(1, sqrt(W / P_max))`, P_max = 3,0 W an 4 Ω bzw. 1,6 W an 8 Ω). Beides feste Tabellen in `audio_gain.cpp`.
   Der Task liest die drei Felder je Block aus `SystemSettings`; eine Änderung gleitet über **300 ms** auf den neuen Wert.
 - **Blende**: `audioPlay` blendet über `fadeInMs` ein, `audioStop` über `fadeOutMs` aus — **mindestens 10 ms**, damit

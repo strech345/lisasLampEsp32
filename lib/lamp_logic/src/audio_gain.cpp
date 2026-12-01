@@ -3,7 +3,8 @@
 // round(32767 · 10^(dB/20)) bzw. min(32767, round(32767 · sqrt(W / P_max))).
 #include "audio_gain.h"
 
-static const int16_t VOLUME_Q15[8] = {1304, 2067, 3277, 5193, 8231, 13045, 20675, 32767}; // −28 … 0 dB
+// −56 … 0 dB in 8-dB-Schritten (vorher −28 … 0 in 4 dB: die leiseste Stufe war dem Benutzer zu laut, 01.12.2026)
+static const int16_t VOLUME_Q15[8] = {52, 130, 328, 823, 2067, 5193, 13045, 32767};
 
 // [ohm4][power]: Zeile 0 = 8 Ω (P_max 1,6 W), Zeile 1 = 4 Ω (P_max 3,0 W)
 static const int16_t LIMIT_Q15[2][8] = {

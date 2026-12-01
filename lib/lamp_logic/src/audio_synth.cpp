@@ -318,8 +318,12 @@ static int32_t stormSample(SynthState& s) {
 }
 
 // Handpan: Lautstärke eines Tons höchstens; Anteile Grundton, Oktave, Duodezime
-static const int32_t PAN_AMP_MAX = 10000;
-static const uint16_t PAN_ATTACK = AUDIO_SAMPLE_RATE * 6 / 1000; // weicher Einsatz 6 ms (Finger, kein Schlegel)
+static const int32_t PAN_AMP_MAX = 8500;
+// Weicher Einsatz 15 ms: die harte Spitze am Tonanfang brachte die (eingerissene) Membran zum Scheppern
+static const uint16_t PAN_ATTACK = AUDIO_SAMPLE_RATE * 15 / 1000;
+// Hochpass ≈ 200 Hz (erster Ordnung, a = exp(−2π · 200 / 24000) als Q15): tiefe Töne bewegen die Membran am weitesten
+// und lassen kleine Lautsprecher klirren; hörbar bleibt die Tonhöhe über Oktave und Duodezime
+static const int32_t PAN_HP_A = 31097;
 
 // Schlägt einen Ton an (Stärke Q31): die am leisesten nachklingende Stimme wird überschrieben
 static void strikePan(SynthHandpan& p, uint8_t note, int32_t strength) {
@@ -400,7 +404,10 @@ static int32_t handpanSample(SynthState& s) {
         const int32_t mix = ((fund * v.amp[0]) >> 15) + ((oct * v.amp[1]) >> 15) + ((twelfth * v.amp[2]) >> 15);
         sum += (mix * att) >> 15;
     }
-    return sum;
+    // Hochpass: y = a · (y_alt + x − x_alt)
+    p.hpOut = (int32_t)(((int64_t)PAN_HP_A * (p.hpOut + sum - p.hpIn)) >> 15);
+    p.hpIn = sum;
+    return p.hpOut;
 }
 
 // --- Wind in Blättern (SOUND_WIND) ---

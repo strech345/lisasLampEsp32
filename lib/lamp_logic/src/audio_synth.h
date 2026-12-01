@@ -58,6 +58,8 @@ struct SynthHandpan {
     uint8_t left;    // Töne, die in der laufenden Phrase noch kommen (0 = Pause)
     uint8_t note;    // aktueller Ton (Index in die Tonleiter)
     uint8_t tick;    // zählt Proben; alle 8 werden die Hüllkurven fortgeschrieben
+    int32_t hpIn;    // Hochpass (Schutz kleiner Lautsprecher): letzter Eingang …
+    int32_t hpOut;   // … und letzter Ausgang
 };
 
 // Wind in einem Baum (SOUND_WIND): Böen und raschelnde Blätter

@@ -8,7 +8,7 @@
 
 #define GAIN_FULL_Q15 32767 // Verstärkung 1,0
 
-// Lautstärke-Stufe 0–7 → Q15: −28, −24, … −4, 0 dB (4 dB je Stufe). Größere Stufen werden auf 7 begrenzt.
+// Lautstärke-Stufe 0–7 → Q15: −56, −48, … −8, 0 dB (8 dB je Stufe). Größere Stufen werden auf 7 begrenzt.
 int32_t volumeQ15(uint8_t volume);
 
 // Obergrenze aus Lautsprecher und Belastbarkeit (speakerPower 0–7 = 0,25 · 0,5 · 0,75 · 1 · 1,5 · 2 · 2,5 · 3 W):
