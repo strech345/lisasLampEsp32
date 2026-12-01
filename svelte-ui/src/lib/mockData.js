@@ -176,6 +176,8 @@ export const mockFetch = (url, options) => {
           ], tempC: r(38, 44), resetReason: "poweron",
           rtcSrc: "xtal", rtcNomHz: 32768, rtcHz: r(32767.8, 32768.4),
           lastCrash: "task_wdt: task async_tcp pc 0x40384f58 ra 0x40384f48 cause 0",
+          audioSound: 3,
+          audioUnderruns: 0,
           clock: { now: Math.floor(Date.now() / 1000), ntpAt: Math.floor(Date.now() / 1000) - 1260, rdsAt: 0,
             tsfAt: Math.floor(Date.now() / 1000) - 7400, lastSyncOk: true, staActive: false, nextSyncInMs: 17880000,
             ref: "ntp", refAt: Math.floor(Date.now() / 1000) - 1260, refGen: 0, errMs: 75, rdsNextInS: -2 },

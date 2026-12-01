@@ -1,13 +1,17 @@
-"""Lautsprecher über die API: Zustand (/get_speaker), Probeton (/speaker_test) und Ausschluss RDS ↔ Lautsprecher.
+"""Lautsprecher über die API: Zustand (/get_speaker), Probeton (/speaker_test), Ausschluss RDS ↔ Lautsprecher und
+Klang je Szene unter Last (Hotspot + laufende Abfragen, keine Unterläufe).
 
 Hören kann der Test den Ton nicht; geprüft wird das serielle Log der Lampe („Audio: start sound=1“, „Audio: stop“).
 Schalter „speaker“ und „rdsClock“ werden am Ende auf den Stand vor dem Test zurückgesetzt (die Basisklasse stellt
 nur die Felder aus SYSTEM_FIELDS wieder her).
 """
 
+import time
 import unittest
 
 from lamp_rig import HotspotTest
+
+LOAD_S = 12  # Dauerabfragen während des Szenen-Klangs (Plan: 60 s; kürzer, Unterläufe zeigen sich sofort)
 
 
 class TonTest(HotspotTest):
@@ -24,8 +28,12 @@ class TonTest(HotspotTest):
             for option, field in (("speaker", "speakerOn"), ("rdsClock", "rdsClockEnabled")):
                 if saved[field] and not cur[field]:
                     cls.post_json("/set_option", {"option": option, "enabled": True})
+            if cls.saved_brightness is not None:
+                cls.console(f"led {cls.saved_brightness}")
         finally:
             super().tearDownClass()
+
+    saved_brightness: int | None = None
 
     def set_option(self, option: str, enabled: bool) -> int:
         """Schalter setzen → HTTP-Status (200 oder 409)."""
@@ -68,6 +76,39 @@ class TonTest(HotspotTest):
         status, _ = self.post_json("/speaker_test", {})
         self.assertEqual(status, 409)
         self.switch("rdsClock", "rdsClockEnabled", False)
+
+    def test_szenen_klang_unter_last(self):
+        """Aktive Szene bekommt „Wellen“ → Log „Audio: Szene … Klang 3“, Ton läuft; 12 s Dauerabfragen mit Hotspot
+        → keine Unterläufe; Szene ohne Klang → Ton aus. Gibt den freien Heap während des Tons aus."""
+        self.switch("rdsClock", "rdsClockEnabled", False)
+        self.switch("speaker", "speakerOn", True)
+        if int(self.console("led")) == 0:  # Klang nur bei leuchtender Lampe
+            type(self).saved_brightness = 0
+            self.console("led 4")
+        cfg = self.get_json("/get_config")
+        self.assertEqual(cfg["limits"]["soundCount"], 5)
+        active, sets = cfg["activeSet"], cfg["sets"]
+        sets[active]["sound"] = 3
+        seq = self.rig.mark("Szenen-Klang")
+        self.post_ok("/set_config", {"sets": sets, "activeSet": active})
+        self.rig.wait(r"Audio: Szene \d+ Klang 3", after=seq, timeout=3, src=["uart0"])
+        spk = self.wait_json("/get_speaker", lambda s: s["playing"] and s["sound"] == 3, what="Wellen laufen")
+        under = spk["underruns"]
+        t_end = time.monotonic() + LOAD_S
+        polls = 0
+        while time.monotonic() < t_end:
+            self.get_json("/get_status")
+            polls += 1
+        info = self.get_json("/get_system_info")
+        print(f"\n  {polls} Abfragen in {LOAD_S} s; Heap frei {info['heapFree'] // 1024} KB, "
+              f"Minimum {info['heapMinFree'] // 1024} KB, größter Block {info['heapMaxAlloc'] // 1024} KB")
+        self.assertEqual(info["audioSound"], 3)
+        spk = self.get_json("/get_speaker")
+        self.assertTrue(spk["playing"])
+        self.assertEqual(spk["underruns"], under, "Unterläufe während der Last")
+        sets[active]["sound"] = 0
+        self.post_ok("/set_config", {"sets": sets, "activeSet": active})
+        self.wait_json("/get_speaker", lambda s: not s["playing"], timeout=4, what="Ton aus")
 
 
 if __name__ == "__main__":

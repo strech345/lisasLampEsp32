@@ -307,6 +307,8 @@ export default {
   "set.sysmon.grpClock": "Clock",
   "set.sysmon.grpWifi": "Wi-Fi",
   "set.sysmon.grpMemory": "Memory",
+  "set.sysmon.audio": "Sound",
+  "set.sysmon.audioUnderruns": "{n} underruns",
   "set.sysmon.grpSystem": "System",
   "set.sysmon.systemTime": "System time",
   "set.sysmon.ref": "Time from",

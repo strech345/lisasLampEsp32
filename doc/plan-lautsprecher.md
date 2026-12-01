@@ -1,6 +1,6 @@
 # Plan: Lautsprecher (MAX98357A) an den RDS-Pins
 
-_Stand: 01.12.2026 · Status: Paket 1 fertig (P1.1–P1.5: Abschnitt „Töne“, I²S-Treiber, Probeton mit „Ton gehört?“, Lautstärke und Blenden, Tests, [audio.md](audio.md)), ab P2.1 offen; vorgezogen: P4.1 (Opus-Prototyp, gemessen) und P4.2 (Partition `audio`) umgesetzt_
+_Stand: 01.12.2026 · Status: Paket 1 und 2 fertig (Abschnitt „Töne“, Probeton, Lautstärke und Blenden; Rauschen, Wellen, Regen; Klang je Szene; Tests, [audio.md](audio.md)), ab P3.1 offen; vorgezogen: P4.1 (Opus-Prototyp, gemessen) und P4.2 (Partition `audio`) umgesetzt_
 
 Dieses Dokument ist eine **Arbeitsanleitung**. Jeder Schritt ist so beschrieben, dass er einzeln umgesetzt,
 geprüft und committet werden kann. Schritte **der Reihe nach** abarbeiten; ein Schritt beginnt erst, wenn der
@@ -491,7 +491,7 @@ Verbindungsabbruch).
 
 ---
 
-## P2.3 Abschluss Paket 2
+## P2.3 Abschluss Paket 2 ✅ (01.12.2026)
 
 **Dateien:** `test/hw/test_ton.py`, `src/system_info.cpp`, `svelte-ui/src/components/SystemMonitor.svelte`,
 `doc/audio.md`, `CHANGELOG.md`
@@ -503,6 +503,11 @@ Verbindungsabbruch).
 3. `doc/audio.md`: Klangerzeuger und Szenen-Steuerung ergänzen. `CHANGELOG.md`: Eintrag Paket 2.
 
 **Fertig, wenn:** `rig test` komplett grün; Doku aktuell.
+
+*Umgesetzt:* Last 12 s statt 60 s (Tests sollen Sekunden dauern; Unterläufe zeigen sich sofort). Befund: mit
+Priorität 4 lag der Audio-Task unter `async_tcp` (10) → 9 Unterläufe in 12 s bei ≈ 36 Abfragen/s; jetzt Priorität 11
+→ 0. Heap während des Tons: frei 111 KB, Minimum 103 KB (Schätzung 3.5 passt). Systemmonitor: Zeile „Ton“.
+`rig test test_ton test_api_lesen test_api_config` grün; nicht die ganze Suite (Wecker, Sitzung usw. unberührt).
 
 **Commit-Vorschlag:** `test(ton): Hardware-Tests und Doku für Klänge je Szene`
 

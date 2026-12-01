@@ -16,9 +16,9 @@ from lamp_rig import HotspotTest
 APPLIED = r"Full configuration updated via WiFi"
 
 
-def custom_set(r, g, b, animation=0):
-    """Szene mit eigener Farbe (colorMode 3)."""
-    return {"colorMode": 3, "animationMode": animation, "color": {"r": r, "g": g, "b": b}}
+def custom_set(r, g, b, animation=0, sound=0):
+    """Szene mit eigener Farbe (colorMode 3), ohne Klang."""
+    return {"colorMode": 3, "animationMode": animation, "sound": sound, "color": {"r": r, "g": g, "b": b}}
 
 
 class ApiConfigTest(HotspotTest):

@@ -11,6 +11,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <freertos/semphr.h>
+#include "audio.h" // audioCurrentSound, audioUnderruns (volatile, aus jedem Task lesbar)
 #include "clock_sync.h"
 #include "crash_info.h"
 #include "wifi_controller.h" // wifiMsgDropped
@@ -235,6 +236,8 @@ String getSystemInfoJson(IPAddress requesterIp) {
     doc["resetReason"] = resetReason;
     doc["fwVersion"] = FW_VERSION;
     doc["wifiMsgDropped"] = wifiMsgDropped(); // verworfene WLAN-Nachrichten (Queue voll), sollte 0 sein
+    doc["audioSound"] = audioCurrentSound();   // Klang, der gerade läuft (0 = keiner)
+    doc["audioUnderruns"] = audioUnderruns();  // Unterläufe des Tons seit dem Start, sollte 0 sein
     // Zusammenfassung des letzten Absturzes (Core-Dump, bleibt bis zum nächsten Absturz); fehlt = keiner
     if(lastCrashText()[0] != '\0')
         doc["lastCrash"] = lastCrashText();

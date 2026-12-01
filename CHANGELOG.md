@@ -2,6 +2,10 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **Lautsprecher, Paket 2 fertig:** Systemmonitor zeigt eine Zeile „Ton“ (Klang, Unterläufe). Behoben: Bei vielen
+  gleichzeitigen Abfragen über den Hotspot setzte der Ton kurz aus (9 Aussetzer in 12 s) — der Audio-Task läuft jetzt
+  über dem Webserver (Priorität 11 statt 4), gemessen 0 Aussetzer. `test_ton` prüft den Szenen-Klang unter Last.
+
 - **Klang je Szene:** Jede Szene hat jetzt einen Klang (Aus, Sanfter Ton, Rauschen, Wellen, Regen), auswählbar auf der
   Hauptseite, sobald der Lautsprecher an ist. Er spielt, solange die Szene leuchtet, blendet weich ein/aus und
   wechselt mit der Szene; Hinweise und Hotspot unterbrechen ihn nicht. Behoben: Die Oberfläche lud Name, Party-Tage

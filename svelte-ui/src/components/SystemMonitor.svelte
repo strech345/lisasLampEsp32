@@ -282,6 +282,13 @@
       <dt>{$t("set.sysmon.uptime")}</dt><dd>{fmtUptime(info.uptimeMs)}</dd>
       <dt>{$t("set.sysmon.version")}</dt><dd class="mono">{info.fwVersion || "?"} / {UI_VERSION}</dd>
       <dt>{$t("set.sysmon.reset")}</dt><dd>{reasonText(info.resetReason, $t)}</dd>
+      {#if info.audioSound !== undefined}
+        <!-- Ton: Klang, der gerade läuft, und Unterläufe seit dem Start (Aussetzer, sollten 0 sein) -->
+        <dt>{$t("set.sysmon.audio")}</dt>
+        <dd class={info.audioUnderruns > 0 ? "sm-bad" : ""}>
+          {$t("sound." + info.audioSound)} · {$t("set.sysmon.audioUnderruns", { n: info.audioUnderruns })}
+        </dd>
+      {/if}
       {#if info.wifiMsgDropped > 0}
         <!-- Verworfene WLAN-Nachrichten (Queue voll) — sollte nie vorkommen -->
         <dt>{$t("set.sysmon.wifiDropped")}</dt><dd>{info.wifiMsgDropped}</dd>

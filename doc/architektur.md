@@ -58,7 +58,7 @@ Diese Stellen laufen außerhalb von `loop()`:
 | WiFi-Event-Task | `WiFiEvent()` | nur Nachricht in eine Queue (`postMsg`) |
 | lwIP-Task | SNTP-Callback | nur Drift berechnen, Nachricht in die Queue |
 | WiFi-Task (Promiscuous) | Beacon-Callback (TSF) | nur in Puffer schreiben, Speicherbarriere vor dem Zähler |
-| `audio`-Task (Priorität 4, 3 KB Stack) | Klang rechnen, per I²S schreiben (`audio.cpp`) | bekommt Befehle über seine Queue (`audioPlay`/`audioStop`, aus jedem Task); liest sonst nur `volume`, `speaker4Ohm`, `speakerPower` (Bitfelder, je Block) — Aufbau: [audio.md](audio.md) |
+| `audio`-Task (Priorität 11 — über `async_tcp` (10), unter lwIP/WLAN; 3 KB Stack) | Klang rechnen, per I²S schreiben (`audio.cpp`) | bekommt Befehle über seine Queue (`audioPlay`/`audioStop`, aus jedem Task); liest sonst nur `volume`, `speaker4Ohm`, `speakerPower` (Bitfelder, je Block) — Aufbau: [audio.md](audio.md) |
 | I²S-Interrupt | Unterlauf (`on_send_q_ovf`) | nur zählen |
 
 **Auftragsablage (`web_commands.cpp`):** Schalter und Aktionen legt ein Handler mit

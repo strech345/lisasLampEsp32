@@ -28,7 +28,7 @@ loop() / Webhandler / Befehlszeile
    Queue (4 Befehle)
         │
         ▼
-audio-Task (Priorität 4, 3 KB Stack)
+audio-Task (Priorität 11: über dem Webserver, unter lwIP/WLAN; 3 KB Stack)
    ├─ wartet ohne Ton blockierend auf die Queue (kostet keine Rechenzeit)
    ├─ PLAY: I²S anlegen, DMA mit Stille vorfüllen, Takte starten
    ├─ je 10-ms-Block (240 Proben): Queue prüfen → Klang rechnen → Verstärkung anwenden → i2s_channel_write()
@@ -103,7 +103,8 @@ Verdrahtung. Ausschalten geht immer am Schalter.
 | RAM während eines Tons | ≈ 10,5 KB (DMA 8 × 240 Frames + Block-Puffer), danach wieder frei |
 | Stack des Audio-Tasks | 3072 Byte, davon 1272 frei (mit Blenden, 01.12.2026) |
 | Rechenzeit | ≈ +3 Prozentpunkte CPU |
-| Unterläufe | 0 in 60 s mit Hotspot; 0 bei allen Tests am 01.12.2026 |
+| Unterläufe | 0 in 60 s mit Hotspot; mit Wellen und ≈ 35 HTTP-Abfragen/s über den Hotspot: **9 in 12 s bei Priorität 4**, **0 bei Priorität 11** (`test_ton`, 01.12.2026) |
+| Heap während eines Tons (Wellen, Hotspot, Dauerabfragen) | frei 111 KB, Minimum 103 KB, größter Block 99 KB |
 | Deep Sleep | nicht, solange ein Ton läuft (`isAudioBusy()`); davor Pins LOW mit Hold |
 
 ## Befehle und Tests
@@ -111,4 +112,6 @@ Verdrahtung. Ausschalten geht immer am Schalter.
 - Befehlszeile (über den Test-Adapter): `audio`, `audio play 1`, `audio stop` (300 ms ausblenden) — siehe
   [testrig.md](testrig.md#befehlszeile-der-lampe-über-rx).
 - Hardware-Test `test_ton`: Felder von `/get_speaker`, Probeton im Log (Start, Ende nach ≤ 5 s), Ausschluss RDS ↔
-  Lautsprecher in beide Richtungen (409).
+  Lautsprecher in beide Richtungen (409), Klang je Szene unter Last (Wellen + 12 s Dauerabfragen über den Hotspot →
+  keine Unterläufe, Heap im Testausdruck).
+- Systemmonitor (Einstellungen → System): Zeile **Ton** mit laufendem Klang und Unterläufen seit dem Start.
