@@ -10,7 +10,10 @@
 #define SOUND_PINK_NOISE 2 // Rauschen (rosa)
 #define SOUND_WAVES 3      // Wellen
 #define SOUND_RAIN 4       // Regen
-#define SOUND_COUNT 5      // höchste vergebene Nummer + 1
+#define SOUND_STORM 5      // Gewitter (Regen + fernes Donnergrollen)
+#define SOUND_HANDPAN 6    // Handpan (ruhige Melodie in D-Kurd, mit den Fingern gespielt)
+#define SOUND_WIND 7       // Sturm unter einem Baum (Wind in Böen, raschelnde Blätter)
+#define SOUND_COUNT 8      // höchste vergebene Nummer + 1
 
 #define AUDIO_SAMPLE_RATE 24000 // Proben pro Sekunde, 16 bit, mono (L = R)
 

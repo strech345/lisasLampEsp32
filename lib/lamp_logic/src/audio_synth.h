@@ -8,20 +8,67 @@
 
 #define SYNTH_PINK_ROWS 8 // Zeilen des Rosa-Rauschens (Voss-McCartney)
 #define SYNTH_RAIN_DROPS 4 // höchstens so viele Tropfen gleichzeitig
+#define SYNTH_PAN_VOICES 6 // Handpan: so viele Töne klingen höchstens gleichzeitig nach
 
-// Eine Welle (SOUND_WAVES): schwillt über eine zufällige Periode von 7–13 s an und ab
+// Eine Welle (SOUND_WAVES): schwillt gleichmäßig an und ab; Periode und Stärke variieren je Welle leicht
 struct SynthWave {
-    uint32_t phase;  // Phase der Hüllkurve (32 Bit = eine Periode)
-    uint32_t inc;    // Phasenschritt je Probe (je Periode neu ausgewürfelt)
-    int32_t brown;   // braunes Grundrauschen
-    int32_t low;     // Tiefpass über dem Grundrauschen (dumpf im Tal, hell am Kamm)
-    int32_t sprayLp; // Tiefpass des Gischt-Rauschens (Gischt = Rauschen minus Tiefpass)
+    uint32_t phase;    // Phase der Hüllkurve (32 Bit = eine Periode), läuft ohne Sprung weiter
+    uint32_t inc;      // Phasenschritt je Probe (je Periode leicht neu ausgewürfelt)
+    uint32_t baseSamples; // mittlere Periode in Proben (die Welle schwankt ±10 % darum)
+    int32_t amp;       // Stärke dieser Welle (Q15), je Periode neu
+    int32_t brown;     // braunes Grundrauschen
+    int32_t low;       // Tiefpass über dem Grundrauschen (dumpf im Tal, heller am Kamm)
+    int32_t low2;      // zweiter Tiefpass (weicher)
+    int32_t sprayLp;   // Tiefpass des Gischt-Rauschens (Gischt = Rauschen minus Tiefpass)
 };
 
-// Ein Regentropfen (SOUND_RAIN): kurzer, gefilterter Rauschstoß
+// Ein Regentropfen (SOUND_RAIN, SOUND_STORM): kurzer, gefilterter Rauschstoß
 struct SynthDrop {
     int32_t env; // Hüllkurve Q15, 0 = frei
     int32_t lp;  // Tiefpass des Tropfens
+};
+
+// Fernes Donnergrollen (SOUND_STORM): schwillt an, klingt langsam ab, dann Pause bis zum nächsten
+struct SynthThunder {
+    uint32_t wait;    // Proben bis zum nächsten Donner (0 = Donner läuft)
+    int64_t env;      // Hüllkurve Q31
+    int64_t target;   // Spitze dieses Donners (Q31)
+    int64_t attack;   // Zuwachs je Probe beim Anschwellen (0 = klingt ab)
+    int32_t decayQ31; // Abklingfaktor je Probe (Q31)
+    int32_t brown;    // braunes Rauschen (Quelle des Grollens)
+    int32_t lp1, lp2; // zwei Tiefpässe (dumpf, fern)
+    int32_t roll;     // langsame Schwankung der Lautstärke (Rollen)
+};
+
+// Ein angeschlagener Handpan-Ton: Grundton, Oktave (zwei leicht verstimmte Schwingungen → Schweben) und
+// Duodezime (3 × Grundton); jeder Teilton klingt unterschiedlich lange nach
+struct SynthPanVoice {
+    uint32_t phase[4]; // Grundton, Oktave A, Oktave B, Duodezime
+    uint32_t inc[4];
+    int32_t env[3];    // Hüllkurve je Teilton (Q31), 0 = still
+    int32_t amp[3];    // daraus abgeleitete Lautstärke (Q15), alle 8 Proben neu
+    uint16_t attack;   // Proben seit dem Anschlag (weicher Einsatz)
+};
+
+// Handpan: spielt ruhige Phrasen; höchstens SYNTH_PAN_VOICES Töne klingen gleichzeitig nach
+struct SynthHandpan {
+    SynthPanVoice voices[SYNTH_PAN_VOICES];
+    uint32_t wait;   // Proben bis zum nächsten Ton (bzw. bis zum Ende der Pause)
+    uint32_t beat;   // Proben je Schlag (Tempo 60–72 je Minute, je Start)
+    uint8_t left;    // Töne, die in der laufenden Phrase noch kommen (0 = Pause)
+    uint8_t note;    // aktueller Ton (Index in die Tonleiter)
+    uint8_t tick;    // zählt Proben; alle 8 werden die Hüllkurven fortgeschrieben
+};
+
+// Wind in einem Baum (SOUND_WIND): Böen und raschelnde Blätter
+struct SynthWind {
+    int32_t gust;       // aktuelle Böenstärke (Q15, geglättet)
+    int32_t gustTarget; // Ziel der laufenden Böe
+    uint32_t gustWait;  // Proben bis zum nächsten Böen-Ziel
+    int32_t bodyLp, bodyLp2; // Tiefpässe des Windrauschens
+    int32_t leafLp;     // Tiefpass für den Hochpass der Blätter
+    int32_t leafSoft;   // Tiefpass über den Blättern (weich)
+    int32_t flutter;    // schnelles Flattern der Blätter (Tiefpass über Rauschen)
 };
 
 // Zustand eines laufenden Klangs. Felder nur, wenn ein Klang sie braucht.
@@ -40,9 +87,16 @@ struct SynthState {
     uint32_t pinkCount;   // Probenzähler; die Zeile ctz(Zähler) wird neu ausgewürfelt
     // Wellen
     SynthWave waves[2];
-    // Regen
+    // Regen (auch im Gewitter)
     int32_t rainLp;       // Tiefpass über dem Rosa-Rauschen
+    int32_t rainLp2;      // zweiter Tiefpass (weicher)
     SynthDrop drops[SYNTH_RAIN_DROPS];
+    // Gewitter
+    SynthThunder thunder;
+    // Handpan
+    SynthHandpan pan;
+    // Wind in Blättern
+    SynthWind wind;
 };
 
 // Setzt den Zustand für einen Klang auf Anfang (füllt beim ersten Aufruf die Sinustabelle)

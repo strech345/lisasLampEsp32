@@ -709,12 +709,13 @@ static void synth_same_seed_same_output() {
     CHECK(std::memcmp(a, b, sizeof(a)) == 0);
 }
 
-// Rauschen, Wellen, Regen: 30 s in 10-ms-Blöcken → kaum begrenzte Proben (< 0,1 %), Pegel im hörbaren Bereich
-// (RMS 500–12000); Wellen schwanken deutlich (leisestes zu lautestem Sekunden-RMS mindestens 1 : 2)
+// Rauschen, Wellen, Regen, Gewitter, Handpan, Wind: 30 s in 10-ms-Blöcken → kaum begrenzte Proben (< 0,1 %), Pegel im
+// hörbaren Bereich (RMS 500–12000). Wellen: hörbarer Puls (lautestes Sekunden-RMS mindestens 1,5 × leisestes), aber
+// nie still (leisestes mindestens ein Viertel des lautesten).
 static void synth_noise_levels() {
     static int16_t buf[30 * AUDIO_SAMPLE_RATE];
     const int n = 30 * AUDIO_SAMPLE_RATE;
-    const uint8_t sounds[] = {SOUND_PINK_NOISE, SOUND_WAVES, SOUND_RAIN};
+    const uint8_t sounds[] = {SOUND_PINK_NOISE, SOUND_WAVES, SOUND_RAIN, SOUND_STORM, SOUND_HANDPAN, SOUND_WIND};
     for(uint8_t sound : sounds) {
         SynthState st;
         synthInit(st, sound, 12345);
@@ -737,15 +738,17 @@ static void synth_noise_levels() {
         const double rms = std::sqrt(sum / n);
         CHECK(clipped < n / 1000);
         CHECK(rms > 500 && rms < 12000);
-        if(sound == SOUND_WAVES)
-            CHECK(secMax > 2 * secMin);
+        if(sound == SOUND_WAVES) {
+            CHECK(secMax > 1.5 * secMin);
+            CHECK(secMin > secMax / 4);
+        }
     }
 }
 
 // Rauschklänge: gleicher Startwert → gleiche Ausgabe, anderer Startwert → andere
 static void synth_noise_same_seed() {
     static int16_t a[AUDIO_SAMPLE_RATE], b[AUDIO_SAMPLE_RATE], c[AUDIO_SAMPLE_RATE];
-    const uint8_t sounds[] = {SOUND_PINK_NOISE, SOUND_WAVES, SOUND_RAIN};
+    const uint8_t sounds[] = {SOUND_PINK_NOISE, SOUND_WAVES, SOUND_RAIN, SOUND_STORM, SOUND_HANDPAN, SOUND_WIND};
     for(uint8_t sound : sounds) {
         SynthState s1, s2, s3;
         synthInit(s1, sound, 7);
@@ -758,6 +761,33 @@ static void synth_noise_same_seed() {
         CHECK(std::memcmp(a, b, sizeof(a)) == 0);
         CHECK(std::memcmp(a, c, sizeof(a)) != 0);
     }
+}
+
+// Gewitter: in 2 min mindestens zwei Donner (Sekunden-RMS deutlich über dem Regen), aber nicht dauernd
+static void synth_storm_thunder() {
+    static int16_t buf[AUDIO_SAMPLE_RATE];
+    SynthState s;
+    synthInit(s, SOUND_STORM, 99);
+    double rms[120];
+    for(int sec = 0; sec < 120; sec++) {
+        for(int i = 0; i < AUDIO_SAMPLE_RATE; i += 240)
+            synthRender(s, buf + i, 240);
+        double q = 0;
+        for(int16_t v : buf)
+            q += (double)v * v;
+        rms[sec] = std::sqrt(q / AUDIO_SAMPLE_RATE);
+    }
+    double base = 1e9;
+    for(double r : rms)
+        base = r < base ? r : base; // Regen allein
+    int loud = 0, starts = 0;
+    for(int sec = 0; sec < 120; sec++) {
+        const bool l = rms[sec] > 1.3 * base;
+        loud += l;
+        starts += l && (sec == 0 || rms[sec - 1] <= 1.3 * base);
+    }
+    CHECK(starts >= 2);
+    CHECK(loud < 60);
 }
 
 // 30 s Wellen (aufwendigster Klang) rechnet der PC in unter 50 ms
@@ -881,6 +911,7 @@ int main() {
     RUN(synth_off_and_unknown_silent);
     RUN(synth_noise_levels);
     RUN(synth_noise_same_seed);
+    RUN(synth_storm_thunder);
     RUN(synth_waves_fast);
     RUN(gain_volume_table);
     RUN(gain_speaker_limit);

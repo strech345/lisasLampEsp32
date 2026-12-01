@@ -47,10 +47,16 @@ gleiche Ausgabe, im Audio-Task je Start `esp_random()`).
 |---:|---|---|
 | 1 | Sanfter Ton | C5 + Oktave (30 %), Anschlag alle 4 s, Abklingen mit 1 s Zeitkonstante |
 | 2 | Rauschen | rosa (Voss-McCartney, 8 Zeilen + weißer Anteil), ≈ −13 dBFS |
-| 3 | Wellen | zwei Wellen (Periode je 7–13 s, zufällig): braunes Rauschen durch einen Tiefpass, der am Kamm heller wird (70 → 700 Hz), plus Gischt (Hochpass · Hüllkurve⁴) |
-| 4 | Regen | gedämpftes rosa Rauschen (60 %) plus ≈ 25 Tropfen je Sekunde (kurze gefilterte Rauschstöße, ≈ 8 ms, höchstens 4 gleichzeitig) |
+| 3 | Wellen | gleichmäßiger Puls wie Brandung: Hauptwelle ≈ 10 s (±10 %, je Welle 75–100 % stark) plus schwächere Nebenwelle ≈ 14 s; braunes Rauschen durch zwei Tiefpässe, die am Kamm heller werden (175 → 850 Hz); im Tal nie unter 40 % (nie still); etwas Gischt nur am Kamm |
+| 4 | Regen | gedämpftes rosa Rauschen (zwei Tiefpässe ≈ 600 Hz) plus ≈ 15 weiche Tropfen je Sekunde (30–100 % stark, ≈ 4 ms, höchstens 4 gleichzeitig) |
+| 5 | Gewitter | Regen plus fernes Donnergrollen alle 25–70 s (erstes nach 6–16 s): tiefes, rollendes Rauschen (≈ 140 Hz), schwillt 0,6–1,8 s an, klingt 2,5–5 s ab, kein Knall |
+| 6 | Handpan | ruhige Melodie in D-Kurd (D3 · A3 B♭3 C4 D4 E4 F4 G4 A4), 60–72 Schläge/min, Phrasen aus 4–8 Tönen meist schrittweise, 2–4 Schläge Pause, manchmal Zweiklang oder Ding; Ton = Grundton + Oktave (0,5 Hz verstimmt gedoppelt → Schweben) + Duodezime, Nachklang 2,8 / 1,8 / 0,9 s; Grundton unter ≈ 400 Hz zurückgenommen (kleine Lautsprecher klirren bei tiefen reinen Tönen), jedes Mal anders (Zufall) |
+| 7 | Wind im Baum | Böen alle 2–7 s (20–100 %, sanft angesteuert): Rosa-Rauschen, in der Böe heller und lauter (nie unter 30 %), dazu raschelnde Blätter (Hochpass-Rauschen mit schnellem Flattern, Stärke ≈ Böe²) |
 
-Rechenzeit auf dem Gerät je 10-ms-Block: höchstens 0,64 ms (Regen), Grenze 2 ms. Der Task loggt einmal pro Minute
+Sinus aus einer Tabelle mit 2048 Werten (256 erzeugten bei klaren Tönen hörbare Nebentöne). Tiefpässe und Hüllkurven
+im Tonpfad in 32 Bit (64-Bit-Produkte rechnet der ESP32-C3 in Software); Hüllkurven der Handpan alle 8 Proben.
+Rechenzeit auf dem Gerät je 10-ms-Block (01.12.2026): Wellen 0,61 ms, Gewitter 0,82 ms, Wind 0,72 ms, Regen 0,73 ms,
+Handpan 1,1–1,3 ms; Grenze 2 ms. Der Task loggt einmal pro Minute
 `Audio: Block max … us in 60 s, Unterlaeufe …`.
 
 ## Klang je Szene

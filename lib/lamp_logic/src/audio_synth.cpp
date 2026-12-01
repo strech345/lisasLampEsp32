@@ -3,8 +3,12 @@
 #include "audio_synth.h"
 #include <math.h>
 
-// Eine Sinusschwingung in 256 Schritten, Q15 (Amplitude 32767)
-static int16_t SINE[256];
+// Eine Sinusschwingung in 2048 Schritten, Q15 (Amplitude 32767). 256 Schritte erzeugten bei klaren hohen Tönen
+// (Handpan) hörbare Nebentöne (≈ −48 dB); 2048 → ≈ −66 dB bei gleicher Rechenzeit, 4 KB RAM.
+#define SINE_BITS 11
+#define SINE_SIZE (1 << SINE_BITS)
+#define SINE_AT(phase) SINE[(phase) >> (32 - SINE_BITS)] // Tabellenwert zur 32-Bit-Phase
+static int16_t SINE[SINE_SIZE];
 static bool s_sineReady = false;
 
 // --- Sanfter Ton (SOUND_CHIME) ---
@@ -18,6 +22,16 @@ static const int32_t ENV_FULL = 0x7FFFFFFF;                // Hüllkurve voll (Q
 // Abklingfaktor je Probe als Q31: exp(−1 / (1 s · 24000)). Q15 reicht dafür nicht (der Faktor läge so nah an 1,
 // dass er auf 32767/32768 rundet und der Ton nach ≈ 75 ms verklänge) — daher Q31 mit 64-Bit-Produkt.
 static const int32_t CHIME_DECAY_Q31 = 2147394171;
+
+// --- Handpan (SOUND_HANDPAN) ---
+// Tonleiter D-Kurd: Ding D3, dann A3 B♭3 C4 D4 E4 F4 G4 A4. Teiltöne wie bei einer gestimmten Handpan: Grundton,
+// Oktave (0,5 Hz verstimmt gedoppelt → leichtes Schweben) und Duodezime; Anteile je Ton in s_panWeight.
+#define PAN_NOTES 9
+static const double PAN_SCALE_HZ[PAN_NOTES] = {146.83, 220.00, 233.08, 261.63, 293.66, 329.63, 349.23, 392.00, 440.00};
+static const double PAN_TAU_S[3] = {2.8, 1.8, 0.9}; // Nachklang Grundton, Oktave, Duodezime
+static uint32_t s_panInc[PAN_NOTES][4];             // Phasenschritte je Ton, einmal berechnet
+static int32_t s_panWeight[PAN_NOTES][3];           // Anteile Grundton/Oktave/Duodezime je Ton (Q15), einmal berechnet
+static int32_t s_panDecay8[3];                      // Abklingfaktor je 8 Proben (Q31)
 
 // Phasenschritt für eine Frequenz: eine Schwingung = 2^32
 static uint32_t phaseInc(double f) {
@@ -46,9 +60,11 @@ static int32_t whiteFull(SynthState& s) {
     return (int32_t)(nextRandom(s) >> 16) - 32768;
 }
 
-// Tiefpass erster Ordnung: y nähert sich x mit Faktor a (Q15, größer = heller)
+// Tiefpass erster Ordnung: y nähert sich x mit Faktor a (Q15, größer = heller).
+// In 32 Bit (der ESP32-C3 rechnet 64-Bit-Produkte in Software, das kostete bei den Wellen ≈ 1,8 ms je Block):
+// alle Aufrufe haben a ≤ 16383 und |x|, |y| ≤ 65535 → |x − y| · a < 2^31.
 static int32_t lowpass(int32_t& y, int32_t x, int32_t a) {
-    y += (int32_t)(((int64_t)(x - y) * a) >> 15);
+    y += ((x - y) * a) >> 15;
     return y;
 }
 
@@ -62,16 +78,47 @@ static int trailingZeros(uint32_t x) {
     return n;
 }
 
-// Neue Periode einer Welle: 7–13 s
+// Zufallszahl im Bereich [lo, lo + span)
+static uint32_t randomRange(SynthState& s, uint32_t lo, uint32_t span) {
+    return lo + nextRandom(s) % span;
+}
+
+// Neue Periode einer Welle: mittlere Länge ±10 %, Stärke 75–100 % — die Phase läuft ohne Sprung weiter
 static void newWavePeriod(SynthState& s, SynthWave& w) {
-    const uint32_t samples = 7u * AUDIO_SAMPLE_RATE + nextRandom(s) % (6u * AUDIO_SAMPLE_RATE);
-    w.inc = 0xFFFFFFFFu / samples;
+    const uint32_t spread = w.baseSamples / 5; // ±10 %
+    w.inc = 0xFFFFFFFFu / randomRange(s, w.baseSamples - spread / 2, spread);
+    w.amp = (int32_t)randomRange(s, 24576, 8192);
+}
+
+// Nächster Donner nach lo … lo + span Sekunden: Spitze 45–100 %, Anschwellen 0,6–1,8 s, Abklingen 2,5–5 s
+static void scheduleThunder(SynthState& s, uint32_t loSec, uint32_t spanSec) {
+    SynthThunder& t = s.thunder;
+    t.wait = randomRange(s, loSec * AUDIO_SAMPLE_RATE, spanSec * AUDIO_SAMPLE_RATE);
+    t.target = (int64_t)randomRange(s, 966367641u, 1181116006u); // 0,45 … 1,0 · 2^31
+    t.attack = t.target / (int64_t)randomRange(s, AUDIO_SAMPLE_RATE * 6 / 10, AUDIO_SAMPLE_RATE * 12 / 10);
 }
 
 void synthInit(SynthState& s, uint8_t sound, uint32_t seed) {
     if(!s_sineReady) {
-        for(int i = 0; i < 256; i++)
-            SINE[i] = (int16_t)lround(32767.0 * sin(2.0 * M_PI * i / 256.0));
+        for(int i = 0; i < SINE_SIZE; i++)
+            SINE[i] = (int16_t)lround(32767.0 * sin(2.0 * M_PI * i / SINE_SIZE));
+        for(int n = 0; n < PAN_NOTES; n++) {
+            const double f = PAN_SCALE_HZ[n];
+            s_panInc[n][0] = phaseInc(f);
+            s_panInc[n][1] = phaseInc(2.0 * f);
+            s_panInc[n][2] = phaseInc(2.0 * f + 0.5);
+            s_panInc[n][3] = phaseInc(3.0 * f);
+            // Kleine Lautsprecher klirren bei tiefen reinen Tönen (gehört: D3–C4 verzerrt, C5 sauber). Deshalb den
+            // Grundton unter ≈ 400 Hz zurücknehmen (Ding 147 Hz → 15 %) und die Oktave dafür betonen — das Ohr
+            // ergänzt den Grundton aus Oktave und Duodezime (Residualton), die Tonhöhe bleibt.
+            double fund = (f - 110.0) / 280.0;
+            fund = fund < 0.15 ? 0.15 : (fund > 1.0 ? 1.0 : fund);
+            s_panWeight[n][0] = (int32_t)(32767.0 * fund);
+            s_panWeight[n][1] = (int32_t)(32767.0 * (0.6 + 0.35 * (1.0 - fund)));
+            s_panWeight[n][2] = (int32_t)(32767.0 * 0.18);
+        }
+        for(int k = 0; k < 3; k++)
+            s_panDecay8[k] = (int32_t)(2147483647.0 * exp(-8.0 / (PAN_TAU_S[k] * AUDIO_SAMPLE_RATE)));
         s_sineReady = true;
     }
     s = SynthState{};
@@ -82,10 +129,25 @@ void synthInit(SynthState& s, uint8_t sound, uint32_t seed) {
         s.inc2 = phaseInc(CHIME_F2);
         s.env = ENV_FULL;
     } else if(sound == SOUND_WAVES) {
-        // zwei Wellen mit eigener Periode, B versetzt, damit sie nicht gleichzeitig anschwellen
+        // Hauptwelle ≈ 10 s, dazu eine schwächere Nebenwelle ≈ 14 s für Abwechslung (beide ±10 %)
+        s.waves[0].baseSamples = 10u * AUDIO_SAMPLE_RATE;
+        s.waves[1].baseSamples = 14u * AUDIO_SAMPLE_RATE;
         for(SynthWave& w : s.waves)
             newWavePeriod(s, w);
-        s.waves[1].phase = 0x80000000u;
+        s.waves[0].phase = 0x40000000u; // Start im Anschwellen, nicht im Tal
+        s.waves[1].phase = 0xA0000000u;
+    } else if(sound == SOUND_STORM) {
+        // Abklingen 2,5 … 5 s je Donner: einmal hier mit Gleitkomma (nur beim Start, nicht im Tonpfad)
+        const double tau = 2.5 + 2.5 * (nextRandom(s) % 1000) / 1000.0;
+        s.thunder.decayQ31 = (int32_t)(2147483647.0 * exp(-1.0 / (tau * AUDIO_SAMPLE_RATE)));
+        scheduleThunder(s, 6, 10); // erster Donner nach 6–16 s, damit man ihn bald hört
+    } else if(sound == SOUND_HANDPAN) {
+        s.pan.beat = AUDIO_SAMPLE_RATE * 60 / randomRange(s, 60, 13); // 60–72 Schläge je Minute
+        s.pan.wait = AUDIO_SAMPLE_RATE / 2;                           // erster Ton nach 0,5 s
+        s.pan.note = (uint8_t)randomRange(s, 3, 3);
+    } else if(sound == SOUND_WIND) {
+        s.wind.gust = 9830; // Start mit leichtem Wind (0,3)
+        s.wind.gustTarget = 9830;
     }
 }
 
@@ -104,8 +166,8 @@ static int16_t chimeSample(SynthState& s) {
         s.sampleCount = 0;
         s.env = ENV_FULL;
     }
-    const int32_t sin1 = SINE[s.phase1 >> 24]; // Tabellenindex = oberste 8 Bit der Phase
-    const int32_t sin2 = SINE[s.phase2 >> 24];
+    const int32_t sin1 = SINE_AT(s.phase1); // Tabellenindex = oberste Bits der Phase
+    const int32_t sin2 = SINE_AT(s.phase2);
     s.phase1 += s.inc1;
     s.phase2 += s.inc2;
     const int32_t mix = (sin1 * CHIME_A1 + sin2 * CHIME_A2) >> 15; // ±30000
@@ -133,21 +195,33 @@ static int32_t pinkValue(SynthState& s) {
 }
 
 // --- Wellen (SOUND_WAVES) ---
-static const int32_t WAVE_LP_LOW = 600;    // Tiefpass im Tal (dumpf, ≈ 70 Hz)
-static const int32_t WAVE_LP_HIGH = 6000;  // Tiefpass am Kamm (hell, ≈ 700 Hz)
-static const int32_t WAVE_SPRAY = 4915;    // Anteil Gischt (0,15 · Q15)
-static const int32_t WAVE_GAIN = 3;        // Verstärkung der Summe (Pegel siehe Test synth_noise_levels)
+// Gleichmäßiger Puls wie Brandung: Die Hüllkurve (1 − cos)/2 hebt nur an, die Lautstärke fällt im Tal nie unter
+// 40 % (immer leises Rauschen), am Kamm wird das Rauschen heller und etwas Gischt kommt dazu.
+static const int32_t WAVE_FLOOR = 13107;   // Lautstärke im Tal (0,4 · Q15)
+static const int32_t WAVE_LP_LOW = 1500;   // Tiefpass im Tal (≈ 175 Hz, dumpf, auf kleinen Lautsprechern hörbar)
+static const int32_t WAVE_LP_HIGH = 7000;  // Tiefpass am Kamm (≈ 850 Hz)
+static const int32_t WAVE_SPRAY = 2621;    // Anteil Gischt (0,08 · Q15, sanft)
+static const int32_t WAVE_MAIN = 24576;    // Anteil Hauptwelle (0,75)
+static const int32_t WAVE_SIDE = 11469;    // Anteil Nebenwelle (0,35)
+static const int32_t WAVE_GAIN_X4 = 11;    // Verstärkung der Summe 11/4 (Pegel siehe Test synth_noise_levels)
 
-// Eine Probe einer Welle: braunes Rauschen, dessen Tiefpass mit der Hüllkurve heller wird, plus Gischt am Kamm
+// Sinustabelle mit linearer Zwischenrechnung (glatte Hüllkurve auch bei 10 s Periode)
+static int32_t sineSmooth(uint32_t phase) {
+    const uint32_t i = phase >> (32 - SINE_BITS);
+    const int32_t a = SINE[i];
+    const int32_t b = SINE[(i + 1) & (SINE_SIZE - 1)];
+    const int32_t frac = (int32_t)((phase >> (16 - SINE_BITS)) & 0xFFFF); // nächste 16 Bit der Phase
+    return a + (((b - a) * frac) >> 16); // |b − a| ≤ 101 → passt in 32 Bit
+}
+
+// Eine Probe einer Welle: braunes Rauschen, das mit der Hüllkurve lauter und heller wird, plus etwas Gischt
 static int32_t waveSample(SynthState& s, SynthWave& w) {
     const uint32_t before = w.phase;
     w.phase += w.inc;
-    if(w.phase < before) // Periode zu Ende: neue Länge auswürfeln
+    if(w.phase < before) // Periode zu Ende: nächste Welle leicht anders (Phase läuft ohne Sprung weiter)
         newWavePeriod(s, w);
-    // Hüllkurve (1 − cos)/2 aus der Sinustabelle (cos = Sinus um eine Viertelperiode versetzt), dann quadriert
-    const int32_t cosv = SINE[(uint8_t)((w.phase >> 24) + 64)];
-    int32_t env = (32767 - cosv) >> 1;
-    env = (env * env) >> 15;
+    // Hüllkurve (1 − cos)/2 · Stärke dieser Welle; cos = Sinus um eine Viertelperiode versetzt
+    const int32_t env = (((32767 - sineSmooth(w.phase + 0x40000000u)) >> 1) * w.amp) >> 15;
     // braunes Grundrauschen
     w.brown += whiteFull(s) >> 5;
     w.brown -= w.brown >> 7;
@@ -156,32 +230,35 @@ static int32_t waveSample(SynthState& s, SynthWave& w) {
     if(w.brown < -32767)
         w.brown = -32767;
     const int32_t a = WAVE_LP_LOW + (((WAVE_LP_HIGH - WAVE_LP_LOW) * env) >> 15);
-    const int32_t low = lowpass(w.low, w.brown, a);
-    // Gischt: weißes Rauschen minus Tiefpass (= Hochpass) · env⁴ · 0,15
+    const int32_t low = lowpass(w.low2, lowpass(w.low, w.brown, a), a);
+    // Gischt: weißes Rauschen minus Tiefpass (= Hochpass) · env³ · 0,08 — nur nahe am Kamm
     const int32_t noise = whiteFull(s);
     const int32_t high = noise - lowpass(w.sprayLp, noise, a);
-    const int32_t env4 = (env * env) >> 15;
-    const int32_t spray = (int32_t)(((int64_t)high * env4 >> 15) * WAVE_SPRAY >> 15);
-    // tief · (0,25 + 0,75 · env) + Gischt
-    const int32_t body = (int32_t)(((int64_t)low * (8192 + ((24576 * env) >> 15))) >> 15);
+    const int32_t env3 = (((env * env) >> 15) * env) >> 15;
+    const int32_t spray = ((((high >> 1) * env3) >> 14) * WAVE_SPRAY) >> 15; // high ±65536 → halbiert, passt in 32 Bit
+    // tief · (0,4 + 0,6 · env) + Gischt
+    const int32_t body = (low * (WAVE_FLOOR + (((32767 - WAVE_FLOOR) * env) >> 15))) >> 15;
     return body + spray;
 }
 
 // --- Regen (SOUND_RAIN) ---
-static const int32_t RAIN_LP = 9000;          // Tiefpass über dem Rosa-Rauschen
-static const int32_t RAIN_BED = 19661;        // Anteil Rauschteppich (0,6 · Q15)
-static const int32_t DROP_START = 20000;      // Anfangslautstärke eines Tropfens (Q15)
-static const int32_t DROP_DECAY = 32604;      // je Probe · 0,995 → ≈ 8 ms
-static const int32_t DROP_LP = 20000;         // Tiefpass eines Tropfens
-static const uint32_t DROP_CHANCE = 960;      // je Probe 1 : 960 → ≈ 25 Tropfen je Sekunde
+// Gleichmäßiger, gedämpfter Regen: dunkles Rosa-Rauschen als Teppich plus vereinzelte, weiche Tropfen
+// unterschiedlicher Stärke (keine scharfen Klicks).
+static const int32_t RAIN_LP = 5000;          // Tiefpass über dem Rosa-Rauschen (≈ 600 Hz, gedämpft)
+static const int32_t RAIN_BED = 26214;        // Anteil Rauschteppich (0,8 · Q15)
+static const int32_t DROP_MAX = 7000;         // Anfangslautstärke eines Tropfens höchstens (Q15), zufällig 30–100 %
+static const int32_t DROP_DECAY = 32440;      // je Probe · 0,99 → ≈ 4 ms
+static const int32_t DROP_LP = 7000;          // Tiefpass eines Tropfens (weich)
+static const uint32_t DROP_CHANCE = 1600;     // je Probe 1 : 1600 → ≈ 15 Tropfen je Sekunde
+static const int32_t RAIN_GAIN_NUM = 3;       // Verstärkung der Summe 3/2 (Pegel siehe Test synth_noise_levels)
 
 // Eine Probe Regen: gedämpftes Rosa-Rauschen plus einzelne Tropfen
 static int32_t rainSample(SynthState& s) {
-    const int32_t bed = (lowpass(s.rainLp, pinkValue(s), RAIN_LP) * RAIN_BED) >> 15;
+    const int32_t bed = (lowpass(s.rainLp2, lowpass(s.rainLp, pinkValue(s), RAIN_LP), RAIN_LP) * RAIN_BED) >> 15;
     if(nextRandom(s) % DROP_CHANCE == 0) {
         for(SynthDrop& d : s.drops) {
             if(d.env == 0) { // freier Platz; sind alle belegt, fällt der Tropfen aus
-                d.env = DROP_START;
+                d.env = (int32_t)randomRange(s, DROP_MAX * 3 / 10, DROP_MAX * 7 / 10);
                 d.lp = 0;
                 break;
             }
@@ -191,12 +268,176 @@ static int32_t rainSample(SynthState& s) {
     for(SynthDrop& d : s.drops) {
         if(d.env == 0)
             continue;
-        drops += lowpass(d.lp, (int32_t)(((int64_t)whiteFull(s) * d.env) >> 15), DROP_LP);
+        drops += lowpass(d.lp, (whiteFull(s) * d.env) >> 15, DROP_LP);
         d.env = (d.env * DROP_DECAY) >> 15;
         if(d.env < 16)
             d.env = 0;
     }
-    return bed + drops;
+    return ((bed + drops) * RAIN_GAIN_NUM) >> 1;
+}
+
+// --- Gewitter (SOUND_STORM) ---
+// Regen wie oben plus fernes Donnergrollen alle 25–70 s: tiefes, rollendes Rauschen, das über ≈ 1 s anschwillt
+// und über einige Sekunden abklingt — kein Knall, damit es zum Einschlafen taugt.
+static const int32_t THUNDER_LP = 1200;   // Tiefpass des Grollens (≈ 140 Hz, zweimal)
+static const int32_t THUNDER_GAIN = 6;    // Lautstärke des Grollens relativ zum Regen
+static const int32_t ROLL_LP = 40;        // sehr langsamer Tiefpass für das Rollen (≈ 5 Hz)
+
+// Eine Probe Gewitter
+static int32_t stormSample(SynthState& s) {
+    SynthThunder& t = s.thunder;
+    int32_t rumble = 0;
+    if(t.wait > 0) {
+        if(--t.wait == 0)
+            t.env = 0; // Donner beginnt
+    } else {
+        if(t.attack > 0) { // anschwellen
+            t.env += t.attack;
+            if(t.env >= t.target) {
+                t.env = t.target;
+                t.attack = 0;
+            }
+        } else { // abklingen
+            t.env = (t.env * t.decayQ31) >> 31;
+            if(t.env < (1 << 16)) // praktisch still: nächster Donner nach 25–70 s
+                scheduleThunder(s, 25, 45);
+        }
+        t.brown += whiteFull(s) >> 5;
+        t.brown -= t.brown >> 7;
+        const int32_t deep = lowpass(t.lp2, lowpass(t.lp1, t.brown, THUNDER_LP), THUNDER_LP);
+        // Rollen: Lautstärke schwankt langsam zwischen ≈ 50 und 100 %
+        const int32_t roll = 16384 + (lowpass(t.roll, whiteFull(s), ROLL_LP) >> 1) * 4;
+        const int32_t r = roll < 8192 ? 8192 : (roll > 32767 ? 32767 : roll);
+        rumble = (int32_t)(((((int64_t)deep * (int32_t)(t.env >> 16)) >> 15) * r) >> 15) * THUNDER_GAIN;
+    }
+    return rainSample(s) + rumble;
+}
+
+// Handpan: Lautstärke eines Tons höchstens; Anteile Grundton, Oktave, Duodezime
+static const int32_t PAN_AMP_MAX = 10000;
+static const uint16_t PAN_ATTACK = AUDIO_SAMPLE_RATE * 6 / 1000; // weicher Einsatz 6 ms (Finger, kein Schlegel)
+
+// Schlägt einen Ton an (Stärke Q31): die am leisesten nachklingende Stimme wird überschrieben
+static void strikePan(SynthHandpan& p, uint8_t note, int32_t strength) {
+    SynthPanVoice* v = &p.voices[0];
+    for(SynthPanVoice& x : p.voices) {
+        if(x.env[0] < v->env[0])
+            v = &x;
+    }
+    for(int i = 0; i < 4; i++) {
+        v->inc[i] = s_panInc[note][i];
+        v->phase[i] = 0; // alle Teiltöne beginnen beim Nulldurchgang: kein Knacken
+    }
+    for(int k = 0; k < 3; k++) {
+        v->env[k] = (int32_t)(((int64_t)strength * s_panWeight[note][k]) >> 15);
+        v->amp[k] = 0;
+    }
+    v->attack = 0;
+}
+
+// Nächster Ton der Melodie: meist ein Schritt, manchmal zwei, selten ein Sprung; der Ding (Ton 0) nur am
+// Phrasenanfang. Phrasen aus 4–8 Tönen, dazwischen 2–4 Schläge Pause; ab und zu ein Achtel oder ein Zweiklang.
+static void playPanNote(SynthState& s) {
+    SynthHandpan& p = s.pan;
+    if(p.left == 0) { // Pause zu Ende: neue Phrase, manchmal mit dem Ding darunter
+        p.left = (uint8_t)randomRange(s, 4, 5);
+        if(nextRandom(s) % 3 == 0)
+            strikePan(p, 0, (int32_t)randomRange(s, 751619277u, 322122547u)); // 0,35 … 0,5
+    }
+    const uint32_t r = nextRandom(s) % 10;
+    int step = r < 6 ? 1 : (r < 9 ? 2 : (int)randomRange(s, 3, 3));
+    if(nextRandom(s) & 1)
+        step = -step;
+    int next = p.note + step;
+    if(next < 1 || next >= PAN_NOTES) // an den Rändern umkehren
+        next = p.note - step;
+    if(next < 1)
+        next = 1;
+    if(next >= PAN_NOTES)
+        next = PAN_NOTES - 1;
+    p.note = (uint8_t)next;
+    strikePan(p, p.note, (int32_t)randomRange(s, 1288490188u, 858993459u)); // 0,6 … 1,0
+    if(nextRandom(s) % 6 == 0 && p.note >= 3) // Zweiklang mit der Terz darunter, leiser
+        strikePan(p, (uint8_t)(p.note - 2), (int32_t)randomRange(s, 858993459u, 429496730u));
+    p.left--;
+    const uint32_t humanize = randomRange(s, 0, p.beat / 25 + 1); // nicht ganz maschinengenau
+    if(p.left == 0)
+        p.wait = p.beat * randomRange(s, 2, 3) + humanize; // Pause nach der Phrase
+    else
+        p.wait = (nextRandom(s) % 4 == 0 ? p.beat / 2 : p.beat) + humanize;
+}
+
+// Eine Probe Handpan
+static int32_t handpanSample(SynthState& s) {
+    SynthHandpan& p = s.pan;
+    if(p.wait > 0)
+        p.wait--;
+    else
+        playPanNote(s);
+    const bool update = (p.tick++ & 7) == 0; // Hüllkurven nur alle 8 Proben fortschreiben (64-Bit-Rechnung)
+    int32_t sum = 0;
+    for(SynthPanVoice& v : p.voices) {
+        if(v.env[0] == 0 && v.env[1] == 0 && v.env[2] == 0)
+            continue;
+        if(update) {
+            for(int k = 0; k < 3; k++) {
+                v.env[k] = (int32_t)(((int64_t)v.env[k] * s_panDecay8[k]) >> 31);
+                if(v.env[k] < (1 << 16))
+                    v.env[k] = 0;
+                v.amp[k] = (int32_t)(((int64_t)v.env[k] * PAN_AMP_MAX) >> 31);
+            }
+        }
+        const int32_t att = v.attack < PAN_ATTACK ? (v.attack++ * 32767) / PAN_ATTACK : 32767;
+        const int32_t fund = SINE_AT(v.phase[0]);
+        const int32_t oct = (SINE_AT(v.phase[1]) + SINE_AT(v.phase[2])) >> 1;
+        const int32_t twelfth = SINE_AT(v.phase[3]);
+        for(int i = 0; i < 4; i++)
+            v.phase[i] += v.inc[i];
+        const int32_t mix = ((fund * v.amp[0]) >> 15) + ((oct * v.amp[1]) >> 15) + ((twelfth * v.amp[2]) >> 15);
+        sum += (mix * att) >> 15;
+    }
+    return sum;
+}
+
+// --- Wind in Blättern (SOUND_WIND) ---
+// Böen: alle 2–7 s ein neues Ziel (20–100 %), sanft angesteuert. Wind = Rosa-Rauschen durch einen Tiefpass, der in
+// Böen heller wird. Blätter = Hochpass-Rauschen, schnell flatternd, stark von der Böe abhängig (rascheln nur im Wind).
+static const int32_t GUST_LP = 6;          // Glättung der Böen (≈ 0,7 Hz, langsames An- und Abschwellen)
+static const int32_t WIND_LP_CALM = 1500;  // Tiefpass bei Flaute (≈ 175 Hz)
+static const int32_t WIND_LP_GUST = 6500;  // Tiefpass in der Böe (≈ 800 Hz)
+static const int32_t LEAF_HP = 9000;       // Tiefpass, der vom Rauschen abgezogen wird (Hochpass ≈ 1 kHz)
+static const int32_t LEAF_SOFT = 14000;    // Tiefpass über den Blättern (nimmt das Zischen)
+static const int32_t FLUTTER_LP = 300;     // Flattern der Blätter (≈ 35 Hz)
+static const int32_t LEAF_LEVEL = 16384;   // Anteil Blätter (0,5)
+
+// Eine Probe Wind in Blättern
+static int32_t windSample(SynthState& s) {
+    SynthWind& w = s.wind;
+    if(w.gustWait == 0) {
+        w.gustTarget = (int32_t)randomRange(s, 6554, 26214); // 20–100 %
+        w.gustWait = randomRange(s, 2u * AUDIO_SAMPLE_RATE, 5u * AUDIO_SAMPLE_RATE);
+    } else {
+        w.gustWait--;
+    }
+    w.gust += ((w.gustTarget - w.gust) * GUST_LP) >> 15;
+    if(w.gust < 1)
+        w.gust = 1;
+    const int32_t g = w.gust;              // 0 … 32767
+    const int32_t g2 = (g * g) >> 15;
+    // Wind: Rosa-Rauschen, in der Böe heller und lauter, nie ganz still (≥ 30 %)
+    const int32_t a = WIND_LP_CALM + (((WIND_LP_GUST - WIND_LP_CALM) * g) >> 15);
+    const int32_t body = lowpass(w.bodyLp2, lowpass(w.bodyLp, pinkValue(s), a), a);
+    const int32_t bodyLevel = 9830 + ((22937 * g) >> 15);
+    // Blätter: Hochpass-Rauschen, weich gefiltert, mit schnellem Flattern; Stärke ≈ Böe²
+    const int32_t noise = whiteFull(s) >> 1;
+    const int32_t leaves = lowpass(w.leafSoft, noise - lowpass(w.leafLp, noise, LEAF_HP), LEAF_SOFT);
+    int32_t flut = lowpass(w.flutter, whiteFull(s), FLUTTER_LP) * 6;
+    if(flut < 0)
+        flut = -flut;
+    if(flut > 32767)
+        flut = 32767;
+    const int32_t leafLevel = (((g2 * flut) >> 15) * LEAF_LEVEL) >> 15;
+    return ((body * bodyLevel) >> 15) * 2 + ((leaves * leafLevel) >> 15) * 3;
 }
 
 void synthRender(SynthState& s, int16_t* out, int n) {
@@ -208,12 +449,24 @@ void synthRender(SynthState& s, int16_t* out, int n) {
         case SOUND_PINK_NOISE:
             out[i] = clamp16(pinkValue(s));
             break;
-        case SOUND_WAVES:
-            // A + B je 50 %
-            out[i] = clamp16(((waveSample(s, s.waves[0]) + waveSample(s, s.waves[1])) >> 1) * WAVE_GAIN);
+        case SOUND_WAVES: {
+            // Hauptwelle 75 %, Nebenwelle 35 %
+            const int32_t a = (waveSample(s, s.waves[0]) * WAVE_MAIN) >> 15;
+            const int32_t b = (waveSample(s, s.waves[1]) * WAVE_SIDE) >> 15;
+            out[i] = clamp16(((a + b) * WAVE_GAIN_X4) >> 2);
             break;
+        }
         case SOUND_RAIN:
             out[i] = clamp16(rainSample(s));
+            break;
+        case SOUND_STORM:
+            out[i] = clamp16(stormSample(s));
+            break;
+        case SOUND_HANDPAN:
+            out[i] = clamp16(handpanSample(s));
+            break;
+        case SOUND_WIND:
+            out[i] = clamp16(windSample(s));
             break;
         default:
             out[i] = 0;

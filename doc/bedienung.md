@@ -93,7 +93,7 @@ Eine Szene ist eine Kombination aus Lichtfarbe, Animation und **Klang**. Es gibt
 hinzufügen, ändern und löschen (mindestens eine bleibt).
 
 **Klang je Szene** (nur sichtbar, wenn unter Einstellungen → Töne der Lautsprecher an ist): Aus, Sanfter Ton,
-Rauschen, Wellen oder Regen. Der Klang spielt, solange die Szene im Normalbetrieb leuchtet (auch bei
+Rauschen, Wellen, Regen, Gewitter, Handpan oder Wind im Baum — ruhige Klänge zum Einschlafen, die sich laufend leicht verändern (nichts wiederholt sich). Der Klang spielt, solange die Szene im Normalbetrieb leuchtet (auch bei
 Systemwarnung); er blendet über 2 s ein und beim Ausschalten über 1,5 s aus. Wechselt die Szene auf einen anderen
 Klang, blendet der alte kurz aus (0,5 s), dann der neue ein. Hinweise und die Hotspot-Animation unterbrechen ihn
 nicht; Wecker, Gute Nacht und Feier-Modus spielen (noch) keinen Klang. Auf schmalen Bildschirmen steht die

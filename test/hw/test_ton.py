@@ -86,7 +86,7 @@ class TonTest(HotspotTest):
             type(self).saved_brightness = 0
             self.console("led 4")
         cfg = self.get_json("/get_config")
-        self.assertEqual(cfg["limits"]["soundCount"], 5)
+        self.assertEqual(cfg["limits"]["soundCount"], 8)
         active, sets = cfg["activeSet"], cfg["sets"]
         sets[active]["sound"] = 3
         seq = self.rig.mark("Szenen-Klang")

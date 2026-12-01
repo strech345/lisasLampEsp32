@@ -2,6 +2,11 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **Klänge zum Einschlafen überarbeitet und erweitert:** Wellen mit gleichmäßigem Puls (≈ 10 s), nie ganz still;
+  Regen dunkler und sanfter. Neu: **Gewitter** (Regen + fernes Grollen), **Handpan** (ruhige, immer neue Melodie in
+  D-Kurd) und **Wind im Baum** (Böen, raschelnde Blätter). Sauberere Töne (Sinustabelle 2048 statt 256 Werte),
+  weniger Rechenzeit (Tonpfad in 32 Bit).
+
 - **Lautsprecher, Paket 2 fertig:** Systemmonitor zeigt eine Zeile „Ton“ (Klang, Unterläufe). Behoben: Bei vielen
   gleichzeitigen Abfragen über den Hotspot setzte der Ton kurz aus (9 Aussetzer in 12 s) — der Audio-Task läuft jetzt
   über dem Webserver (Priorität 11 statt 4), gemessen 0 Aussetzer. `test_ton` prüft den Szenen-Klang unter Last.

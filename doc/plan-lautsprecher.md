@@ -119,6 +119,9 @@ Wie Ereignistypen: **Nummern nie ändern, nur anhängen.** 4 Bit → höchstens 
 | 2 | `SOUND_PINK_NOISE` | Rauschen | P2.1 |
 | 3 | `SOUND_WAVES` | Wellen | P2.1 |
 | 4 | `SOUND_RAIN` | Regen | P2.1 |
+| 5 | `SOUND_STORM` | Gewitter | nach P2.3 (Wunsch) |
+| 6 | `SOUND_HANDPAN` | Handpan | nach P2.3 (Wunsch) |
+| 7 | `SOUND_WIND` | Wind im Baum | nach P2.3 (Wunsch) |
 
 `SOUND_COUNT` = höchste vergebene Nr. + 1. In der UI heißen die Klänge `sound.<nr>` in `de.js`/`en.js`.
 
@@ -510,6 +513,12 @@ Priorität 4 lag der Audio-Task unter `async_tcp` (10) → 9 Unterläufe in 12 s
 `rig test test_ton test_api_lesen test_api_config` grün; nicht die ganze Suite (Wecker, Sitzung usw. unberührt).
 
 **Commit-Vorschlag:** `test(ton): Hardware-Tests und Doku für Klänge je Szene`
+
+*Nach der Hörprobe (01.12.2026, Wünsche des Benutzers: „ruhig zum Einschlafen, leichte Variationen“):* Wellen mit
+gleichmäßigem Puls und nie still; Regen dunkler und sanfter; neu Gewitter (5), Handpan (6, zuerst als Klangschale
+gebaut, dann „gemeint war Handpan“) und Wind im Baum (7). Sinustabelle 2048 statt 256 Werte, Tonpfad in 32 Bit.
+Die Handpan klirrte trotzdem — Ursache: eingerissene Lautsprechermembran (Sanfter Ton C5 klang sauber); Grundton
+tiefer Töne trotzdem zurückgenommen.
 
 ---
 
