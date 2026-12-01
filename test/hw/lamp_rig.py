@@ -28,7 +28,8 @@ TESTNET_CHANNEL = 11  # Kanal des Testnetzes; der Hotspot der Lampe muss ihm fol
 TESTNET_NTP = "192.168.4.1"  # Adresse des Adapters im Testnetz = NTP-Server (rig ntp)
 
 # Felder, die die API-Tests ändern und am Ende wiederherstellen
-CONFIG_FIELDS = ["sets", "activeSet", "goodNightDuration", "alarmDuration", "animationSpeed", "alarms"]
+CONFIG_FIELDS = ["sets", "activeSet", "goodNightDuration", "alarmDuration", "animationSpeed", "alarms",
+                 "alarmSound", "goodNightSound"]
 SYSTEM_FIELDS = ["lampName", "celebrations", "apTimeoutMin", "syncIntervalMin", "syncRetryMin", "ntpServer",
                  "rdsIntervalMin", "staRetries"]
 

@@ -1,6 +1,6 @@
 # Plan: Lautsprecher (MAX98357A) an den RDS-Pins
 
-_Stand: 01.12.2026 · Status: Paket 1 und 2 fertig (Abschnitt „Töne“, Probeton, Lautstärke und Blenden; Rauschen, Wellen, Regen; Klang je Szene; Tests, [audio.md](audio.md)), ab P3.1 offen; vorgezogen: P4.1 (Opus-Prototyp, gemessen) und P4.2 (Partition `audio`) umgesetzt_
+_Stand: 01.12.2026 · Status: Pakete 1–3 fertig (Abschnitt „Töne“, Probeton, Lautstärke und Blenden; sieben Klänge; Klang je Szene, Wecker und Gute Nacht; Tests, [audio.md](audio.md)), Paket 4 offen; vorgezogen: P4.1 (Opus-Prototyp, gemessen) und P4.2 (Partition `audio`) umgesetzt_
 
 Dieses Dokument ist eine **Arbeitsanleitung**. Jeder Schritt ist so beschrieben, dass er einzeln umgesetzt,
 geprüft und committet werden kann. Schritte **der Reihe nach** abarbeiten; ein Schritt beginnt erst, wenn der
@@ -527,7 +527,7 @@ tiefer Töne trotzdem zurückgenommen.
 **Ergebnis:** Auch Wecker und Gute Nacht (und ggf. weitere Modi) haben einen Klang. Welche Modi außer Wecker und
 Gute Nacht dazukommen (z. B. Party-Tage), zu Beginn des Pakets mit dem Benutzer festlegen.
 
-## P3.1 Einstellungen je Modus
+## P3.1 Einstellungen je Modus ✅ (01.12.2026)
 
 1. `FullConfig`: je Modus 4 Bit Klang, z. B. `uint8_t alarmSound : 4; uint8_t goodNightSound : 4;` (ein Byte).
    Lautstärke ist die eine aus Paket 1, keine eigene je Modus.
@@ -536,7 +536,7 @@ Gute Nacht dazukommen (z. B. Party-Tage), zu Beginn des Pakets mit dem Benutzer 
 
 **Commit-Vorschlag:** `feat(ton): Klang für Wecker und Gute Nacht einstellbar`
 
-## P3.2 Lange Blenden und Steuerung
+## P3.2 Lange Blenden und Steuerung ✅ (01.12.2026)
 
 1. `audio_gain`: lange Blenden in dB statt linear (Verlauf in 0,5-dB-Schritten, Tabelle −45 … 0 dB), mit Tests.
 2. Wecker: Klang blendet über 70 % von `alarmDuration` (wie das Licht in `getAlarmBrightness`) von Stille bis zur
@@ -547,10 +547,16 @@ Gute Nacht dazukommen (z. B. Party-Tage), zu Beginn des Pakets mit dem Benutzer 
 
 **Commit-Vorschlag:** `feat(ton): Ton folgt Wecker und Gute Nacht`
 
-## P3.3 Abschluss Paket 3
+## P3.3 Abschluss Paket 3 ✅ (01.12.2026)
 
 1. `test/hw/test_wecker.py`: bei Lautsprecher an erscheint beim Wecken `Audio: Kontext alarm`, nach dem Stoppen `Audio: stop`.
 2. `doc/zustaende.md` (welcher Zustand welchen Ton hat), `doc/bedienung.md`, `CHANGELOG.md`.
+
+*Umgesetzt (01.12.2026):* Modi festgelegt: Wecker und Gute Nacht (kein Feier-Modus). dB-Blenden als `fadeStartDb`
+(Tabelle −45 … 0 dB, darunter linear zur Stille). Ein kürzeres `audioStop` übernimmt ein laufendes langes Ausblenden
+(Gute Nacht → Licht aus). Gute Nacht am Gerät: Regen 2 s ein, 57,8 s in dB aus, `stop`, Sleep. `test_wecker` mit Klang
+(Handpan) grün, dazu `test_ton`, `test_api_config`. Audio-Stack 4096 (vorher 3072, nur 596 frei).
+FullConfig ein Byte größer → Lampen-Konfiguration beim Update auf Standard (gewollt, keine Migration).
 
 **Commit-Vorschlag:** `test(ton): Hardware-Tests und Doku für Wecker und Gute Nacht`
 

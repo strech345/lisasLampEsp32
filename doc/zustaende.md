@@ -20,10 +20,15 @@ _Stand: November 2026 · Code: `src/lamp_state.cpp`, Enum `LampState` in `includ
 | `LAMP_STATE_SYS_WARNING` | 9 | Systemwarnung: Zeit veraltet | ganze Lampe gelb, Nutzer-Helligkeit |
 | `LAMP_STATE_AP_WAITING` | 10 | Hotspot an (oder Lampe sucht nach dem langen Druck noch den Router), noch kein Gerät verbunden | blauer Komet (läuft von vorn nach hinten, Schweif wird dunkler), Stufe 5 |
 
-**Klang** (Lautsprecher an, Szene mit Klang, `src/audio_control.cpp`): spielt im **Grundzustand** Normalbetrieb,
-Systemwarnung oder Systemfehler mit Helligkeit > 0. Grundzustand = bei Hinweis oder Hotspot-Animation der Zustand
-davor (`getBaseLampState()`), Überlagerungen unterbrechen den Klang also nicht. Wecker, Gute Nacht, Feier-Modus und
-Sleep: kein Klang (Paket 3 im [Plan](plan-lautsprecher.md)).
+**Klang** (Lautsprecher an, `src/audio_control.cpp`), nach dem **Grundzustand** (bei Hinweis oder Hotspot-Animation der
+Zustand davor, `getBaseLampState()` — Überlagerungen unterbrechen den Klang nicht), Vorrang von oben nach unten:
+
+| Grundzustand | Klang |
+|---|---|
+| Wecker | `alarmSound`: blendet in dB über 70 % der Weckdauer (bzw. deren Rest) von Stille bis zur Lautstärke ein; gestoppt → 1,5 s aus |
+| Gute Nacht | `goodNightSound`: 2 s ein, dann in dB über die restliche Gute-Nacht-Dauer bis zur Stille aus |
+| Normalbetrieb, Systemwarnung, Systemfehler (Helligkeit > 0) | Klang der aktiven Szene, 2 s ein; Licht aus → 1,5 s aus |
+| Feier-Modus, Sleep | keiner |
 
 Kurze Hinweise nutzen die Nutzer-Helligkeit, bei ausgeschalteter Lampe Stufe 7 (damit sie sichtbar sind),
 und werden wie Systemwarnungen immer statisch angezeigt (ohne „Atmen“).

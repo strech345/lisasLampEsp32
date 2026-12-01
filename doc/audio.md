@@ -28,7 +28,7 @@ loop() / Webhandler / Befehlszeile
    Queue (4 Befehle)
         │
         ▼
-audio-Task (Priorität 11: über dem Webserver, unter lwIP/WLAN; 3 KB Stack)
+audio-Task (Priorität 11: über dem Webserver, unter lwIP/WLAN; 4 KB Stack)
    ├─ wartet ohne Ton blockierend auf die Queue (kostet keine Rechenzeit)
    ├─ PLAY: I²S anlegen, DMA mit Stille vorfüllen, Takte starten
    ├─ je 10-ms-Block (240 Proben): Queue prüfen → Klang rechnen → Verstärkung anwenden → i2s_channel_write()
@@ -63,22 +63,28 @@ Handpan 1,1–1,3 ms; Grenze 2 ms. Der Task loggt einmal pro Minute
 `Audio: Block max … us in 60 s, Unterlaeufe …`, dazu jeden Unterlauf sofort (`Audio: Unterlauf (n seit Start)`) und
 jede Lücke über 40 ms (`Audio: … ms nicht drangekommen`) — so lässt sich ein Aussetzer einer Ursache zuordnen.
 
-## Klang je Szene
+## Klang je Modus (Szene, Wecker, Gute Nacht)
 
-Jede Szene hat ein 4-Bit-Feld `sound` (im selben Byte wie `animationMode`, die Szene bleibt 5 Byte).
-`audio_control.cpp` vergleicht in jedem `loop()`-Durchlauf (nach `updateLed()`) den Soll-Klang mit dem, den sie
-gestartet hat, und schickt nur bei einer Änderung einen Befehl:
+Jede Szene hat ein 4-Bit-Feld `sound` (im selben Byte wie `animationMode`, die Szene bleibt 5 Byte), dazu `FullConfig`
+die Felder `alarmSound` und `goodNightSound` (zusammen ein Byte). `audio_control.cpp` bestimmt in jedem
+`loop()`-Durchlauf (nach `updateLed()`) Kontext und Klang — Vorrang **Wecker > Gute Nacht > Szene**, jeweils nach dem
+Grundzustand (während eines Hinweises oder der Hotspot-Animation zählt der Zustand davor) — und schickt nur bei einer
+Änderung Befehle:
 
 | Lage | Befehl |
 |---|---|
-| Soll aus (Licht aus, Lautsprecher aus, Wecker/Gute Nacht/Party/Sleep, Szene ohne Klang) | `audioStop(1500)` |
-| anderer Klang | `audioStop(500)`, sobald der Task frei ist `audioPlay(neu, 2000)` |
-| gleicher Klang, aber der Task ist still (Probeton vorbei, `audio stop`, OTA) | neu starten |
+| Wecker beginnt | `audioPlay(alarmSound, Rest von 70 % der Weckdauer)` — Blende in dB von Stille bis zur Lautstärke |
+| Gute Nacht beginnt | `audioPlay(goodNightSound, 2000)`, 2,2 s später `audioStop(Rest der Gute-Nacht-Dauer)` in dB bis Stille |
+| Szene | `audioPlay(Klang, 2000)` |
+| kein Klang mehr (Licht aus, Wecker gestoppt, Sleep, Party, Lautsprecher aus) | `audioStop(1500)` — ein kürzeres Stopp übernimmt auch ein laufendes langes Ausblenden |
+| anderer Klang / anderer Kontext | `audioStop(500)`, sobald der Task frei ist der neue |
+| Ton von außen beendet (Probeton, `audio stop`, OTA) | Wecker und Szene starten neu, Gute Nacht nicht |
 | Probeton läuft | warten |
 
-Soll-Klang nur im **Grundzustand** Normalbetrieb, Systemwarnung oder Systemfehler mit Helligkeit > 0; während
-eines Hinweises oder der Hotspot-Animation zählt der Zustand davor. Jede Änderung des Solls loggt
-`Audio: Szene <nr> Klang <nr>`.
+Blenden über 2 s verlaufen gleichmäßig in dB (`fadeStartDb`, Tabelle −45 … 0 dB in 0,5-dB-Schritten, darunter Stille),
+kürzere linear. Log je Änderung: `Audio: Kontext <alarm|goodnight|scene|none> Klang <nr>` (bei Szenen zusätzlich
+`Audio: Szene <nr> Klang <nr>`), beim Start `Audio: <kontext> einblenden <ms> ms`, bei Gute Nacht
+`Audio: goodnight ausblenden <ms> ms`.
 
 ## Lautstärke und Blenden
 
@@ -111,7 +117,7 @@ Verdrahtung. Ausschalten geht immer am Schalter.
 | Wert | Messung |
 |---|---|
 | RAM während eines Tons | ≈ 10,5 KB (DMA 8 × 240 Frames + Block-Puffer), danach wieder frei |
-| Stack des Audio-Tasks | 3072 Byte, davon 1272 frei (mit Blenden, 01.12.2026) |
+| Stack des Audio-Tasks | 4096 Byte (bei 3072 nur noch 596 frei, seit Handpan und Wind im Klangzustand, 01.12.2026) |
 | Rechenzeit | ≈ +3 Prozentpunkte CPU |
 | Unterläufe | 0 in 60 s mit Hotspot; mit Wellen und ≈ 35 HTTP-Abfragen/s über den Hotspot: **9 in 12 s bei Priorität 4**, **0 bei Priorität 11** (`test_ton`, 01.12.2026) |
 | Heap während eines Tons (Wellen, Hotspot, Dauerabfragen) | frei 111 KB, Minimum 103 KB, größter Block 99 KB |

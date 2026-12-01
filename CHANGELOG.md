@@ -2,6 +2,12 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **Klang für Wecker und Gute Nacht:** Auf der Startseite lässt sich unter der Weck- bzw. Gute-Nacht-Dauer je ein Klang
+  wählen (bei Lautsprecher an). Der Wecker-Klang blendet wie das Licht über 70 % der Weckdauer von leise bis zur
+  Lautstärke ein; Gute Nacht beginnt laut und wird über die Dauer bis zur Stille leiser — beides gleichmäßig in dB.
+  Vorrang Wecker > Gute Nacht > Szene. **Die Lampen-Konfiguration (Szenen, Wecker, Dauern) wird beim Update einmal
+  auf Standard gesetzt** (neues Feld).
+
 - **Behoben: Aussetzer beim ersten Ton nach dem Start.** Die Tabellen der Klangerzeuger (Sinus, Handpan) wurden erst
   beim ersten Ton berechnet (≈ 70–100 ms Gleitkomma ohne FPU), während I²S schon lief → 7 Unterläufe. Jetzt beim
   Start. Neu im Log: jeder Unterlauf und jede Lücke über 40 ms im Audio-Task mit Zeitpunkt.

@@ -96,7 +96,7 @@ hinzufügen, ändern und löschen (mindestens eine bleibt).
 Rauschen, Wellen, Regen, Gewitter, Handpan oder Wind im Baum — ruhige Klänge zum Einschlafen, die sich laufend leicht verändern (nichts wiederholt sich). Der Klang spielt, solange die Szene im Normalbetrieb leuchtet (auch bei
 Systemwarnung); er blendet über 2 s ein und beim Ausschalten über 1,5 s aus. Wechselt die Szene auf einen anderen
 Klang, blendet der alte kurz aus (0,5 s), dann der neue ein. Hinweise und die Hotspot-Animation unterbrechen ihn
-nicht; Wecker, Gute Nacht und Feier-Modus spielen (noch) keinen Klang. Auf schmalen Bildschirmen steht die
+nicht; im Feier-Modus gibt es keinen Klang. Wecker und Gute Nacht haben einen eigenen Klang (unten bei der Dauer). Auf schmalen Bildschirmen steht die
 Klang-Auswahl in einer zweiten Zeile unter Farbe und Animation. Standard: alle Szenen ohne Klang.
 
 | Standard-Szene | Lichtfarbe | Animation |
@@ -157,6 +157,12 @@ Bereiche der Einstellungen:
 
 **Speichern ohne Knopf:** Zahlen- und Textfelder (Name, Party-Tage, Hotspot-Laufzeit, Sync-Intervalle,
 LED-Anzahl) werden gespeichert, sobald man das Feld verlässt — wie die Dauer-Felder der Startseite.
+
+**Klang für Gute Nacht und Wecker** (Startseite, unter der jeweiligen Dauer, nur bei eingeschaltetem Lautsprecher;
+Standard: Aus): Der **Wecker**-Klang blendet wie das Licht über 70 % der Weckdauer von ganz leise bis zur eingestellten
+Lautstärke ein, ein Druck beendet ihn (1,5 s aus). Der **Gute-Nacht**-Klang beginnt mit der eingestellten Lautstärke
+und wird über die Gute-Nacht-Dauer immer leiser bis zur Stille. Beide Blenden verlaufen gleichmäßig in dB (so, wie das
+Ohr Lautstärke hört).
 Schalter, Monatsauswahl sowie Party-Tag hinzufügen/entfernen speichern sofort. Ungültige Eingaben werden
 gemeldet und auf den gespeicherten Wert zurückgesetzt. Nur die WLAN-Zugangsdaten haben Haken (siehe unten).
 
