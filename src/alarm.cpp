@@ -98,6 +98,10 @@ void setAlarms(const Alarm newAlarms[MAX_ALARMS]) {
     calculateMillisToNextAlarm();
 }
 
+uint32_t alarmElapsedMs() {
+    return activeAlarmId == -1 ? 0 : (uint32_t)(millis() - alarm_start_millis);
+}
+
 bool isAlarmActive() {
     return activeAlarmId != -1;
 }

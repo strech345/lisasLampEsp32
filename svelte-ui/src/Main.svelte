@@ -7,7 +7,7 @@
   import LightSets from "./components/LightSets.svelte";
   import MessageAlert from "./components/MessageAlert.svelte";
   import { configStore } from "./stores/configStore.js";
-  import { lampName, celebrations } from "./stores/systemStore.js";
+  import { lampName, celebrations, speakerEnabled } from "./stores/systemStore.js";
   import { messageStore } from "./stores/messageStore.js";
   import Snowfall from "./components/Snowfall.svelte";
   import Balloons from "./components/Balloons.svelte";
@@ -28,6 +28,10 @@
 
   $: goodNightDuration = $configStore.goodNightDuration || 30;
   $: alarmDuration = $configStore.alarmDuration || 30;
+  // Klang für Gute Nacht und Wecker (nur bei eingeschaltetem Lautsprecher sichtbar); Liste von der Firmware
+  $: goodNightSound = $configStore.goodNightSound ?? 0;
+  $: alarmSound = $configStore.alarmSound ?? 0;
+  $: sounds = Array.from({ length: $limits.soundCount || 1 }, (_, id) => id);
 
   // „Standard: 30 min“ unter der Bezeichnung (Wert aus limits.defaults der Firmware)
   function stdText(value, _t) {
@@ -161,6 +165,14 @@
           max={$limits.durationMax}
         />
         <span class="unit">{$t("main.min")}</span>
+        {#if $speakerEnabled}
+          <!-- Klang für Gute Nacht: blendet über die Dauer bis zur Stille aus -->
+          <label for="goodNightSound" class="sound-label">{$t("main.sound")}</label>
+          <select id="goodNightSound" class="sound-select" value={goodNightSound}
+            on:change={(e) => configStore.updateDuration("goodNightSound", parseInt(e.target.value))}>
+            {#each sounds as id}<option value={id}>{$t("sound." + id)}</option>{/each}
+          </select>
+        {/if}
 
         <label for="alarmDuration">{$t("main.alarm")}<small class="std">{stdText($limits.defaults.durationMin, $t)}</small></label>
         <input
@@ -172,6 +184,14 @@
           max={$limits.durationMax}
         />
         <span class="unit">{$t("main.min")}</span>
+        {#if $speakerEnabled}
+          <!-- Klang für den Wecker: blendet wie das Licht über 70 % der Weckdauer ein -->
+          <label for="alarmSound" class="sound-label">{$t("main.sound")}</label>
+          <select id="alarmSound" class="sound-select" value={alarmSound}
+            on:change={(e) => configStore.updateDuration("alarmSound", parseInt(e.target.value))}>
+            {#each sounds as id}<option value={id}>{$t("sound." + id)}</option>{/each}
+          </select>
+        {/if}
       </div>
     </section>
     </fieldset>
@@ -359,6 +379,17 @@
     align-items: center;
     gap: 0.5rem var(--row-gap);
     padding: var(--row-pad);
+  }
+
+  /* Klang unter der jeweiligen Dauer: eingerückte Bezeichnung, Auswahl über Feld und Einheit */
+  .duration-grid .sound-label {
+    padding-left: 1rem;
+    font-size: 0.9rem;
+    opacity: 0.85;
+  }
+  .duration-grid .sound-select {
+    grid-column: 3 / 5;
+    margin: 0 !important;
   }
 
   /* Standardwert unter der Bezeichnung („Standard: 30 min“) */

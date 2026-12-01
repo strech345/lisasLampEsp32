@@ -18,14 +18,23 @@ int32_t speakerLimitQ15(bool ohm4, uint8_t power);
 // Gesamtverstärkung aus Stufe und Grenze (Q15)
 int32_t levelQ15(uint8_t volume, bool ohm4, uint8_t power);
 
-// Linearer Verlauf von `from` nach `to` (Q15) über `total` Proben
+// Verlauf von `from` nach `to` (Q15) über `total` Proben — linear (kurze Blenden) oder in dB (lange Blenden: Das Ohr
+// hört logarithmisch; linear über Minuten bliebe es lange fast still und würde am Ende plötzlich laut)
 struct Fade {
     int32_t from, to;
     uint32_t total, done;
+    bool db;              // true: gleichmäßig in dB (0,5-dB-Tabelle −45 … 0 dB, darunter Stille)
+    int16_t fromIdx, toIdx; // nur bei db: Tabellenplätze ×256 (−256 = Stille)
 };
 
-// Startet einen Verlauf; total = 0 → sofort am Ziel
+// Startet einen linearen Verlauf; total = 0 → sofort am Ziel
 void fadeStart(Fade& f, int32_t from, int32_t to, uint32_t total);
+// Startet einen Verlauf gleichmäßig in dB (für lange Blenden: Wecker, Gute Nacht); total = 0 → sofort am Ziel
+void fadeStartDb(Fade& f, int32_t from, int32_t to, uint32_t total);
+
+#define DB_STEPS 91 // Tabelle −45 … 0 dB in 0,5-dB-Schritten
+// Verstärkung (Q15) für Tabellenplatz 0 … 90 (−45 … 0 dB)
+int32_t dbStepQ15(int idx);
 // Aktueller Wert des Verlaufs
 int32_t fadeValue(const Fade& f);
 // Schreitet um n Proben fort (höchstens bis zum Ende) und liefert den Wert danach

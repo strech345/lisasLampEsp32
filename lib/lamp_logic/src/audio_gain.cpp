@@ -11,6 +11,46 @@ static const int16_t LIMIT_Q15[2][8] = {
     {9459, 13377, 16384, 18918, 23170, 26754, 29912, 32767},
 };
 
+// −45 … 0 dB in 0,5-dB-Schritten: round(32767 · 10^(dB/20))
+static const int16_t DB_Q15[DB_STEPS] = {
+    184, 195, 207, 219, 232, 246, 260, 276, 292, 309, 328, 347, 368, 389, 413, 437, 463, 490, 519, 550, 583, 617,
+    654, 693, 734, 777, 823, 872, 923, 978, 1036, 1098, 1163, 1232, 1304, 1382, 1464, 1550, 1642, 1740, 1843, 1952,
+    2067, 2190, 2320, 2457, 2603, 2757, 2920, 3093, 3277, 3471, 3677, 3894, 4125, 4370, 4628, 4903, 5193, 5501,
+    5827, 6172, 6538, 6925, 7336, 7770, 8231, 8718, 9235, 9782, 10362, 10976, 11626, 12315, 13045, 13818, 14636,
+    15504, 16422, 17395, 18426, 19518, 20675, 21900, 23197, 24572, 26028, 27570, 29204, 30934, 32767
+};
+
+int32_t dbStepQ15(int idx) {
+    return DB_Q15[idx < 0 ? 0 : (idx >= DB_STEPS ? DB_STEPS - 1 : idx)];
+}
+
+// Tabellenplatz ×256 zu einer Verstärkung (Q15): 0 → −256 (Stille), sonst zwischen zwei Plätzen interpoliert
+static int16_t dbIndex256(int32_t q15) {
+    if(q15 <= 0)
+        return -256;
+    if(q15 >= DB_Q15[DB_STEPS - 1])
+        return (DB_STEPS - 1) * 256;
+    if(q15 < DB_Q15[0]) // leiser als −45 dB: zwischen Stille und dem ersten Platz
+        return (int16_t)(-256 + (q15 * 256) / DB_Q15[0]);
+    int i = 0;
+    while(DB_Q15[i + 1] <= q15)
+        i++;
+    return (int16_t)(i * 256 + ((q15 - DB_Q15[i]) * 256) / (DB_Q15[i + 1] - DB_Q15[i]));
+}
+
+// Verstärkung (Q15) zu einem Tabellenplatz ×256 (Umkehrung von dbIndex256)
+static int32_t dbValue256(int32_t idx256) {
+    if(idx256 <= -256)
+        return 0;
+    if(idx256 < 0) // unter −45 dB: linear zur Stille
+        return (DB_Q15[0] * (idx256 + 256)) >> 8;
+    const int i = idx256 >> 8;
+    if(i >= DB_STEPS - 1)
+        return DB_Q15[DB_STEPS - 1];
+    const int32_t frac = idx256 & 255;
+    return DB_Q15[i] + (((DB_Q15[i + 1] - DB_Q15[i]) * frac) >> 8);
+}
+
 int32_t volumeQ15(uint8_t volume) {
     return VOLUME_Q15[volume > 7 ? 7 : volume];
 }
@@ -29,11 +69,23 @@ void fadeStart(Fade& f, int32_t from, int32_t to, uint32_t total) {
     f.to = to;
     f.total = total;
     f.done = 0;
+    f.db = false;
+}
+
+void fadeStartDb(Fade& f, int32_t from, int32_t to, uint32_t total) {
+    fadeStart(f, from, to, total);
+    f.db = true;
+    f.fromIdx = dbIndex256(from);
+    f.toIdx = dbIndex256(to);
 }
 
 int32_t fadeValue(const Fade& f) {
     if(f.done >= f.total)
         return f.to;
+    if(f.db) {
+        const int32_t idx = f.fromIdx + (int32_t)(((int64_t)(f.toIdx - f.fromIdx) * f.done) / f.total);
+        return dbValue256(idx);
+    }
     return f.from + (int32_t)(((int64_t)(f.to - f.from) * f.done) / f.total);
 }
 

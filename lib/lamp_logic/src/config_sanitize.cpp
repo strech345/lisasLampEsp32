@@ -58,5 +58,11 @@ bool sanitizeFullConfig(FullConfig& c) {
     clampTo<uint16_t>(c.goodNightDuration, 1, 1440, 30, changed);
     clampTo<uint16_t>(c.alarmDuration, 1, 1440, 30, changed);
     clampTo<uint16_t>(c.animationSpeed, 10, 65535, 200, changed);
+    uint8_t snd = c.alarmSound; // Bitfelder: über Zwischenwerte prüfen
+    clampTo<uint8_t>(snd, 0, SOUND_COUNT - 1, SOUND_OFF, changed);
+    c.alarmSound = snd;
+    snd = c.goodNightSound;
+    clampTo<uint8_t>(snd, 0, SOUND_COUNT - 1, SOUND_OFF, changed);
+    c.goodNightSound = snd;
     return changed;
 }

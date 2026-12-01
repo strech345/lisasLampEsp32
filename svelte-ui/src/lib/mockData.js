@@ -30,6 +30,8 @@ export const mockConfig = {
   goodNightDuration: 30,
   alarmDuration: 30,
   animationSpeed: 200,
+  goodNightSound: 4,
+  alarmSound: 6,
 };
 
 export const mockSystemSettings = {

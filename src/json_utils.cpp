@@ -29,6 +29,8 @@ String createConfigJson(const FullConfig& config) {
     doc["goodNightDuration"] = config.goodNightDuration;
     doc["alarmDuration"] = config.alarmDuration;
     doc["animationSpeed"] = config.animationSpeed;
+    doc["alarmSound"] = config.alarmSound;
+    doc["goodNightSound"] = config.goodNightSound;
 
     JsonArray alarmsArray = doc["alarms"].to<JsonArray>();
     for(int i = 0; i < MAX_ALARMS; ++i) {
@@ -170,6 +172,12 @@ bool parseConfigJson(const String& jsonString, FullConfig& config, String* error
     if(!readIntRange(doc["animationSpeed"], tmp.animationSpeed, 10, 65535, v))
         return fail(error, "Animationsgeschwindigkeit muss 10–65535 sein.");
     tmp.animationSpeed = v;
+    if(!readIntRange(doc["alarmSound"], tmp.alarmSound, 0, SOUND_COUNT - 1, v))
+        return failf(error, "Wecker-Klang muss 0–%ld sein.", (long)(SOUND_COUNT - 1));
+    tmp.alarmSound = v;
+    if(!readIntRange(doc["goodNightSound"], tmp.goodNightSound, 0, SOUND_COUNT - 1, v))
+        return failf(error, "Gute-Nacht-Klang muss 0–%ld sein.", (long)(SOUND_COUNT - 1));
+    tmp.goodNightSound = v;
     // brightnessMode aus dem JSON wird ignoriert (K8)
 
     JsonArrayConst alarmsArray = doc["alarms"].as<JsonArrayConst>();

@@ -30,6 +30,8 @@ const defaultConfig = {
     })),
   goodNightDuration: 30,
   alarmDuration: 30,
+  goodNightSound: 0, // Klang für Gute Nacht / Wecker (0 = keiner), nur bei Lautsprecher an wählbar
+  alarmSound: 0,
   animationSpeed: 200,
 };
 
@@ -166,7 +168,7 @@ function createConfigStore() {
       this.post(["animationSpeed"]);
     },
 
-    // type: "goodNightDuration" oder "alarmDuration"
+    // type: "goodNightDuration", "alarmDuration", "goodNightSound" oder "alarmSound"
     updateDuration(type, value) {
       update((config) => ({
         ...config,

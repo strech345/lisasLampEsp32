@@ -40,6 +40,7 @@ export default {
   "main.durations": "Duration",
   "main.goodNight": "Good night",
   "main.alarm": "Alarm",
+  "main.sound": "Sound",
   "main.min": "min",
   "main.goodNightLabel": "Good-night duration",
   "main.alarmLabel": "Alarm duration",

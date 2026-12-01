@@ -15,6 +15,10 @@ void activateGoodNightMode() {
     serialPrint("Good night mode started");
 }
 
+uint32_t goodNightElapsedMs() {
+    return goodNightModeActive ? (uint32_t)(millis() - goodNightStartTimeMs) : 0;
+}
+
 void stopGoodNightMode() {
     goodNightModeActive = false;
     goodNightStartTimeMs = 0;

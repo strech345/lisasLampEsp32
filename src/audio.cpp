@@ -24,7 +24,7 @@
 #define AUDIO_FRAMES 240          // Proben je Block = 10 ms bei 24 kHz
 #define AUDIO_DMA_DESC 8          // DMA-Puffer à AUDIO_FRAMES → 80 ms Vorrat
 #define AUDIO_STOP_SILENCE_BLOCKS 10 // 100 ms Stille vor dem Abschalten (kein Knacken durch abgeschnittene Welle)
-#define AUDIO_TASK_STACK 3072
+#define AUDIO_TASK_STACK 4096 // gemessen: 596 Byte frei bei 3072 mit Handpan/Wind im SynthState (01.12.2026)
 // Über dem Webserver (async_tcp: 10) und loop() (1), unter lwIP (18) und WLAN (23). Mit 4 lag er unter async_tcp:
 // Bei ≈ 36 HTTP-Abfragen/s über den Hotspot kam er länger als den DMA-Vorrat (80 ms) nicht dran → 9 Unterläufe
 // in 12 s (test_ton, 01.12.2026). Er schläft fast immer in i2s_channel_write (≈ 6 % CPU), höher kostet nichts.
@@ -32,6 +32,7 @@
 #define AUDIO_QUEUE_LEN 4
 #define AUDIO_MIN_FADE_MS 10       // kürzeste Blende (1 Block): kein Knacken beim Ein-/Ausschalten
 #define AUDIO_LEVEL_CHANGE_MS 300  // neue Lautstärke während eines Tons: Übergang
+#define AUDIO_DB_FADE_MS 2000      // längere Blenden gleichmäßig in dB (Wecker, Gute Nacht), kürzere linear
 #define AUDIO_BLOCK_LOG_BLOCKS 6000 // längste Rechenzeit je Block einmal pro Minute loggen (6000 × 10 ms)
 // Ansage-Bereich im Flash (partitions.csv, Typ data, eigener Subtyp 0x40): nimmt das Ansage-Paket auf (P4.3)
 #define AUDIO_PACK_PARTITION_LABEL "audio"
@@ -46,7 +47,7 @@ enum AudioCmdType : uint8_t { AUDIO_CMD_PLAY, AUDIO_CMD_STOP, AUDIO_CMD_OPUS_TES
 struct AudioCmd {
     uint8_t type;   // AudioCmdType
     uint8_t sound;  // nur PLAY
-    uint16_t fadeMs; // Ein-/Ausblenden (mindestens AUDIO_MIN_FADE_MS)
+    uint32_t fadeMs; // Ein-/Ausblenden (mindestens AUDIO_MIN_FADE_MS; über AUDIO_DB_FADE_MS in dB)
 };
 
 static const SystemSettings* s_settings = nullptr;
@@ -134,10 +135,18 @@ static int32_t settingsLevel() {
 }
 
 // Millisekunden → Proben (mindestens AUDIO_MIN_FADE_MS)
-static uint32_t fadeSamples(uint16_t ms) {
+static uint32_t fadeSamples(uint32_t ms) {
     if(ms < AUDIO_MIN_FADE_MS)
         ms = AUDIO_MIN_FADE_MS;
-    return (uint32_t)ms * AUDIO_SAMPLE_RATE / 1000;
+    return (uint32_t)(((uint64_t)ms * AUDIO_SAMPLE_RATE) / 1000);
+}
+
+// Blende über ms starten: kurz linear, lang (Wecker, Gute Nacht) gleichmäßig in dB
+static void startFade(Fade& f, int32_t from, int32_t to, uint32_t ms) {
+    if(ms > AUDIO_DB_FADE_MS)
+        fadeStartDb(f, from, to, fadeSamples(ms));
+    else
+        fadeStart(f, from, to, fadeSamples(ms));
 }
 
 // Schreibt einen Block: Mono-Proben stehen in der ersten Hälfte von s_buf, werden mit der Verstärkung multipliziert
@@ -157,7 +166,7 @@ static void writeBlock(int32_t gainStart, int32_t gainEnd) {
 
 // Spielt einen Klang, bis STOP kommt und ausgeblendet ist (ein neues PLAY wechselt den Klang ohne Pause).
 // Verstärkung = Lautstärke (Verlauf `level`, gleitet bei Änderung über 300 ms) · Blende (`env`, Ein-/Ausblenden).
-static void playLoop(uint8_t sound, uint16_t fadeInMs) {
+static void playLoop(uint8_t sound, uint32_t fadeInMs) {
     uint32_t seenUnderruns = s_underruns; // Unterläufe einzeln loggen (mit Zeitpunkt, zum Eingrenzen der Ursache)
     SynthState st;
     synthInit(st, sound, esp_random()); // vor dem I²S-Start: alles, was Zeit kostet, bevor der DMA-Vorrat läuft
@@ -170,7 +179,7 @@ static void playLoop(uint8_t sound, uint16_t fadeInMs) {
     Fade level, env;
     const int32_t startLevel = settingsLevel();
     fadeStart(level, startLevel, startLevel, 0);
-    fadeStart(env, 0, GAIN_FULL_Q15, fadeSamples(fadeInMs));
+    startFade(env, 0, GAIN_FULL_Q15, fadeInMs);
     bool stopping = false;
     uint32_t blocks = 0, blockMaxUs = 0; // Rechenzeit je Block (Klang + Verstärkung), Grenze laut Plan 2 ms
     int64_t lastWrite = esp_timer_get_time(); // Ende des letzten i2s_channel_write (Lücke = Task kam nicht dran)
@@ -179,15 +188,16 @@ static void playLoop(uint8_t sound, uint16_t fadeInMs) {
         AudioCmd cmd;
         while(xQueueReceive(s_queue, &cmd, 0) == pdTRUE) {
             if(cmd.type == AUDIO_CMD_STOP) {
-                if(!stopping) {
+                // erstes STOP, oder ein kürzeres während eines langen Ausblendens (Gute Nacht → Licht aus)
+                if(!stopping || fadeSamples(cmd.fadeMs) < env.total - env.done) {
                     stopping = true;
-                    fadeStart(env, fadeValue(env), 0, fadeSamples(cmd.fadeMs));
+                    startFade(env, fadeValue(env), 0, cmd.fadeMs);
                 }
             } else { // anderer Klang: neu einblenden, gleich weiter
                 synthInit(st, cmd.sound, esp_random());
                 s_sound = cmd.sound;
                 stopping = false;
-                fadeStart(env, 0, GAIN_FULL_Q15, fadeSamples(cmd.fadeMs));
+                startFade(env, 0, GAIN_FULL_Q15, cmd.fadeMs);
                 serialPrintf("Audio: start sound=%u", (unsigned)cmd.sound);
             }
         }
@@ -375,7 +385,7 @@ void initAudio(const SystemSettings* settings) {
         serialPrint("Audio: Task konnte nicht starten");
 }
 
-bool audioPlay(uint8_t sound, uint16_t fadeInMs) {
+bool audioPlay(uint8_t sound, uint32_t fadeInMs) {
     if(s_queue == nullptr || s_settings == nullptr || s_settings->rdsClockEnabled)
         return false; // RDS an: die Pins gehören dem RDS-Modul
     if(sound == SOUND_OFF || sound >= SOUND_COUNT)
@@ -403,7 +413,7 @@ bool audioOpusTest() {
 #endif
 }
 
-void audioStop(uint16_t fadeOutMs) {
+void audioStop(uint32_t fadeOutMs) {
     if(s_queue == nullptr || !s_running)
         return;
     AudioCmd cmd = {AUDIO_CMD_STOP, SOUND_OFF, fadeOutMs};

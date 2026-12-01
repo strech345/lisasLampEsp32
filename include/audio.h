@@ -12,14 +12,14 @@ void initAudio(const SystemSettings* settings);
 // Klang starten (audio_sounds.h) mit der eingestellten Lautstärke (volume · Grenze aus speaker4Ohm/speakerPower,
 // lib/lamp_logic/src/audio_gain.h); blendet über fadeInMs ein (mindestens 10 ms). Tut nichts, wenn RDS an ist.
 // Liefert false, wenn der Klang nicht gestartet wurde (RDS an, unbekannter Klang, Queue voll).
-bool audioPlay(uint8_t sound, uint16_t fadeInMs);
+bool audioPlay(uint8_t sound, uint32_t fadeInMs);
 // Prototyp P4.1: spielt den eingebauten Opus-Testclip (src/opus_test_clip.h, erzeugt von
 // scripts/make_opus_test_clip.py) und loggt Rechenzeit, Heap und Stack. false, wenn der Clip nicht eingebaut ist,
 // RDS an ist oder schon ein Ton läuft.
 bool audioOpusTest();
 // Klang beenden: über fadeOutMs ausblenden (mindestens 10 ms), 100 ms Stille, dann I²S aus und Pins LOW.
 // Eine geänderte Lautstärke wirkt auch während eines Tons (Übergang 300 ms).
-void audioStop(uint16_t fadeOutMs);
+void audioStop(uint32_t fadeOutMs);
 // true, solange ein Ton läuft oder ansteht (auch beim Ausklingen) — dann kein Deep Sleep
 bool isAudioBusy();
 // Klang, der gerade läuft (SOUND_OFF = keiner)

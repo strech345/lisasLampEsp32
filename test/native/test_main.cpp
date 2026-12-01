@@ -169,11 +169,15 @@ static void sanitize_repairs_sets_and_indices() {
     d.sets[1].colorMode = 9;
     d.sets[1].animationMode = 7;
     d.sets[1].sound = 15; // ungültiger Klang → aus
+    d.alarmSound = 15;
+    d.goodNightSound = 9;
     CHECK(sanitizeFullConfig(d));
     CHECK_EQ(d.setCount, MAX_LIGHT_SETS);
     CHECK_EQ(d.sets[1].colorMode, 1);
     CHECK_EQ(d.sets[1].animationMode, 0);
     CHECK_EQ(d.sets[1].sound, SOUND_OFF);
+    CHECK_EQ(d.alarmSound, SOUND_OFF);
+    CHECK_EQ(d.goodNightSound, SOUND_OFF);
 }
 
 // Klang einer Szene: gültige Werte bleiben, die Szene bleibt 5 Byte groß (Bitfelder teilen sich ein Byte)
@@ -858,6 +862,42 @@ static void gain_fade_reaches_target() {
     CHECK_EQ(fadeValue(f), 0);
 }
 
+// dB-Tabelle: steigt streng an, endet genau bei voll, beginnt bei −45 dB (≈ 184)
+static void gain_db_table() {
+    for(int i = 1; i < DB_STEPS; i++)
+        CHECK(dbStepQ15(i) > dbStepQ15(i - 1));
+    CHECK_EQ(dbStepQ15(DB_STEPS - 1), GAIN_FULL_Q15);
+    CHECK_EQ(dbStepQ15(0), 184);
+}
+
+// Lange Blende in dB: von Stille bis voll steigt sie stetig, erreicht genau am Ende voll; in der Mitte ≈ −23 dB
+// (linear wäre es dort schon −6 dB); abwärts von voll bis Stille endet sie genau bei 0
+static void gain_db_fade() {
+    Fade f;
+    const uint32_t total = 24000 * 60; // 1 min
+    fadeStartDb(f, 0, GAIN_FULL_Q15, total);
+    CHECK_EQ(fadeValue(f), 0);
+    int32_t prev = 0;
+    for(uint32_t t = 0; t < total; t += 2400) {
+        const int32_t v = fadeNext(f, 2400);
+        CHECK(v >= prev);
+        prev = v;
+    }
+    CHECK_EQ(fadeValue(f), GAIN_FULL_Q15);
+    fadeStartDb(f, 0, GAIN_FULL_Q15, total);
+    const int32_t mid = fadeNext(f, total / 2);
+    CHECK(mid > 1500 && mid < 3500); // ≈ −22,75 dB → 2400
+    fadeStartDb(f, GAIN_FULL_Q15, 0, total);
+    fadeNext(f, total - 1);
+    CHECK(fadeValue(f) < 200);
+    fadeNext(f, 1);
+    CHECK_EQ(fadeValue(f), 0);
+    // Start mitten aus einem Wert: kein Sprung
+    fadeStartDb(f, 5000, 0, total);
+    const int32_t first = fadeNext(f, 1);
+    CHECK(first <= 5000 && first > 4900);
+}
+
 int main() {
     setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1); // wie TIMEZONE in wifi_controller.cpp
     tzset();
@@ -916,6 +956,8 @@ int main() {
     RUN(gain_volume_table);
     RUN(gain_speaker_limit);
     RUN(gain_fade_reaches_target);
+    RUN(gain_db_table);
+    RUN(gain_db_fade);
 
     std::printf("\n%d Prüfungen, %d Fehler\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

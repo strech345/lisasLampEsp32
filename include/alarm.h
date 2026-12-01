@@ -19,5 +19,6 @@ void calculateMillisToNextAlarm();               // Berechnet ms bis zum nächst
 long getMillisToNextAlarm();
 
 bool isAlarmActive();
+uint32_t alarmElapsedMs(); // ms seit Beginn des laufenden Weckers (0 ohne Wecker)
 byte getAlarmBrightness(uint16_t durationMinutes); // Helligkeit steigt linear über die Alarmdauer an
 #endif // ALARM_H

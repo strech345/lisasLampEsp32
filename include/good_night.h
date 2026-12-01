@@ -10,6 +10,7 @@ void activateGoodNightMode();                                          // Starte
 void stopGoodNightMode();
 void checkGoodNightMode(uint16_t durationMinutes);                     // Beendet Modus automatisch nach Ablauf der Dauer
 bool isGoodNightModeActive();
+uint32_t goodNightElapsedMs(); // ms seit Beginn von Gute Nacht (0, wenn nicht aktiv)
 byte getGoodNightBrightness(byte startBrightness, uint16_t durationMinutes); // Helligkeit nimmt linear bis 0 ab
 
 #endif // GOOD_NIGHT_H

@@ -132,6 +132,8 @@ FullConfig getDefaultFullConfig() {
     defaultConfig.goodNightDuration = DEFAULT_DURATION_MIN;
     defaultConfig.alarmDuration = DEFAULT_DURATION_MIN;
     defaultConfig.animationSpeed = 200;
+    defaultConfig.alarmSound = SOUND_OFF;     // Klang für Wecker und Gute Nacht wählt man selbst
+    defaultConfig.goodNightSound = SOUND_OFF;
 
     return defaultConfig;
 }
