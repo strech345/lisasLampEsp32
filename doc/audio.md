@@ -99,6 +99,50 @@ Verstärkung je Probe = **Lautstärke** · **Blende** (beides Q15, 32767 = 1,0):
 
 Standard: 4 Ω, 1 W, Stufe 4 von 8. 4 Ω ist die strengere Grenze und damit auch an einem 8-Ω-Lautsprecher sicher.
 
+## Ansagen (eigene Clips, Paket in der Partition „audio“)
+
+Eigene Sprach- und Klangschnipsel kommen als **ein Paket** in die Flash-Partition `audio` (256 KB, kein Dateisystem).
+Vorlage ist ein **Ordner am Rechner** mit Opus-Dateien; die Oberfläche (Einstellungen → Töne → Ansagen) liest ihn ein,
+baut das Paket und lädt es komplett hoch. Die Lampe bearbeitet das Paket nie, sie prüft es nur und liest daraus.
+
+| Datei | Aufgabe |
+|---|---|
+| `lib/lamp_logic/src/speech_ids.h/.cpp` | feste Kennungen (`morgen`, `aufstehen`, `nacht`, `uhrzeit` mit 91 Teilen) — nur anhängen |
+| `lib/lamp_logic/src/speech_pack.h/.cpp` | Format lesen und prüfen (Kopf, CRC-32, Einträge, jede Paketfolge), stückweise über eine Lese-Funktion |
+| `src/speech_store.cpp` | Prüfen beim Start, `GET /get_speech`, `POST /upload_speech_pack`, `POST /play_speech` |
+| `src/audio.cpp` (Clip-Task) | Bausteine in einen Puffer (≤ 16 KB), Opus dekodieren, 80 ms Pause dazwischen, danach alles frei |
+| `svelte-ui/src/lib/speechPack.js` | Ogg zerlegen, Dateien zuordnen, Paket bauen (gleiches Format, Tests in `speechPack.test.js`) |
+| `svelte-ui/src/components/SpeechAnnouncements.svelte` | Liste mit ▶, Ordner wählen, Vorschau, Größe, Hochladen |
+
+**Ordner** (Groß-/Kleinschreibung egal): `<kennung>.<beliebig>.opus` oder `.ogg` je Variante (z. B. `morgen.1.opus`,
+`nacht.mama.ogg`); Uhrzeit-Stimme als Unterordner `uhrzeit.<name>/` mit allen 91 Teilen (`es_ist`, `h00`–`h23`,
+`m01`–`m59`, `wd1`–`wd7`); `ansagen.txt` wird ignoriert; MP3/M4A/WAV … werden übersprungen („mit dem Skript
+umwandeln“, P4.4), es sei denn, die umgewandelte `.opus` liegt daneben. Opus-Pakete höchstens 60 ms.
+
+**Paket** (Little Endian): Kopf 16 Byte `"LLA1"`, `uint16 anzahl`, `uint16 0`, `uint32 gesamtgröße`, `uint32 crc32`
+(über alles danach); Verzeichnis `anzahl × 32 Byte` (`char kennung[16]`, `uint32 offset`, `uint32 länge`,
+`uint32 dauerMs`, `uint16 lautstärkeQ12`, `uint16 teile`), nach Kennung sortiert, Varianten = gleiche Kennung; Daten
+je Eintrag: bei 91 Teilen zuerst 91 × `uint32` Offset, je Teil `uint16 länge` + Opus-Paket …, Ende `0`. Der Opus-
+Vorlauf (pre-skip, ≈ 6 ms) wird nicht übersprungen — er ist praktisch Stille.
+
+**Lautstärke je Clip:** Die Oberfläche misst jede Datei (`decodeAudioData`, RMS) und trägt einen Faktor ein, der auf
+−20 dBFS angleicht (¼ … 4); die Uhrzeit-Stimme bekommt einen gemeinsamen Wert. Kann der Browser Opus nicht
+dekodieren, gilt 1,0 (Hinweis in der Vorschau).
+
+**Hochladen** (`POST /upload_speech_pack`, Body roh, `application/octet-stream`; nur über den Hotspot oder angemeldet,
+Origin muss passen): größer als die Partition → **413, bevor etwas gelöscht wird** (das alte Paket bleibt); jeder
+4-KB-Sektor wird erst gelöscht, wenn Daten für ihn kommen; mehr Daten als angekündigt → 413; der Kopf wird erst am
+Ende geschrieben, nachdem Länge, CRC und das ganze Paket geprüft sind → ein abgebrochener oder kaputter Upload
+hinterlässt **kein** gültiges Paket (die Oberfläche lädt danach den Stand neu). Währenddessen ist der Ton aus und die
+Szenen-Steuerung wartet. Im RAM liegt nur das aktuelle Stück der HTTP-Verbindung.
+
+**Anhören** (`POST /play_speech {"id","n"}`): Variante n (ab 1); bei `uhrzeit` „Es ist“ + Stunde + Minute (volle
+Stunde ohne Minute). 404 ohne diese Variante, 409 ohne gültiges Paket oder bei RDS an. Ein laufender Klang blendet
+dafür kurz aus und startet danach neu (Absenken statt Ausblenden kommt mit P4.5).
+
+Gemessen (01.12.2026, Testpaket 68,9 KB, 4 Einträge mit 91-teiliger Uhrzeit): Prüfung beim Start 88 ms; Heap nach
+mehreren Ansagen wie vorher; 0 Unterläufe.
+
 ## Ausschluss RDS ↔ Lautsprecher
 
 - `/set_option` lehnt `rdsClock` an mit **409** ab, solange der Lautsprecher an ist, und umgekehrt.

@@ -156,6 +156,16 @@ export const mockFetch = (url, options) => {
           ok: true,
           text: () => Promise.resolve("Mock save successful"),
         });
+      } else if (url.includes("/get_speech")) {
+        // Inhaltsverzeichnis des Ansage-Pakets wie GET /get_speech der Lampe
+        resolve({ ok: true, json: () => Promise.resolve({
+          total: 262144, used: 68898, valid: true, busy: false, error: "ok",
+          known: [{ id: "morgen", parts: 1 }, { id: "aufstehen", parts: 1 }, { id: "nacht", parts: 1 }, { id: "uhrzeit", parts: 91 }],
+          ids: [
+            { id: "morgen", parts: 1, clips: [{ n: 1, ms: 920, bytes: 1762 }, { n: 2, ms: 1220, bytes: 2163 }] },
+            { id: "uhrzeit", parts: 91, clips: [{ n: 1, ms: 32760, bytes: 62972 }] },
+          ],
+        }) });
       } else if (url.includes("/get_speaker")) {
         // Lautsprecher-Zustand wie GET /get_speaker der Lampe
         resolve({ ok: true, json: () => Promise.resolve({ on: mockSystemSettings.speakerOn, playing: false, sound: 0, underruns: 0 }) });

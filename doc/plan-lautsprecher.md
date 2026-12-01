@@ -636,7 +636,7 @@ Zustand NEW) → Start im Probelauf, nach 60 s „OTA: Firmware bestätigt“. D
 4. Größenprüfung: `ota.cpp` prüft schon über `Update.begin`; testen, dass ein zu großes Firmware-Abbild abgelehnt wird.
 5. `doc/build-und-deploy.md` und `doc/hardware.md` (Flash-Aufteilung) aktualisieren.
 
-## P4.3 Ansagen: Kennungen, Varianten, Paket aus einem Ordner
+## P4.3 Ansagen: Kennungen, Varianten, Paket aus einem Ordner ✅ (01.12.2026, Hochladen im Browser noch durch den Benutzer zu prüfen)
 
 Ansagen werden aus **Bausteinen** zusammengesetzt („Guten Morgen.“ + „Es ist acht Uhr dreißig.“). Jeder Baustein
 hat eine feste **Kennung**, über die ihn die Firmware findet. Zu jeder Kennung darf es beliebig viele **Varianten**
@@ -716,6 +716,16 @@ Kennung, falsche CRC, Offset außerhalb, falsche Teilezahl, abgeschnitten, `gesa
 ein zu großer Ordner lässt sich nicht hochladen, ein zu großes Paket per `rig http` wird mit 413 abgelehnt und das alte bleibt; ein Ordner mit einer Sprachnachricht und
 einer Uhrzeit-Stimme lässt sich in der Oberfläche einlesen, hochladen, die Liste stimmt, ▶ spielt auf der Lampe;
 `heapFree` ist danach wieder so hoch wie vorher.
+
+*Umgesetzt (01.12.2026):* wie beschrieben; `/get_speech` liefert zusätzlich `busy` und je Kennung `parts`, Clips mit
+`bytes` statt KB. Pre-skip wird nicht übersprungen (≈ 6 ms Stille). Geprüft: native Tests `speech_pack` (gültig mit
+Varianten und 91-teiliger Uhrzeit, falsche Kennung/CRC/Größe/Teilezahl, abgeschnitten, Offset außerhalb, kaputte
+Paketfolge, unsortiert), JS-Tests `speechPack.test.js`; Paket aus echten ffmpeg-Opus-Dateien mit `speechPack.js` gebaut,
+von `speech_pack.cpp` geprüft, per USB in die Partition geschrieben → Liste stimmt, Varianten und Uhrzeit spielen, Heap
+danach wie vorher; 404/409/400 und „zu klein → abgelehnt, altes Paket bleibt“ über den Test-Adapter. Das Hochladen
+großer Binärdaten kann der Test-Adapter nicht (nur Text-Bodies) → im Browser durch den Benutzer. Unterwegs behoben:
+80 ms Pause in einen 60-ms-Puffer geschrieben → Stack überschrieben, Absturz nach der Uhrzeit-Ansage.
+LittleFS danach 108 von 128 KB belegt.
 
 ## P4.4 Skript am Laptop und Sprachausgabe
 

@@ -6,6 +6,7 @@
   import { WIFI_KEYS, systemStore, lampName, celebrations, speakerEnabled } from "./stores/systemStore.js";
   import { getJson, postJson, authHeaders, downloadBytes, logout } from "./lib/api.js";
   import { isMockEnabled } from "./lib/mockData.js";
+  import SpeechAnnouncements from "./components/SpeechAnnouncements.svelte";
   import { limits, applyLimits } from "./stores/limitsStore.js";
   import SystemMonitor from "./components/SystemMonitor.svelte";
   import EventLog from "./components/EventLog.svelte";
@@ -1742,6 +1743,11 @@
             <div class="fallback-status"><span>{$t("set.sound.heardNoHint")}</span></div>
           {/if}
         </div>
+
+        <!-- Ansagen: nur bei eingeschaltetem Lautsprecher (Paket aus einem Ordner, P4.3) -->
+        {#if speakerOn}
+          <SpeechAnnouncements />
+        {/if}
         </fieldset>
       </div>
     {/if}

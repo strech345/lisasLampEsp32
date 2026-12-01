@@ -2,6 +2,13 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **Ansagen (eigene Clips):** Einstellungen → Töne → **Ansagen**: Ordner mit Opus-Dateien am Rechner wählen
+  (`morgen.1.opus`, `nacht.mama.ogg`, Uhrzeit-Stimme `uhrzeit.<name>/`), Vorschau mit Dauer, Größe und Gründen für
+  Übersprungenes, Lautstärke je Datei angeglichen, **Hochladen** ersetzt das ganze Paket in der Flash-Partition
+  `audio` (256 KB). Auf der Lampe: Liste mit ▶ je Variante, Uhrzeit spricht „Es ist“ + aktuelle Zeit. Abgebrochene
+  oder kaputte Uploads hinterlassen nie ein halb gültiges Paket; zu große werden abgelehnt, bevor etwas gelöscht ist.
+  Abspielen bei Ereignissen (Wecker, Gute Nacht) folgt (P4.5/P4.6).
+
 - **Klang für Wecker und Gute Nacht:** Auf der Startseite lässt sich unter der Weck- bzw. Gute-Nacht-Dauer je ein Klang
   wählen (bei Lautsprecher an). Der Wecker-Klang blendet wie das Licht über 70 % der Weckdauer von leise bis zur
   Lautstärke ein; Gute Nacht beginnt laut und wird über die Dauer bis zur Stille leiser — beides gleichmäßig in dB.
