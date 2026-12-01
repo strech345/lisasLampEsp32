@@ -2,6 +2,10 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **Neue Klänge: Rauschen, Wellen, Regen** (Klang 2–4), in der Firmware berechnet (Ganzzahl, keine Dateien). Vorerst
+  über die Befehlszeile (`audio play 2` … `4`); die Zuordnung zu Szenen folgt. Rechenzeit ≤ 0,64 ms je 10-ms-Block,
+  0 Unterläufe.
+
 - **Lautsprecher, Paket 1 fertig:** Einschalten mit Probeton und „Ton gehört?“, Lautstärke in 8 Stufen mit Grenze nach
   Lautsprecher, weiche Blenden, Ausschluss RDS ↔ Lautsprecher. Aufbau in [doc/audio.md](doc/audio.md), neuer
   Hardware-Test `test_ton`.

@@ -418,7 +418,7 @@ je Block linear interpoliert; kürzeste Blende 10 ms (auch bei `fadeMs` 0), dami
 
 **Ergebnis:** Rauschen, Wellen und Regen; jede Szene hat „Aus“ oder einen Klang, der spielt, solange sie leuchtet.
 
-## P2.1 Klangerzeuger: Rauschen, Wellen, Regen
+## P2.1 Klangerzeuger: Rauschen, Wellen, Regen ✅ (01.12.2026)
 
 **Ziel:** Drei erzeugte Hintergrundklänge.
 
@@ -444,6 +444,11 @@ je Block linear interpoliert; kürzeste Blende 10 ms (auch bei `fadeMs` 0), dami
 
 **Fertig, wenn:** Tests grün; Benutzer findet die Klänge angenehm (Hörprobe, ggf. Parameter anpassen);
 Blockzeit < 2 ms; keine Unterläufe.
+
+*Umgesetzt und gemessen (01.12.2026):* Wellen-Summe ·3 verstärkt (sonst zu leise). Am PC, 30 s: Rauschen RMS 7100,
+Wellen RMS 6000 (je Sekunde 2000–9600), Regen RMS 4300; begrenzt höchstens 0,005 %; 30 s Wellen in 17,5 ms.
+Auf dem Gerät je ≈ 1 min: längster Block 0,20 ms (Rauschen), 0,57 ms (Wellen), 0,64 ms (Regen), 0 Unterläufe.
+Log einmal pro Minute: `Audio: Block max … us in 60 s, Unterlaeufe …`. Hörprobe durch den Benutzer steht aus.
 
 **Commit-Vorschlag:** `feat(ton): Klangerzeuger Rauschen, Wellen und Regen`
 

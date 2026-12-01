@@ -9,13 +9,13 @@
 #include <driver/gpio.h>
 #include <esp_partition.h>
 #include <esp_random.h>
+#include <esp_timer.h>
 #include "audio_gain.h"
 #include "audio_synth.h"
 #include "debug_utils.h"
 #include "pins.h"
 // Prototyp P4.1: Opus-Testclip, nur wenn der Header erzeugt wurde (scripts/make_opus_test_clip.py, nicht im Repo)
 #if __has_include("opus_test_clip.h")
-#include <esp_timer.h>
 #include <opus.h>
 #include "opus_test_clip.h"
 #define AUDIO_HAS_OPUS_TEST 1
@@ -29,6 +29,7 @@
 #define AUDIO_QUEUE_LEN 4
 #define AUDIO_MIN_FADE_MS 10       // kürzeste Blende (1 Block): kein Knacken beim Ein-/Ausschalten
 #define AUDIO_LEVEL_CHANGE_MS 300  // neue Lautstärke während eines Tons: Übergang
+#define AUDIO_BLOCK_LOG_BLOCKS 6000 // längste Rechenzeit je Block einmal pro Minute loggen (6000 × 10 ms)
 // Ansage-Bereich im Flash (partitions.csv, Typ data, eigener Subtyp 0x40): nimmt das Ansage-Paket auf (P4.3)
 #define AUDIO_PACK_PARTITION_LABEL "audio"
 #define AUDIO_PACK_PARTITION_SUBTYPE ((esp_partition_subtype_t)0x40)
@@ -167,6 +168,7 @@ static void playLoop(uint8_t sound, uint16_t fadeInMs) {
     fadeStart(level, startLevel, startLevel, 0);
     fadeStart(env, 0, GAIN_FULL_Q15, fadeSamples(fadeInMs));
     bool stopping = false;
+    uint32_t blocks = 0, blockMaxUs = 0; // Rechenzeit je Block (Klang + Verstärkung), Grenze laut Plan 2 ms
     serialPrintf("Audio: start sound=%u level=%d", (unsigned)sound, (int)startLevel);
     for(;;) {
         AudioCmd cmd;
@@ -191,7 +193,15 @@ static void playLoop(uint8_t sound, uint16_t fadeInMs) {
         }
         const int32_t gStart = (fadeValue(level) * fadeValue(env)) >> 15;
         const int32_t gEnd = (fadeNext(level, AUDIO_FRAMES) * fadeNext(env, AUDIO_FRAMES)) >> 15;
+        const int64_t t0 = esp_timer_get_time();
         synthRender(st, s_buf, AUDIO_FRAMES);
+        const uint32_t us = (uint32_t)(esp_timer_get_time() - t0);
+        blockMaxUs = us > blockMaxUs ? us : blockMaxUs;
+        if(++blocks >= AUDIO_BLOCK_LOG_BLOCKS) {
+            serialPrintf("Audio: Block max %u us in 60 s, Unterlaeufe %u", (unsigned)blockMaxUs, (unsigned)s_underruns);
+            blocks = 0;
+            blockMaxUs = 0;
+        }
         writeBlock(gStart, gEnd);
         if(stopping && fadeDone(env))
             break;

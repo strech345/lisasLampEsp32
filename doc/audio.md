@@ -10,7 +10,7 @@ einschalten. Verdrahtung und Messwerte: [hardware.md](hardware.md) → „Lautsp
 
 | Datei | Aufgabe |
 |---|---|
-| `lib/lamp_logic/src/audio_sounds.h` | Klang-Nummern (`SOUND_OFF`, `SOUND_CHIME`), Abtastrate 24 kHz |
+| `lib/lamp_logic/src/audio_sounds.h` | Klang-Nummern (0 Aus, 1 Sanfter Ton, 2 Rauschen, 3 Wellen, 4 Regen), Abtastrate 24 kHz |
 | `lib/lamp_logic/src/audio_synth.h/.cpp` | Klangerzeuger in Ganzzahl-Rechnung (der ESP32-C3 hat keine FPU) |
 | `lib/lamp_logic/src/audio_gain.h/.cpp` | Lautstärke-Stufen, Grenze aus Ohm/Belastbarkeit, lineare Blenden (`Fade`) |
 | `include/audio.h`, `src/audio.cpp` | Audio-Task, Befehls-Queue, I²S-Treiber, Zustand |
@@ -37,6 +37,21 @@ audio-Task (Priorität 4, 3 KB Stack)
 ```
 
 Ein neues PLAY während eines Tons wechselt den Klang ohne Pause (neu einblenden).
+
+## Klänge
+
+Alle Klänge rechnet `audio_synth.cpp` zur Laufzeit, nur mit Ganzzahlen; Zufall per xorshift32 (gleicher Startwert →
+gleiche Ausgabe, im Audio-Task je Start `esp_random()`).
+
+| Nr. | Klang | Aufbau |
+|---:|---|---|
+| 1 | Sanfter Ton | C5 + Oktave (30 %), Anschlag alle 4 s, Abklingen mit 1 s Zeitkonstante |
+| 2 | Rauschen | rosa (Voss-McCartney, 8 Zeilen + weißer Anteil), ≈ −13 dBFS |
+| 3 | Wellen | zwei Wellen (Periode je 7–13 s, zufällig): braunes Rauschen durch einen Tiefpass, der am Kamm heller wird (70 → 700 Hz), plus Gischt (Hochpass · Hüllkurve⁴) |
+| 4 | Regen | gedämpftes rosa Rauschen (60 %) plus ≈ 25 Tropfen je Sekunde (kurze gefilterte Rauschstöße, ≈ 8 ms, höchstens 4 gleichzeitig) |
+
+Rechenzeit auf dem Gerät je 10-ms-Block: höchstens 0,64 ms (Regen), Grenze 2 ms. Der Task loggt einmal pro Minute
+`Audio: Block max … us in 60 s, Unterlaeufe …`.
 
 ## Lautstärke und Blenden
 

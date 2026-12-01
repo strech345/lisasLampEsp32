@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <chrono>
 #include <ctime>
 #include "alarm_calc.h"
 #include "audio_gain.h"
@@ -697,11 +698,74 @@ static void synth_same_seed_same_output() {
     CHECK(std::memcmp(a, b, sizeof(a)) == 0);
 }
 
+// Rauschen, Wellen, Regen: 30 s in 10-ms-Blöcken → kaum begrenzte Proben (< 0,1 %), Pegel im hörbaren Bereich
+// (RMS 500–12000); Wellen schwanken deutlich (leisestes zu lautestem Sekunden-RMS mindestens 1 : 2)
+static void synth_noise_levels() {
+    static int16_t buf[30 * AUDIO_SAMPLE_RATE];
+    const int n = 30 * AUDIO_SAMPLE_RATE;
+    const uint8_t sounds[] = {SOUND_PINK_NOISE, SOUND_WAVES, SOUND_RAIN};
+    for(uint8_t sound : sounds) {
+        SynthState st;
+        synthInit(st, sound, 12345);
+        for(int i = 0; i < n; i += 240)
+            synthRender(st, buf + i, 240);
+        double sum = 0, secMin = 1e9, secMax = 0;
+        int clipped = 0;
+        for(int sec = 0; sec < 30; sec++) {
+            double q = 0;
+            for(int i = sec * AUDIO_SAMPLE_RATE; i < (sec + 1) * AUDIO_SAMPLE_RATE; i++) {
+                q += (double)buf[i] * buf[i];
+                if(std::abs(buf[i]) >= 32767)
+                    clipped++;
+            }
+            sum += q;
+            q = std::sqrt(q / AUDIO_SAMPLE_RATE);
+            secMin = q < secMin ? q : secMin;
+            secMax = q > secMax ? q : secMax;
+        }
+        const double rms = std::sqrt(sum / n);
+        CHECK(clipped < n / 1000);
+        CHECK(rms > 500 && rms < 12000);
+        if(sound == SOUND_WAVES)
+            CHECK(secMax > 2 * secMin);
+    }
+}
+
+// Rauschklänge: gleicher Startwert → gleiche Ausgabe, anderer Startwert → andere
+static void synth_noise_same_seed() {
+    static int16_t a[AUDIO_SAMPLE_RATE], b[AUDIO_SAMPLE_RATE], c[AUDIO_SAMPLE_RATE];
+    const uint8_t sounds[] = {SOUND_PINK_NOISE, SOUND_WAVES, SOUND_RAIN};
+    for(uint8_t sound : sounds) {
+        SynthState s1, s2, s3;
+        synthInit(s1, sound, 7);
+        synthInit(s2, sound, 7);
+        synthInit(s3, sound, 8);
+        synthRender(s1, a, AUDIO_SAMPLE_RATE);
+        for(int i = 0; i < AUDIO_SAMPLE_RATE; i += 240)
+            synthRender(s2, b + i, 240);
+        synthRender(s3, c, AUDIO_SAMPLE_RATE);
+        CHECK(std::memcmp(a, b, sizeof(a)) == 0);
+        CHECK(std::memcmp(a, c, sizeof(a)) != 0);
+    }
+}
+
+// 30 s Wellen (aufwendigster Klang) rechnet der PC in unter 50 ms
+static void synth_waves_fast() {
+    static int16_t buf[240];
+    SynthState s;
+    synthInit(s, SOUND_WAVES, 3);
+    const auto t0 = std::chrono::steady_clock::now();
+    for(int i = 0; i < 30 * AUDIO_SAMPLE_RATE; i += 240)
+        synthRender(s, buf, 240);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    CHECK(ms < 50);
+}
+
 // Aus und unbekannte Klänge: Stille
 static void synth_off_and_unknown_silent() {
     int16_t buf[240];
     SynthState s;
-    const uint8_t sounds[] = {SOUND_OFF, SOUND_COUNT, 15};
+    const uint8_t sounds[] = {SOUND_OFF, SOUND_COUNT, 15}; // SOUND_COUNT = erste nicht vergebene Nummer
     for(uint8_t sound : sounds) {
         std::memset(buf, 0x55, sizeof(buf));
         synthInit(s, sound, 1);
@@ -803,6 +867,9 @@ int main() {
     RUN(synth_chime_range_and_level);
     RUN(synth_same_seed_same_output);
     RUN(synth_off_and_unknown_silent);
+    RUN(synth_noise_levels);
+    RUN(synth_noise_same_seed);
+    RUN(synth_waves_fast);
     RUN(gain_volume_table);
     RUN(gain_speaker_limit);
     RUN(gain_fade_reaches_target);

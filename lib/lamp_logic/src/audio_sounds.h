@@ -6,8 +6,11 @@
 // Die Weboberfläche nennt die Klänge "sound.<nr>" in de.js/en.js. Liste: doc/plan-lautsprecher.md → 3.1.
 
 #define SOUND_OFF 0   // Aus
-#define SOUND_CHIME 1 // Sanfter Ton (auch Probeton)
-#define SOUND_COUNT 2 // höchste vergebene Nummer + 1
+#define SOUND_CHIME 1      // Sanfter Ton (auch Probeton)
+#define SOUND_PINK_NOISE 2 // Rauschen (rosa)
+#define SOUND_WAVES 3      // Wellen
+#define SOUND_RAIN 4       // Regen
+#define SOUND_COUNT 5      // höchste vergebene Nummer + 1
 
 #define AUDIO_SAMPLE_RATE 24000 // Proben pro Sekunde, 16 bit, mono (L = R)
 

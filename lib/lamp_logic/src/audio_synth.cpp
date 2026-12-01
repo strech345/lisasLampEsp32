@@ -24,6 +24,50 @@ static uint32_t phaseInc(double f) {
     return (uint32_t)(f * 4294967296.0 / AUDIO_SAMPLE_RATE);
 }
 
+// --- Zufall und Hilfsfunktionen ---
+
+// Nächste Zufallszahl (xorshift32)
+static uint32_t nextRandom(SynthState& s) {
+    uint32_t x = s.rng;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    s.rng = x;
+    return x;
+}
+
+// Weißes Rauschen ±4096 (gleichverteilt)
+static int32_t white4096(SynthState& s) {
+    return (int32_t)(nextRandom(s) >> 19) - 4096;
+}
+
+// Weißes Rauschen ±32768 (gleichverteilt)
+static int32_t whiteFull(SynthState& s) {
+    return (int32_t)(nextRandom(s) >> 16) - 32768;
+}
+
+// Tiefpass erster Ordnung: y nähert sich x mit Faktor a (Q15, größer = heller)
+static int32_t lowpass(int32_t& y, int32_t x, int32_t a) {
+    y += (int32_t)(((int64_t)(x - y) * a) >> 15);
+    return y;
+}
+
+// Anzahl der Null-Bits am Ende (x ≠ 0)
+static int trailingZeros(uint32_t x) {
+    int n = 0;
+    while((x & 1u) == 0) {
+        x >>= 1;
+        n++;
+    }
+    return n;
+}
+
+// Neue Periode einer Welle: 7–13 s
+static void newWavePeriod(SynthState& s, SynthWave& w) {
+    const uint32_t samples = 7u * AUDIO_SAMPLE_RATE + nextRandom(s) % (6u * AUDIO_SAMPLE_RATE);
+    w.inc = 0xFFFFFFFFu / samples;
+}
+
 void synthInit(SynthState& s, uint8_t sound, uint32_t seed) {
     if(!s_sineReady) {
         for(int i = 0; i < 256; i++)
@@ -37,6 +81,11 @@ void synthInit(SynthState& s, uint8_t sound, uint32_t seed) {
         s.inc1 = phaseInc(CHIME_F1);
         s.inc2 = phaseInc(CHIME_F2);
         s.env = ENV_FULL;
+    } else if(sound == SOUND_WAVES) {
+        // zwei Wellen mit eigener Periode, B versetzt, damit sie nicht gleichzeitig anschwellen
+        for(SynthWave& w : s.waves)
+            newWavePeriod(s, w);
+        s.waves[1].phase = 0x80000000u;
     }
 }
 
@@ -66,7 +115,109 @@ static int16_t chimeSample(SynthState& s) {
     return clamp16(out);
 }
 
+// --- Rauschen (SOUND_PINK_NOISE) ---
+// Voss-McCartney: 8 Zeilen weißes Rauschen, Zeile k wird alle 2^(k+1) Proben neu ausgewürfelt (die Zeile mit der
+// Nummer der Null-Bits am Ende des Zählers); Summe + weißer Anteil fällt mit ≈ 3 dB je Oktave ab (rosa).
+// 9 Quellen à ±4096 → RMS ≈ 7000 (≈ −13 dBFS), Spitzen über ±32767 extrem selten.
+static int32_t pinkValue(SynthState& s) {
+    s.pinkCount++;
+    if(s.pinkCount != 0) {
+        const int k = trailingZeros(s.pinkCount);
+        if(k < SYNTH_PINK_ROWS) {
+            const int32_t v = white4096(s);
+            s.pinkSum += v - s.pinkRows[k];
+            s.pinkRows[k] = v;
+        }
+    }
+    return s.pinkSum + white4096(s);
+}
+
+// --- Wellen (SOUND_WAVES) ---
+static const int32_t WAVE_LP_LOW = 600;    // Tiefpass im Tal (dumpf, ≈ 70 Hz)
+static const int32_t WAVE_LP_HIGH = 6000;  // Tiefpass am Kamm (hell, ≈ 700 Hz)
+static const int32_t WAVE_SPRAY = 4915;    // Anteil Gischt (0,15 · Q15)
+static const int32_t WAVE_GAIN = 3;        // Verstärkung der Summe (Pegel siehe Test synth_noise_levels)
+
+// Eine Probe einer Welle: braunes Rauschen, dessen Tiefpass mit der Hüllkurve heller wird, plus Gischt am Kamm
+static int32_t waveSample(SynthState& s, SynthWave& w) {
+    const uint32_t before = w.phase;
+    w.phase += w.inc;
+    if(w.phase < before) // Periode zu Ende: neue Länge auswürfeln
+        newWavePeriod(s, w);
+    // Hüllkurve (1 − cos)/2 aus der Sinustabelle (cos = Sinus um eine Viertelperiode versetzt), dann quadriert
+    const int32_t cosv = SINE[(uint8_t)((w.phase >> 24) + 64)];
+    int32_t env = (32767 - cosv) >> 1;
+    env = (env * env) >> 15;
+    // braunes Grundrauschen
+    w.brown += whiteFull(s) >> 5;
+    w.brown -= w.brown >> 7;
+    if(w.brown > 32767)
+        w.brown = 32767;
+    if(w.brown < -32767)
+        w.brown = -32767;
+    const int32_t a = WAVE_LP_LOW + (((WAVE_LP_HIGH - WAVE_LP_LOW) * env) >> 15);
+    const int32_t low = lowpass(w.low, w.brown, a);
+    // Gischt: weißes Rauschen minus Tiefpass (= Hochpass) · env⁴ · 0,15
+    const int32_t noise = whiteFull(s);
+    const int32_t high = noise - lowpass(w.sprayLp, noise, a);
+    const int32_t env4 = (env * env) >> 15;
+    const int32_t spray = (int32_t)(((int64_t)high * env4 >> 15) * WAVE_SPRAY >> 15);
+    // tief · (0,25 + 0,75 · env) + Gischt
+    const int32_t body = (int32_t)(((int64_t)low * (8192 + ((24576 * env) >> 15))) >> 15);
+    return body + spray;
+}
+
+// --- Regen (SOUND_RAIN) ---
+static const int32_t RAIN_LP = 9000;          // Tiefpass über dem Rosa-Rauschen
+static const int32_t RAIN_BED = 19661;        // Anteil Rauschteppich (0,6 · Q15)
+static const int32_t DROP_START = 20000;      // Anfangslautstärke eines Tropfens (Q15)
+static const int32_t DROP_DECAY = 32604;      // je Probe · 0,995 → ≈ 8 ms
+static const int32_t DROP_LP = 20000;         // Tiefpass eines Tropfens
+static const uint32_t DROP_CHANCE = 960;      // je Probe 1 : 960 → ≈ 25 Tropfen je Sekunde
+
+// Eine Probe Regen: gedämpftes Rosa-Rauschen plus einzelne Tropfen
+static int32_t rainSample(SynthState& s) {
+    const int32_t bed = (lowpass(s.rainLp, pinkValue(s), RAIN_LP) * RAIN_BED) >> 15;
+    if(nextRandom(s) % DROP_CHANCE == 0) {
+        for(SynthDrop& d : s.drops) {
+            if(d.env == 0) { // freier Platz; sind alle belegt, fällt der Tropfen aus
+                d.env = DROP_START;
+                d.lp = 0;
+                break;
+            }
+        }
+    }
+    int32_t drops = 0;
+    for(SynthDrop& d : s.drops) {
+        if(d.env == 0)
+            continue;
+        drops += lowpass(d.lp, (int32_t)(((int64_t)whiteFull(s) * d.env) >> 15), DROP_LP);
+        d.env = (d.env * DROP_DECAY) >> 15;
+        if(d.env < 16)
+            d.env = 0;
+    }
+    return bed + drops;
+}
+
 void synthRender(SynthState& s, int16_t* out, int n) {
-    for(int i = 0; i < n; i++)
-        out[i] = s.sound == SOUND_CHIME ? chimeSample(s) : 0;
+    for(int i = 0; i < n; i++) {
+        switch(s.sound) {
+        case SOUND_CHIME:
+            out[i] = chimeSample(s);
+            break;
+        case SOUND_PINK_NOISE:
+            out[i] = clamp16(pinkValue(s));
+            break;
+        case SOUND_WAVES:
+            // A + B je 50 %
+            out[i] = clamp16(((waveSample(s, s.waves[0]) + waveSample(s, s.waves[1])) >> 1) * WAVE_GAIN);
+            break;
+        case SOUND_RAIN:
+            out[i] = clamp16(rainSample(s));
+            break;
+        default:
+            out[i] = 0;
+            break;
+        }
+    }
 }
