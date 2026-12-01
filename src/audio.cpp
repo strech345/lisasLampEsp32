@@ -158,13 +158,14 @@ static void writeBlock(int32_t gainStart, int32_t gainEnd) {
 // Spielt einen Klang, bis STOP kommt und ausgeblendet ist (ein neues PLAY wechselt den Klang ohne Pause).
 // Verstärkung = Lautstärke (Verlauf `level`, gleitet bei Änderung über 300 ms) · Blende (`env`, Ein-/Ausblenden).
 static void playLoop(uint8_t sound, uint16_t fadeInMs) {
+    uint32_t seenUnderruns = s_underruns; // Unterläufe einzeln loggen (mit Zeitpunkt, zum Eingrenzen der Ursache)
+    SynthState st;
+    synthInit(st, sound, esp_random()); // vor dem I²S-Start: alles, was Zeit kostet, bevor der DMA-Vorrat läuft
     if(!startI2s()) {
         serialPrint("Audio: I2S-Start fehlgeschlagen");
         s_running = false;
         return;
     }
-    SynthState st;
-    synthInit(st, sound, esp_random());
     s_sound = sound;
     Fade level, env;
     const int32_t startLevel = settingsLevel();
@@ -172,6 +173,7 @@ static void playLoop(uint8_t sound, uint16_t fadeInMs) {
     fadeStart(env, 0, GAIN_FULL_Q15, fadeSamples(fadeInMs));
     bool stopping = false;
     uint32_t blocks = 0, blockMaxUs = 0; // Rechenzeit je Block (Klang + Verstärkung), Grenze laut Plan 2 ms
+    int64_t lastWrite = esp_timer_get_time(); // Ende des letzten i2s_channel_write (Lücke = Task kam nicht dran)
     serialPrintf("Audio: start sound=%u level=%d", (unsigned)sound, (int)startLevel);
     for(;;) {
         AudioCmd cmd;
@@ -205,7 +207,19 @@ static void playLoop(uint8_t sound, uint16_t fadeInMs) {
             blocks = 0;
             blockMaxUs = 0;
         }
+        const int64_t beforeWrite = esp_timer_get_time();
         writeBlock(gStart, gEnd);
+        // Normal liegen ≈ 10 ms zwischen zwei Schreibvorgängen (der Write blockiert, bis Platz ist). Viel mehr
+        // heißt: Der Task kam nicht dran (andere Tasks mit höherer Priorität, Flash-Zugriff) — ab 80 ms läuft der
+        // DMA-Vorrat leer. Beides loggen, damit sich Aussetzer einer Ursache zuordnen lassen.
+        const uint32_t gapMs = (uint32_t)((beforeWrite - lastWrite) / 1000); // erster Block: seit synthInit
+        lastWrite = esp_timer_get_time();
+        if(gapMs > 40)
+            serialPrintf("Audio: %u ms nicht drangekommen", (unsigned)gapMs);
+        if(s_underruns != seenUnderruns) {
+            serialPrintf("Audio: Unterlauf (%u seit Start)", (unsigned)s_underruns);
+            seenUnderruns = s_underruns;
+        }
         if(stopping && fadeDone(env))
             break;
     }
@@ -351,6 +365,11 @@ void initAudio(const SystemSettings* settings) {
         serialPrintf("Audio: Ansage-Bereich %u KB ab 0x%x", (unsigned)(s_packPart->size / 1024), (unsigned)s_packPart->address);
     else
         serialPrint("Audio: kein Ansage-Bereich (Partitionstabelle ohne 'audio' — per USB mit Loeschen neu aufspielen)");
+    // Tabellen der Klangerzeuger jetzt füllen (≈ 100 ms): beim ersten Ton nach dem Start lief sonst I²S schon, und
+    // der DMA-Vorrat (80 ms) lief leer — 7 Unterläufe bei jedem ersten Ton nach dem Booten (gemessen 01.12.2026)
+    const int64_t t0 = esp_timer_get_time();
+    synthPrepareTables();
+    serialPrintf("Audio: Tabellen in %u ms", (unsigned)((esp_timer_get_time() - t0) / 1000));
     s_queue = xQueueCreate(AUDIO_QUEUE_LEN, sizeof(AudioCmd));
     if(s_queue == nullptr || xTaskCreate(audioTask, "audio", AUDIO_TASK_STACK, nullptr, AUDIO_TASK_PRIO, nullptr) != pdPASS)
         serialPrint("Audio: Task konnte nicht starten");

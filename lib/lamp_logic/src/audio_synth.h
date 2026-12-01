@@ -99,7 +99,11 @@ struct SynthState {
     SynthWind wind;
 };
 
-// Setzt den Zustand für einen Klang auf Anfang (füllt beim ersten Aufruf die Sinustabelle)
+// Füllt Sinustabelle und Handpan-Tabellen (einmalig). Kostet auf dem ESP32-C3 ≈ 100 ms Gleitkomma in Software —
+// deshalb beim Start in initAudio() aufrufen, nicht erst beim ersten Ton (lief I²S schon, gab es Aussetzer).
+void synthPrepareTables();
+
+// Setzt den Zustand für einen Klang auf Anfang (ruft synthPrepareTables(), falls noch nicht geschehen)
 void synthInit(SynthState& s, uint8_t sound, uint32_t seed);
 
 // Füllt n Mono-Proben (±32767). SOUND_OFF und unbekannte Klänge liefern Stille.

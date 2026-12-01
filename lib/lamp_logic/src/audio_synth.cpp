@@ -98,29 +98,33 @@ static void scheduleThunder(SynthState& s, uint32_t loSec, uint32_t spanSec) {
     t.attack = t.target / (int64_t)randomRange(s, AUDIO_SAMPLE_RATE * 6 / 10, AUDIO_SAMPLE_RATE * 12 / 10);
 }
 
-void synthInit(SynthState& s, uint8_t sound, uint32_t seed) {
-    if(!s_sineReady) {
-        for(int i = 0; i < SINE_SIZE; i++)
-            SINE[i] = (int16_t)lround(32767.0 * sin(2.0 * M_PI * i / SINE_SIZE));
-        for(int n = 0; n < PAN_NOTES; n++) {
-            const double f = PAN_SCALE_HZ[n];
-            s_panInc[n][0] = phaseInc(f);
-            s_panInc[n][1] = phaseInc(2.0 * f);
-            s_panInc[n][2] = phaseInc(2.0 * f + 0.5);
-            s_panInc[n][3] = phaseInc(3.0 * f);
-            // Kleine Lautsprecher klirren bei tiefen reinen Tönen (gehört: D3–C4 verzerrt, C5 sauber). Deshalb den
-            // Grundton unter ≈ 400 Hz zurücknehmen (Ding 147 Hz → 15 %) und die Oktave dafür betonen — das Ohr
-            // ergänzt den Grundton aus Oktave und Duodezime (Residualton), die Tonhöhe bleibt.
-            double fund = (f - 110.0) / 280.0;
-            fund = fund < 0.15 ? 0.15 : (fund > 1.0 ? 1.0 : fund);
-            s_panWeight[n][0] = (int32_t)(32767.0 * fund);
-            s_panWeight[n][1] = (int32_t)(32767.0 * (0.6 + 0.35 * (1.0 - fund)));
-            s_panWeight[n][2] = (int32_t)(32767.0 * 0.18);
-        }
-        for(int k = 0; k < 3; k++)
-            s_panDecay8[k] = (int32_t)(2147483647.0 * exp(-8.0 / (PAN_TAU_S[k] * AUDIO_SAMPLE_RATE)));
-        s_sineReady = true;
+void synthPrepareTables() {
+    if(s_sineReady)
+        return;
+    for(int i = 0; i < SINE_SIZE; i++)
+        SINE[i] = (int16_t)lround(32767.0 * sin(2.0 * M_PI * i / SINE_SIZE));
+    for(int n = 0; n < PAN_NOTES; n++) {
+        const double f = PAN_SCALE_HZ[n];
+        s_panInc[n][0] = phaseInc(f);
+        s_panInc[n][1] = phaseInc(2.0 * f);
+        s_panInc[n][2] = phaseInc(2.0 * f + 0.5);
+        s_panInc[n][3] = phaseInc(3.0 * f);
+        // Kleine Lautsprecher klirren bei tiefen reinen Tönen (gehört: D3–C4 verzerrt, C5 sauber). Deshalb den
+        // Grundton unter ≈ 400 Hz zurücknehmen (Ding 147 Hz → 15 %) und die Oktave dafür betonen — das Ohr
+        // ergänzt den Grundton aus Oktave und Duodezime (Residualton), die Tonhöhe bleibt.
+        double fund = (f - 110.0) / 280.0;
+        fund = fund < 0.15 ? 0.15 : (fund > 1.0 ? 1.0 : fund);
+        s_panWeight[n][0] = (int32_t)(32767.0 * fund);
+        s_panWeight[n][1] = (int32_t)(32767.0 * (0.6 + 0.35 * (1.0 - fund)));
+        s_panWeight[n][2] = (int32_t)(32767.0 * 0.18);
     }
+    for(int k = 0; k < 3; k++)
+        s_panDecay8[k] = (int32_t)(2147483647.0 * exp(-8.0 / (PAN_TAU_S[k] * AUDIO_SAMPLE_RATE)));
+    s_sineReady = true;
+}
+
+void synthInit(SynthState& s, uint8_t sound, uint32_t seed) {
+    synthPrepareTables(); // nur beim ersten Mal teuer (≈ 100 ms Gleitkomma), deshalb schon in initAudio()
     s = SynthState{};
     s.sound = sound;
     s.rng = seed != 0 ? seed : 1; // 0 wäre ein Fixpunkt eines Xorshift-Generators
