@@ -1,0 +1,54 @@
+# CI: Host-Tests der Rechenlogik, Weboberfläche und Firmware bei jedem Push und Pull Request bauen.
+# Ohne include/secrets.h nimmt die Firmware die Vorlage secrets.example.h (store.cpp).
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  native-tests:
+    name: Host-Tests (lib/lamp_logic)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests bauen und ausführen
+        run: ./test/native/run.sh
+
+  ui:
+    name: Weboberfläche bauen
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # git describe für die Build-Version
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: svelte-ui/package-lock.json
+      - name: Abhängigkeiten installieren
+        working-directory: svelte-ui
+        run: npm ci
+      - name: Bauen und für die Lampe komprimieren
+        working-directory: svelte-ui
+        run: npm run build:esp32
+
+  firmware:
+    name: Firmware bauen (esp32c3)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # git describe für FW_VERSION (scripts/version.py)
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+      - name: PlatformIO installieren
+        run: pip install platformio
+      - name: Firmware bauen
+        run: pio run -e esp32c3

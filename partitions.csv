@@ -1,0 +1,11 @@
+# Flash-Aufteilung der Lampe (4 MB) — Begründung und Übersicht: doc/hardware.md → „Flash-Aufteilung“
+# Wie min_spiffs.csv, aber beide Firmware-Plätze je 128 KB kleiner (1,75 MB statt 1,875 MB) für den
+# Ansage-Bereich „audio“ (doc/plan-lautsprecher.md, P4.2). Änderung nur per USB mit vorherigem Löschen.
+# Name,   Type, SubType, Offset,   Size,     Flags
+nvs,      data, nvs,     0x9000,   0x5000,
+otadata,  data, ota,     0xe000,   0x2000,
+app0,     app,  ota_0,   0x10000,  0x1C0000,
+app1,     app,  ota_1,   0x1D0000, 0x1C0000,
+audio,    data, 0x40,    0x390000, 0x40000,
+spiffs,   data, spiffs,  0x3D0000, 0x20000,
+coredump, data, coredump,0x3F0000, 0x10000,
