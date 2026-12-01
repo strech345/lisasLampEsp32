@@ -5,6 +5,7 @@
 
 #include <stdint.h>
 #include "audio_sounds.h"
+#include "audio_melody.h"
 
 #define SYNTH_PINK_ROWS 8 // Zeilen des Rosa-Rauschens (Voss-McCartney)
 #define SYNTH_RAIN_DROPS 4 // höchstens so viele Tropfen gleichzeitig
@@ -99,6 +100,8 @@ struct SynthState {
     SynthHandpan pan;
     // Wind in Blättern
     SynthWind wind;
+    // Melodien (SOUND_LULLABY … SOUND_MELODY_PREVIEW)
+    MelodyState melody;
 };
 
 // Füllt Sinustabelle und Handpan-Tabellen (einmalig). Kostet auf dem ESP32-C3 ≈ 100 ms Gleitkomma in Software —
@@ -107,6 +110,13 @@ void synthPrepareTables();
 
 // Setzt den Zustand für einen Klang auf Anfang (ruft synthPrepareTables(), falls noch nicht geschehen)
 void synthInit(SynthState& s, uint8_t sound, uint32_t seed);
+
+// Notentexte für das eigene Stück (FullConfig.melody) und die Probe aus dem Editor; der Text muss so lange gültig
+// bleiben, wie das Stück spielen kann (Puffer fester Größe, höchstens maxLen Zeichen werden gelesen)
+void synthSetMelodyTexts(const char* custom, const char* preview, uint16_t maxLen);
+
+// Sinustabelle (2048 Einträge, Q15; Index = oberste 11 Bit einer 32-Bit-Phase), für audio_melody
+const int16_t* synthSineTable();
 
 // Füllt n Mono-Proben (±32767). SOUND_OFF und unbekannte Klänge liefern Stille.
 void synthRender(SynthState& s, int16_t* out, int n);

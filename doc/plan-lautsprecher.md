@@ -1,6 +1,6 @@
 # Plan: Lautsprecher (MAX98357A) an den RDS-Pins
 
-_Stand: 01.12.2026 · Status: Pakete 1–3 fertig (Abschnitt „Töne“, Probeton, Lautstärke und Blenden; sieben Klänge; Klang je Szene, Wecker und Gute Nacht; Tests, [audio.md](audio.md)), Paket 4 offen; vorgezogen: P4.1 (Opus-Prototyp, gemessen) und P4.2 (Partition `audio`) umgesetzt_
+_Stand: 01.12.2026 · Status: Pakete 1–3 fertig (Abschnitt „Töne“, Probeton, Lautstärke und Blenden; sieben Klänge; Klang je Szene, Wecker und Gute Nacht; Tests, [audio.md](audio.md)); Paket 4: P4.1–P4.8 umgesetzt (P4.4: Skript fertig, Sprachausgabe mit Piper noch ungetestet, P4.8 ohne MIDI)_
 
 Dieses Dokument ist eine **Arbeitsanleitung**. Jeder Schritt ist so beschrieben, dass er einzeln umgesetzt,
 geprüft und committet werden kann. Schritte **der Reihe nach** abarbeiten; ein Schritt beginnt erst, wenn der
@@ -122,6 +122,9 @@ Wie Ereignistypen: **Nummern nie ändern, nur anhängen.** 4 Bit → höchstens 
 | 5 | `SOUND_STORM` | Gewitter | nach P2.3 (Wunsch) |
 | 6 | `SOUND_HANDPAN` | Handpan | nach P2.3 (Wunsch) |
 | 7 | `SOUND_WIND` | Wind im Baum | nach P2.3 (Wunsch) |
+| 8–11 | `SOUND_LULLABY`, `SOUND_MORNING`, `SOUND_STAR`, `SOUND_JOY` | Melodien | P4.7 |
+| 12 | `SOUND_MELODY_CUSTOM` | Eigenes Stück | P4.8 |
+| 15 | `SOUND_MELODY_PREVIEW` | nur intern: Probe aus dem Editor | P4.8 |
 
 `SOUND_COUNT` = höchste vergebene Nr. + 1. In der UI heißen die Klänge `sound.<nr>` in `de.js`/`en.js`.
 
@@ -727,7 +730,7 @@ großer Binärdaten kann der Test-Adapter nicht (nur Text-Bodies) → im Browser
 80 ms Pause in einen 60-ms-Puffer geschrieben → Stack überschrieben, Absturz nach der Uhrzeit-Ansage.
 LittleFS danach 108 von 128 KB belegt.
 
-## P4.4 Skript am Laptop und Sprachausgabe
+## P4.4 Skript am Laptop und Sprachausgabe ✅ Skript (01.12.2026; Piper und Stimme noch nicht heruntergeladen/getestet)
 
 Fertige, frei nutzbare deutsche Schnipsel für Uhrzeiten sind nicht bekannt. Texte werden **per Sprachausgabe
 erzeugt**: **Piper** mit der Stimme **Thorsten** (`de_DE-thorsten-medium`; Datensatz der Stimme unter CC0).
@@ -782,7 +785,10 @@ noch einmal in der Modellbeschreibung prüfen und in `doc/audio.md` vermerken.
 3. `audio_control.cpp` (P2.2) ruft bei den Ereignissen `audioSay()` mit der Liste aus `speech_plan` auf.
 4. Oberfläche: Minuten-Feld „Aufstehen ansagen nach“ bei den Wecker-Einstellungen (nur mit Lautsprecher und vorhandenen Ansagen).
 
-## P4.7 Melodien
+## P4.7 Melodien ✅ (01.12.2026)
+
+*Umgesetzt:* `audio_melody.h/.cpp` mit Host-Tests; statt „Weißt du, wie viel Sternlein stehen“ „Kleiner Stern“
+(„Ah ! vous dirai-je, maman“) und zusätzlich „Ode an die Freude“. Format und Klang: [audio.md](audio.md) → „Melodien“.
 
 1. Synthesizer mit 4 Stimmen in `lib/lamp_logic/src/audio_melody.h/.cpp`: Instrumente Spieluhr (Sinus + abklingende
    2./3. Harmonische), Glocke (2-Operator-FM), Flöte (Sinus, weicher Einsatz). Hüllkurve ADSR in Q15.
@@ -792,7 +798,10 @@ noch einmal in der Modellbeschreibung prüfen und in `doc/audio.md` vermerken.
    „Weißt du, wie viel Sternlein stehen“. Klang-Nummern hinter den vorhandenen (4-Bit-Grenze: höchstens 16 Klänge
    insgesamt; werden es mehr, `sound` auf 1 Byte erweitern).
 
-## P4.8 Eigene Stücke
+## P4.8 Eigene Stücke ✅ (01.12.2026, ohne MIDI)
+
+*Umgesetzt:* Feld `melody` in `FullConfig`, Editor `MelodyEditor.svelte` (Einstellungen → Töne), Probe über
+`POST /play_melody`. MIDI-Umwandlung (optional) nicht umgesetzt.
 
 1. Speicherort: beim Umsetzen entscheiden (z. B. eigene Kennung im Ansage-Paket, P4.3, oder Textfeld in der Konfiguration).
 2. Editor im Abschnitt „Töne“: Textfeld im Format aus P4.7, „Auf der Lampe anhören“, Speichern.

@@ -65,6 +65,23 @@ class TonTest(HotspotTest):
         self.rig.wait(r"Audio: stop", after=seq, timeout=5, src=["uart0"])
         self.wait_json("/get_speaker", lambda s: not s["playing"] and s["sound"] == 0, what="Ton aus")
 
+    def test_melodie_probe_und_eigenes_stueck(self):
+        """/play_melody: Fehler im Notentext → 400 mit Zeichen; gültig → Probe spielt (Klang 15) und endet nach einem
+        Durchlauf von selbst. /set_config speichert das eigene Stück und lehnt Fehler ab."""
+        self.switch("rdsClock", "rdsClockEnabled", False)
+        status, body = self.post_json("/play_melody", {"text": "C5/4 X5"})
+        self.assertEqual(status, 400)
+        self.assertIn("Zeichen 6", body.get("message", ""))
+        seq = self.rig.mark("Melodie-Probe")
+        self.post_ok("/play_melody", {"text": "t=240 C6/8 E6 G6"})  # 0,375 s + 1 s Nachklang
+        self.rig.wait(r"Audio: start sound=15", after=seq, timeout=3, src=["uart0"])
+        self.rig.wait(r"Audio: stop", after=seq, timeout=5, src=["uart0"])
+        status, body = self.post_json("/set_config", {"melody": "C5/3"})
+        self.assertEqual(status, 400)
+        self.assertIn("Stück, Zeichen", body.get("message", ""))
+        self.post_ok("/set_config", {"melody": "t=120 i=glocke C5/4 E5 G5"})
+        self.wait_json("/get_config", lambda c: c["melody"] == "t=120 i=glocke C5/4 E5 G5", what="Stück gespeichert")
+
     def test_rds_und_lautsprecher_schliessen_sich_aus(self):
         """Lautsprecher an → RDS an gibt 409; RDS an → Lautsprecher an und Probeton geben 409."""
         self.switch("rdsClock", "rdsClockEnabled", False)
@@ -86,7 +103,7 @@ class TonTest(HotspotTest):
             type(self).saved_brightness = 0
             self.console("led 4")
         cfg = self.get_json("/get_config")
-        self.assertEqual(cfg["limits"]["soundCount"], 8)
+        self.assertEqual(cfg["limits"]["soundCount"], 13)
         active, sets = cfg["activeSet"], cfg["sets"]
         sets[active]["sound"] = 3
         seq = self.rig.mark("Szenen-Klang")

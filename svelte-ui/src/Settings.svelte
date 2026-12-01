@@ -7,6 +7,7 @@
   import { getJson, postJson, authHeaders, downloadBytes, logout } from "./lib/api.js";
   import { isMockEnabled } from "./lib/mockData.js";
   import SpeechAnnouncements from "./components/SpeechAnnouncements.svelte";
+  import MelodyEditor from "./components/MelodyEditor.svelte";
   import { limits, applyLimits } from "./stores/limitsStore.js";
   import SystemMonitor from "./components/SystemMonitor.svelte";
   import EventLog from "./components/EventLog.svelte";
@@ -1744,9 +1745,10 @@
           {/if}
         </div>
 
-        <!-- Ansagen: nur bei eingeschaltetem Lautsprecher (Paket aus einem Ordner, P4.3) -->
+        <!-- Ansagen und eigenes Stück: nur bei eingeschaltetem Lautsprecher (P4.3, P4.8) -->
         {#if speakerOn}
           <SpeechAnnouncements />
+          <MelodyEditor />
         {/if}
         </fieldset>
       </div>

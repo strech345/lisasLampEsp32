@@ -5,6 +5,7 @@
 // Werden von der Firmware (über types.h) und von den Host-Tests (test/native) genutzt.
 // Achtung: FullConfig (mit Alarm) liegt binär im NVS — Größe/Reihenfolge nicht ändern (Reset beim Update).
 
+#include "audio_melody.h" // MELODY_TEXT_MAX
 #include <stdint.h>
 
 // Ein Wecker-Eintrag: wöchentlich (Wochentag) oder einmalig (Datum), Uhrzeit, aktiv/inaktiv.
@@ -56,6 +57,7 @@ struct FullConfig {
     uint8_t alarmSound     : 4; // Wecker: blendet über 70 % der Weckdauer ein
     uint8_t goodNightSound : 4; // Gute Nacht: blendet über die Gute-Nacht-Dauer aus
     uint8_t alarmAnnounceMin;   // Wecker: „Aufstehen“ + Uhrzeit ansagen nach so vielen Minuten (0 = aus, 1–60)
+    char melody[MELODY_TEXT_MAX]; // eigenes Stück (SOUND_MELODY_CUSTOM) als Notentext, audio_melody.h; mit 0 am Ende
 };
 
 #define MAX_TSF_ENTRIES 24 // so viele Router merkt sich der TSF-Fallback (je Router ein Eintrag)

@@ -65,5 +65,9 @@ bool sanitizeFullConfig(FullConfig& c) {
     clampTo<uint8_t>(snd, 0, SOUND_COUNT - 1, SOUND_OFF, changed);
     c.goodNightSound = snd;
     clampTo<uint8_t>(c.alarmAnnounceMin, 0, 60, 0, changed);
+    if(c.melody[MELODY_TEXT_MAX - 1] != '\0') { // Text muss mit 0 enden (sonst läse der Spieler darüber hinaus)
+        c.melody[MELODY_TEXT_MAX - 1] = '\0';
+        changed = true;
+    }
     return changed;
 }

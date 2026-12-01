@@ -1,6 +1,7 @@
 // JSON-Serialisierung/-Deserialisierung — Implementierung
 #include "json_utils.h"
 #include "audio_sounds.h"
+#include "audio_melody.h"
 #include "date_utils.h"
 
 // MIN_SYNC_INTERVAL_MIN als Text für Meldungen mit zwei Grenzwerten
@@ -32,6 +33,7 @@ String createConfigJson(const FullConfig& config) {
     doc["alarmSound"] = config.alarmSound;
     doc["goodNightSound"] = config.goodNightSound;
     doc["alarmAnnounceMin"] = config.alarmAnnounceMin;
+    doc["melody"] = config.melody;
 
     JsonArray alarmsArray = doc["alarms"].to<JsonArray>();
     for(int i = 0; i < MAX_ALARMS; ++i) {
@@ -182,6 +184,23 @@ bool parseConfigJson(const String& jsonString, FullConfig& config, String* error
     if(!readIntRange(doc["alarmAnnounceMin"], tmp.alarmAnnounceMin, 0, 60, v))
         return fail(error, "Aufstehen ansagen nach 0–60 Minuten.");
     tmp.alarmAnnounceMin = v;
+    // eigenes Stück: Notentext prüfen (leer = still)
+    JsonVariantConst mel = doc["melody"];
+    if(!mel.isNull()) {
+        if(!mel.is<const char*>())
+            return fail(error, "Stück (melody) muss Text sein.");
+        const char* text = mel.as<const char*>();
+        const size_t len = strlen(text);
+        if(len >= MELODY_TEXT_MAX)
+            return failf(error, "Stück: höchstens %ld Zeichen.", (long)(MELODY_TEXT_MAX - 1));
+        if(len > 0) {
+            const MelodyCheck mc = melodyCheck(text, (uint16_t)len);
+            if(!mc.ok)
+                return fail(error, (String("Stück, Zeichen ") + (mc.errorPos + 1) + ": " + mc.error + ".").c_str());
+        }
+        memset(tmp.melody, 0, sizeof(tmp.melody));
+        memcpy(tmp.melody, text, len);
+    }
     // brightnessMode aus dem JSON wird ignoriert (K8)
 
     JsonArrayConst alarmsArray = doc["alarms"].as<JsonArrayConst>();

@@ -2,6 +2,16 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **Skript für Ansagen:** `scripts/make_speech_clips.py <ordner>` wandelt MP3/M4A/WAV … in Opus um und kann mit der
+  Sprachausgabe Piper Texte aus `ansagen.txt` und eine ganze Uhrzeit-Stimme erzeugen (Anleitung in doc/audio.md).
+
+- **Melodien:** vier neue Klänge — Wiegenlied (Brahms, Spieluhr), Morgenstimmung (Grieg, Flöte), Kleiner Stern
+  (Spieluhr) und Ode an die Freude (Glocke) — wählbar für Szenen, Wecker und Gute Nacht; sie wiederholen sich mit
+  kurzer Pause. Dazu **Eigenes Stück:** Einstellungen → Töne → Eigenes Stück als Notentext (z. B. `t=90 i=glocke
+  C5/4 E5 G5 [C5 E5 G5]/2`), **Auf der Lampe anhören** spielt es einmal, **Speichern** prüft es (Fehler mit
+  Zeichenposition). Vorlage: „Alle meine Entchen“. **Die Lampen-Konfiguration wird beim Update einmal auf Standard
+  gesetzt** (neues Feld).
+
 - **Ansagen bei Wecker und Gute Nacht:** Beginnt der Wecker, sagt die Lampe den Gruß (`morgen`), die Uhrzeit und den
   Wochentag an; Gute Nacht beginnt mit `nacht`. Neu auf der Startseite unter dem Wecker-Klang: **„Aufstehen ansagen
   nach … min“** (0 = aus) — dann folgen `aufstehen` und die Uhrzeit. Je Ansage wird eine Variante zufällig gewählt;

@@ -114,6 +114,7 @@ void setup() {
     initTsfClock(&systemSettings, &wifiTracker);
     initRdsClock(&systemSettings, &wifiTracker, fromDeepSleep);
     initAudio(&systemSettings); // Lautsprecher: Queue + Task; I²S erst beim ersten Ton (nach RDS: wem gehören G5–G7)
+    audioSetCustomMelody(appConfig.melody); // eigenes Stück: der Spieler liest den Text direkt aus der Konfiguration
     initSpeechStore();          // Ansage-Paket in der Partition „audio“ prüfen
     initCelebration(&systemSettings);
     setAlarms(appConfig.alarms); // nächste Auslösezeit berechnen

@@ -599,6 +599,24 @@ bool audioPlayClips(const AudioClipRange* ranges, uint8_t count) {
     return true;
 }
 
+static char s_melodyPreview[MELODY_TEXT_MAX]; // Probe aus dem Editor (audioPlayMelodyPreview)
+
+void audioSetCustomMelody(const char* text) {
+    synthSetMelodyTexts(text, s_melodyPreview, MELODY_TEXT_MAX);
+}
+
+bool audioPlayMelodyPreview(const char* text) {
+    if(s_queue == nullptr || s_settings == nullptr || s_settings->rdsClockEnabled)
+        return false;
+    // Läuft schon eine Probe, liest der Spieler den Text gerade: neuen Text erst nach dem Neustart (PLAY) gültig —
+    // ein kurz gemischter Text spielt höchstens eine falsche Note, der Leser bleibt im Puffer (endet mit 0)
+    strncpy(s_melodyPreview, text, MELODY_TEXT_MAX - 1);
+    s_melodyPreview[MELODY_TEXT_MAX - 1] = '\0';
+    AudioCmd cmd = {AUDIO_CMD_PLAY, SOUND_MELODY_PREVIEW, 300};
+    s_running = true;
+    return xQueueSend(s_queue, &cmd, 0) == pdTRUE;
+}
+
 bool isSpeechPlaying() {
     return s_clipPending || s_clipActive;
 }

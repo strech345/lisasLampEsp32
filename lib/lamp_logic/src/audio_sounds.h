@@ -13,7 +13,15 @@
 #define SOUND_STORM 5      // Gewitter (Regen + fernes Donnergrollen)
 #define SOUND_HANDPAN 6    // Handpan (ruhige Melodie in D-Kurd, mit den Fingern gespielt)
 #define SOUND_WIND 7       // Sturm unter einem Baum (Wind in Böen, raschelnde Blätter)
-#define SOUND_COUNT 8      // höchste vergebene Nummer + 1
+// Melodien (audio_melody.cpp): Notentext, wiederholt mit Pause
+#define SOUND_LULLABY 8        // Brahms: Wiegenlied (Spieluhr)
+#define SOUND_MORNING 9        // Grieg: Morgenstimmung (Flöte)
+#define SOUND_STAR 10          // Funkel, funkel, kleiner Stern (Spieluhr)
+#define SOUND_JOY 11           // Beethoven: Ode an die Freude (Glocke)
+#define SOUND_MELODY_CUSTOM 12 // Eigenes Stück (Notentext aus FullConfig.melody)
+#define SOUND_COUNT 13     // höchste vergebene Nummer + 1
+// Nur intern (nicht wählbar, nicht gespeichert): Notentext aus dem Editor probehören (audioPlayMelodyPreview)
+#define SOUND_MELODY_PREVIEW 15
 
 #define AUDIO_SAMPLE_RATE 24000 // Proben pro Sekunde, 16 bit, mono (L = R)
 

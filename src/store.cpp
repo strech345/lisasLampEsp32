@@ -135,6 +135,11 @@ FullConfig getDefaultFullConfig() {
     defaultConfig.alarmSound = SOUND_OFF;     // Klang für Wecker und Gute Nacht wählt man selbst
     defaultConfig.goodNightSound = SOUND_OFF;
     defaultConfig.alarmAnnounceMin = 0; // aus
+    // eigenes Stück: Beispiel zum Abändern (Volkslied „Alle meine Entchen“)
+    strncpy(defaultConfig.melody,
+            "t=100 i=spieluhr C5/4 D5 E5 F5 | G5/2 G5 | A5/4 A5 A5 A5 | G5/1 | A5/4 A5 A5 A5 | G5/1 | "
+            "F5/4 F5 F5 F5 | E5/2 E5 | D5/4 D5 D5 D5 | C5/1",
+            MELODY_TEXT_MAX - 1);
 
     return defaultConfig;
 }

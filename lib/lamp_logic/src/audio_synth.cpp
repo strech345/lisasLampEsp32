@@ -10,6 +10,9 @@
 #define SINE_AT(phase) SINE[(phase) >> (32 - SINE_BITS)] // Tabellenwert zur 32-Bit-Phase
 static int16_t SINE[SINE_SIZE];
 static bool s_sineReady = false;
+static const char* s_melodyCustom = nullptr;  // eigenes Stück (FullConfig.melody)
+static const char* s_melodyPreview = nullptr; // Probe aus dem Editor
+static uint16_t s_melodyMax = 0;
 
 // --- Sanfter Ton (SOUND_CHIME) ---
 // Grundton C5 und Oberton eine Oktave höher (30 %), Anschlag alle 4 s, Abklingen mit Zeitkonstante 1 s.
@@ -152,7 +155,23 @@ void synthInit(SynthState& s, uint8_t sound, uint32_t seed) {
     } else if(sound == SOUND_WIND) {
         s.wind.gust = 9830; // Start mit leichtem Wind (0,3)
         s.wind.gustTarget = 9830;
+    } else if(melodyBuiltin(sound) != nullptr) {
+        melodyInit(s.melody, melodyBuiltin(sound), 0xFFFF); // eingebaut: endet mit 0
+    } else if(sound == SOUND_MELODY_CUSTOM || sound == SOUND_MELODY_PREVIEW) {
+        const char* t = sound == SOUND_MELODY_CUSTOM ? s_melodyCustom : s_melodyPreview;
+        melodyInit(s.melody, t != nullptr ? t : "", t != nullptr ? s_melodyMax : 0);
     }
+}
+
+void synthSetMelodyTexts(const char* custom, const char* preview, uint16_t maxLen) {
+    s_melodyCustom = custom;
+    s_melodyPreview = preview;
+    s_melodyMax = maxLen;
+}
+
+const int16_t* synthSineTable() {
+    synthPrepareTables();
+    return SINE;
 }
 
 // Begrenzt auf den 16-Bit-Bereich (±32767, symmetrisch)
@@ -452,6 +471,10 @@ static int32_t windSample(SynthState& s) {
 }
 
 void synthRender(SynthState& s, int16_t* out, int n) {
+    if(s.sound >= SOUND_LULLABY && s.sound <= SOUND_MELODY_PREVIEW && s.melody.text != nullptr) {
+        melodyRender(s.melody, out, n); // Melodien rechnen ihre Blöcke selbst
+        return;
+    }
     for(int i = 0; i < n; i++) {
         switch(s.sound) {
         case SOUND_CHIME:

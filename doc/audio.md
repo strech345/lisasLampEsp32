@@ -10,7 +10,8 @@ einschalten. Verdrahtung und Messwerte: [hardware.md](hardware.md) → „Lautsp
 
 | Datei | Aufgabe |
 |---|---|
-| `lib/lamp_logic/src/audio_sounds.h` | Klang-Nummern (0 Aus, 1 Sanfter Ton, 2 Rauschen, 3 Wellen, 4 Regen), Abtastrate 24 kHz |
+| `lib/lamp_logic/src/audio_sounds.h` | Klang-Nummern (0 Aus … 7 Wind, 8–11 Melodien, 12 Eigenes Stück; 15 nur intern: Probe), Abtastrate 24 kHz |
+| `lib/lamp_logic/src/audio_melody.h/.cpp` | Melodien: Notentext lesen und prüfen, Synthesizer mit 4 Stimmen (Spieluhr, Glocke, Flöte), eingebaute Stücke |
 | `lib/lamp_logic/src/audio_synth.h/.cpp` | Klangerzeuger in Ganzzahl-Rechnung (der ESP32-C3 hat keine FPU) |
 | `lib/lamp_logic/src/audio_gain.h/.cpp` | Lautstärke-Stufen, Grenze aus Ohm/Belastbarkeit, lineare Blenden (`Fade`) |
 | `include/audio.h`, `src/audio.cpp` | Audio-Task, Befehls-Queue, I²S-Treiber, Zustand |
@@ -51,6 +52,11 @@ gleiche Ausgabe, im Audio-Task je Start `esp_random()`).
 | 4 | Regen | gedämpftes rosa Rauschen (zwei Tiefpässe ≈ 600 Hz) plus ≈ 15 weiche Tropfen je Sekunde (30–100 % stark, ≈ 4 ms, höchstens 4 gleichzeitig) |
 | 5 | Gewitter | Regen plus fernes Donnergrollen alle 25–70 s (erstes nach 6–16 s): tiefes, rollendes Rauschen (≈ 140 Hz), schwillt 0,6–1,8 s an, klingt 2,5–5 s ab, kein Knall |
 | 6 | Handpan | ruhige Melodie in D-Kurd (D3 · A3 B♭3 C4 D4 E4 F4 G4 A4), 60–72 Schläge/min, Phrasen aus 4–8 Tönen meist schrittweise, 2–4 Schläge Pause, manchmal Zweiklang oder Ding; Ton = Grundton + Oktave (0,5 Hz verstimmt gedoppelt → Schweben) + Duodezime, Nachklang 2,8 / 1,8 / 0,9 s; Grundton unter ≈ 400 Hz zurückgenommen und Hochpass ≈ 200 Hz, Anschlag 15 ms weich (kleine Lautsprecher klirren und scheppern bei tiefen reinen Tönen und harten Spitzen), jedes Mal anders (Zufall) |
+| 8 | Wiegenlied (Brahms) | Spieluhr, Tempo 76, Pause 4 s vor der Wiederholung |
+| 9 | Morgenstimmung (Grieg, Anfang) | Flöte, Tempo 84 |
+| 10 | Kleiner Stern („Ah ! vous dirai-je, maman“) | Spieluhr, Tempo 88 |
+| 11 | Ode an die Freude (Beethoven) | Glocke, Tempo 108 |
+| 12 | Eigenes Stück | Notentext aus der Konfiguration (`melody`, Einstellungen → Töne → Eigenes Stück) |
 | 7 | Wind im Baum | Böen alle 2–7 s (20–100 %, sanft angesteuert): Rosa-Rauschen, in der Böe heller und lauter (nie unter 30 %), dazu raschelnde Blätter (Hochpass-Rauschen mit schnellem Flattern, Stärke ≈ Böe²) |
 
 Sinus aus einer Tabelle mit 2048 Werten (256 erzeugten bei klaren Tönen hörbare Nebentöne). Die Tabellen füllt
@@ -59,9 +65,37 @@ Ton, war I²S schon gestartet und der DMA-Vorrat lief leer (7 Unterläufe bei je
 `synthInit()` läuft außerdem vor dem I²S-Start. Tiefpässe und Hüllkurven
 im Tonpfad in 32 Bit (64-Bit-Produkte rechnet der ESP32-C3 in Software); Hüllkurven der Handpan alle 8 Proben.
 Rechenzeit auf dem Gerät je 10-ms-Block (01.12.2026): Wellen 0,61 ms, Gewitter 0,82 ms, Wind 0,72 ms, Regen 0,73 ms,
-Handpan 1,1–1,3 ms; Grenze 2 ms. Der Task loggt einmal pro Minute
+Handpan 1,1–1,3 ms, Melodie mit Glocke 0,55 ms; Grenze 2 ms. Der Task loggt einmal pro Minute
 `Audio: Block max … us in 60 s, Unterlaeufe …`, dazu jeden Unterlauf sofort (`Audio: Unterlauf (n seit Start)`) und
 jede Lücke über 40 ms (`Audio: … ms nicht drangekommen`) — so lässt sich ein Aussetzer einer Ursache zuordnen.
+
+## Melodien
+
+`audio_melody.cpp` liest einen **Notentext** und spielt ihn mit bis zu 4 Stimmen; am Ende beginnt das Stück nach der
+Pause von vorn. Beim Spielen wird immer nur das nächste Ereignis gelesen (nichts vorab übersetzt); `melodyCheck()`
+prüft einen Text mit demselben Leser (Lampe beim Speichern und Probehören, Host-Tests).
+
+| Angabe | Bedeutung |
+|---|---|
+| `t=90` | Tempo: Viertel je Minute (30–240) |
+| `i=spieluhr` · `glocke` · `floete` | Instrument |
+| `p=3` | Pause vor der Wiederholung in s (0–60; mindestens 0,5 s) |
+| `C5/4`, `F#4/8.`, `Bb4/2`, `H4` | Note A–G (H = B), `#`/`b`, Oktave 2–7, Länge /1 … /32, `.` punktiert; Oktave und Länge dürfen fehlen (wie davor) |
+| `./4` oder `-/4` | Pause |
+| `[C4 E4 G4]/2` | Akkord, höchstens 4 Töne |
+| Leerzeichen, `|`, `,` | trennen nur (Taktstriche zur Übersicht) |
+
+Instrumente (Hüllkurven alle 8 Proben): **Spieluhr** = Grundton + 2./3. Harmonische, Obertöne klingen schneller ab
+(0,35 s) als der Grundton (1,2 s); **Glocke** = 2-Operator-FM, Modulator 3,5 × Grundton, Index 2,5 klingt in 0,45 s ab,
+Lautstärke in 1,8 s; **Flöte** = Sinus + wenig Oktave, 60 ms Einsatz, hält 90 % der Notenlänge, 80 ms Ausklang. Töne
+unter C4 spielen mit 60 % (kleiner Lautsprecher). Eine Stimme je Ton; ist keine frei, übernimmt der leiseste Nachklang.
+Die eingebauten Stücke sind gemeinfrei, die Notensätze eigene (eine Oktave höher als üblich).
+
+**Eigenes Stück:** Feld `melody` in `FullConfig` (255 Zeichen + Endnull; Standard: „Alle meine Entchen“), über
+`/set_config` geprüft (Fehler: „Stück, Zeichen n: Grund.“). Der Spieler liest den Text direkt aus der Konfiguration
+(`audioSetCustomMelody`). **Probehören** im Editor: `POST /play_melody {"text"}` prüft (400 mit Zeichen und Grund), spielt
+den Text einmal (Klang 15, Dauer + 1 s, höchstens 1 min) und blendet dann wie der Probeton aus; `{"text":""}` beendet
+die Probe. Währenddessen wartet die Szenen-Steuerung.
 
 ## Klang je Modus (Szene, Wecker, Gute Nacht)
 
@@ -163,6 +197,24 @@ wartet. Endet der Wecker vorher, entfällt sie.
 
 Gemessen (01.12.2026, Testpaket 68,9 KB, 4 Einträge mit 91-teiliger Uhrzeit): Prüfung beim Start 88 ms; Heap nach
 mehreren Ansagen wie vorher; 0 Unterläufe.
+
+### Ansagen vorbereiten (Skript)
+
+`scripts/make_speech_clips.py <ordner>` (Python-Standardbibliothek + ffmpeg) arbeitet im Ansage-Ordner (nicht im Repo):
+
+- wandelt MP3, M4A, WAV, … in `<name>.opus` daneben um (Stille an den Enden weg, Lautheit −16 LUFS, 24 kHz mono,
+  12 kbit/s, 20-ms-Pakete); das Original bleibt, die Oberfläche überspringt es dann still;
+- spricht mit **Piper** jede Zeile aus `ansagen.txt` (`kennung: Text | Text`, Vorlage `scripts/ansagen.beispiel.txt`) →
+  `<kennung>.tts<n>.opus`;
+- `--uhrzeit <name>` erzeugt eine Uhrzeit-Stimme `uhrzeit.<name>/` mit allen 91 Teilen („Es ist“, „sieben Uhr“,
+  „einundzwanzig“, „heute ist Montag“);
+- lässt vorhandene `.opus` in Ruhe (`--neu` erzeugt alles neu) und zeigt am Ende Varianten, Längen und die geschätzte
+  Paketgröße (Warnung über 256 KB). Ohne Piper wird nur umgewandelt.
+
+Piper einrichten (einmalig, ≈ 60 MB): `pipx install piper-tts`, dazu die Stimme `de_DE-thorsten-medium.onnx` und
+`.onnx.json` von Hugging Face (`rhasspy/piper-voices`, Ordner `de/de_DE/thorsten/medium`). Aufruf dann mit
+`--modell <pfad>/de_DE-thorsten-medium.onnx`. Lizenz: Der Datensatz der Stimme „Thorsten“ ist laut Plan CC0 — **vor
+der Nutzung in der Modellbeschreibung (`MODEL_CARD`) prüfen** (noch nicht bestätigt).
 
 ## Ausschluss RDS ↔ Lautsprecher
 

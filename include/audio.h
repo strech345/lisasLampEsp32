@@ -26,6 +26,10 @@ struct AudioClipRange {
 bool audioPlayClips(const AudioClipRange* ranges, uint8_t count);
 // true, solange eine Ansage läuft oder ansteht
 bool isSpeechPlaying();
+// Einmal in setup(): Notentext des eigenen Stücks (FullConfig.melody, bleibt gültig; wird beim Spielen gelesen)
+void audioSetCustomMelody(const char* text);
+// Notentext aus dem Editor probehören (wird kopiert, höchstens MELODY_TEXT_MAX − 1 Zeichen); spielt bis audioStop
+bool audioPlayMelodyPreview(const char* text);
 // Prototyp P4.1: spielt den eingebauten Opus-Testclip (src/opus_test_clip.h, erzeugt von
 // scripts/make_opus_test_clip.py) und loggt Rechenzeit, Heap und Stack. false, wenn der Clip nicht eingebaut ist,
 // RDS an ist oder schon ein Ton läuft.

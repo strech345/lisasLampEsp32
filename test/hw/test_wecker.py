@@ -48,6 +48,8 @@ class WeckerTest(HotspotTest):
         if speaker:
             self.rig.wait(rf"Audio: Kontext alarm Klang {SOUND_HANDPAN}", after=seq, timeout=3, src=["uart0"])
             self.rig.wait(r"Audio: alarm einblenden \d+ ms", after=seq, timeout=3, src=["uart0"])
+            if self.get_json("/get_speech").get("valid"):  # mit Ansage-Paket: Gruß + Uhrzeit (Ereignis 0)
+                self.rig.wait(r"Audio: Ansage 0$", after=seq, timeout=3, src=["uart0"])
 
         # Kurzer Druck stoppt den Wecker
         seq_stop = self.rig.mark("Wecker stoppen")

@@ -32,6 +32,7 @@ export const mockConfig = {
   animationSpeed: 200,
   goodNightSound: 4,
   alarmAnnounceMin: 5,
+  melody: "t=100 i=spieluhr C5/4 D5 E5 F5 | G5/2 G5",
   alarmSound: 6,
 };
 

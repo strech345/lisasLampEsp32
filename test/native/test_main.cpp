@@ -9,6 +9,7 @@
 #include "alarm_calc.h"
 #include "audio_gain.h"
 #include "audio_synth.h"
+#include "audio_melody.h"
 #include "auth_logic.h"
 #include "check.h"
 #include "config_sanitize.h"
@@ -175,7 +176,7 @@ static void sanitize_repairs_sets_and_indices() {
     d.sets[1].animationMode = 7;
     d.sets[1].sound = 15; // ungültiger Klang → aus
     d.alarmSound = 15;
-    d.goodNightSound = 9;
+    d.goodNightSound = 14; // nicht vergeben
     d.alarmAnnounceMin = 61;
     CHECK(sanitizeFullConfig(d));
     CHECK_EQ(d.setCount, MAX_LIGHT_SETS);
@@ -1091,6 +1092,78 @@ static void speech_plan_events() {
     CHECK_EQ(speechPlanFor(SPEECH_EVENT_ALARM_START, {true, 8, 30, 7}, p, 2), 2); // Platz begrenzt
 }
 
+// --- Melodien (audio_melody) ---
+
+static void melody_check_texts() {
+    MelodyCheck c = melodyCheck("t=120 i=glocke C5/4 E5 G5 [C5 E5 G5]/2", 255);
+    CHECK(c.ok);
+    CHECK_EQ(c.notes, 4);
+    CHECK_EQ(c.durationMs, 2500); // 3 Viertel (je 0,5 s) + 1 Halbe (1 s) bei Tempo 120
+    c = melodyCheck("C5/4. D5/8 Bb4 F#5/16 ./4 -/2 H4", 255);
+    CHECK(c.ok);
+    CHECK_EQ(c.notes, 5);
+    c = melodyCheck("C5/4 X5", 255);
+    CHECK(!c.ok);
+    CHECK_EQ(c.errorPos, 5);
+    CHECK(!melodyCheck("C9", 255).ok);           // Oktave
+    CHECK(!melodyCheck("C5/3", 255).ok);         // Länge
+    CHECK(!melodyCheck("t=10 C5", 255).ok);      // Tempo
+    CHECK(!melodyCheck("i=geige C5", 255).ok);   // Instrument
+    CHECK(!melodyCheck("[C5 E5 G5 B5 D6]", 255).ok); // Akkord zu groß
+    CHECK(!melodyCheck("[C5 E5", 255).ok);       // Akkord offen
+    CHECK(!melodyCheck("C5D5", 255).ok);         // Leerzeichen fehlt
+    CHECK(!melodyCheck("t=90", 255).ok);         // keine Noten
+    CHECK(melodyCheck("i=fl\xc3\xb6te C5", 255).ok); // „flöte“ in UTF-8
+    // maxLen begrenzt das Lesen: „C5 D“ ohne Endnull hinter 4 Zeichen
+    const char buf[4] = {'C', '5', ' ', 'D'};
+    CHECK(melodyCheck(buf, 4).ok);
+    for(uint8_t snd = SOUND_LULLABY; snd <= SOUND_JOY; snd++) {
+        const char* t = melodyBuiltin(snd);
+        CHECK(t != nullptr && melodyCheck(t, 0xFFFF).ok);
+    }
+    CHECK(melodyBuiltin(SOUND_MELODY_CUSTOM) == nullptr);
+}
+
+static void melody_render_levels() {
+    static int16_t buf[20 * AUDIO_SAMPLE_RATE];
+    for(uint8_t snd = SOUND_LULLABY; snd <= SOUND_JOY; snd++) {
+        SynthState st;
+        synthInit(st, snd, 1);
+        for(int i = 0; i < 20 * AUDIO_SAMPLE_RATE; i += 240)
+            synthRender(st, buf + i, 240);
+        int32_t peak = 0;
+        int64_t sq = 0;
+        for(int i = 0; i < 20 * AUDIO_SAMPLE_RATE; i++) {
+            const int32_t v = buf[i] < 0 ? -buf[i] : buf[i];
+            peak = v > peak ? v : peak;
+            sq += (int64_t)buf[i] * buf[i];
+        }
+        const double rms = std::sqrt((double)sq / (20 * AUDIO_SAMPLE_RATE));
+        CHECK(peak < 32767); // nie übersteuert
+        CHECK(peak > 3000);  // hörbar
+        CHECK(rms > 300);
+        std::printf("  Melodie %u: Spitze %d, RMS %.0f\n", (unsigned)snd, (int)peak, rms);
+    }
+    // eigenes Stück und Probe: Text über synthSetMelodyTexts
+    static char custom[MELODY_TEXT_MAX] = "t=120 i=floete A5/4 A5";
+    static char preview[MELODY_TEXT_MAX] = "";
+    synthSetMelodyTexts(custom, preview, MELODY_TEXT_MAX);
+    SynthState st;
+    synthInit(st, SOUND_MELODY_CUSTOM, 1);
+    synthRender(st, buf, AUDIO_SAMPLE_RATE);
+    int32_t peak = 0;
+    for(int i = 0; i < AUDIO_SAMPLE_RATE; i++)
+        peak = buf[i] > peak ? buf[i] : peak;
+    CHECK(peak > 3000);
+    synthInit(st, SOUND_MELODY_PREVIEW, 1); // leere Probe: Stille, hängt nicht
+    synthRender(st, buf, AUDIO_SAMPLE_RATE);
+    peak = 0;
+    for(int i = 0; i < AUDIO_SAMPLE_RATE; i++)
+        peak = buf[i] > peak ? buf[i] : peak;
+    CHECK_EQ(peak, 0);
+    synthSetMelodyTexts(nullptr, nullptr, 0);
+}
+
 int main() {
     setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1); // wie TIMEZONE in wifi_controller.cpp
     tzset();
@@ -1156,6 +1229,8 @@ int main() {
     RUN(speech_valid_pack);
     RUN(speech_rejects_broken_packs);
     RUN(speech_plan_events);
+    RUN(melody_check_texts);
+    RUN(melody_render_levels);
 
     std::printf("\n%d Prüfungen, %d Fehler\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

@@ -32,6 +32,7 @@ const defaultConfig = {
   alarmDuration: 30,
   goodNightSound: 0, // Klang für Gute Nacht / Wecker (0 = keiner), nur bei Lautsprecher an wählbar
   alarmAnnounceMin: 0, // Wecker: „Aufstehen“ + Uhrzeit ansagen nach so vielen Minuten (0 = aus)
+  melody: "", // eigenes Stück als Notentext (Klang „Eigenes Stück“)
   alarmSound: 0,
   animationSpeed: 200,
 };
@@ -176,6 +177,12 @@ function createConfigStore() {
         [type]: value,
       }));
       this.post([type]);
+    },
+
+    // Eigenes Stück (Notentext); die Lampe prüft ihn und lehnt Fehler mit Zeichenposition ab
+    updateMelody(text) {
+      update((config) => ({ ...config, melody: text }));
+      return this.post(["melody"]);
     },
 
     // Neuer wöchentlicher Wecker (Montag 7:00) im ersten freien Platz

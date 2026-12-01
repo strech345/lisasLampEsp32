@@ -22,6 +22,7 @@
 #include "captive_portal.h" // requestFromHotspot
 #include "auth.h"
 #include "speech_store.h" // speechStatusJson, speechPackValid
+#include "audio_melody.h" // melodyCheck
 #include "audio.h" // isAudioBusy, audioCurrentSound, audioUnderruns (threadsicher: nur volatile lesen)
 #include <vector>
 #include <Arduino.h>
@@ -400,6 +401,40 @@ static void handlePlaySpeech(AsyncWebServerRequest* request, const String& body)
     request->send(200, "application/json", "{\"status\":\"ok\"}");
 }
 
+// POST /play_melody {"text"}: Notentext prüfen und einmal auf der Lampe spielen (Auftrag in loop(), auch bei
+// ausgeschaltetem Lautsprecher, wie der Probeton). Leerer Text beendet eine laufende Probe. 400 mit Zeichen und
+// Grund bei einem Fehler im Text, 409 bei RDS an.
+static void handlePlayMelody(AsyncWebServerRequest* request, const String& body) {
+    JsonDocument doc;
+    if(body.isEmpty() || deserializeJson(doc, body) || !doc["text"].is<const char*>()) {
+        sendError(request, 400, "Ungültiges JSON: text erforderlich.");
+        return;
+    }
+    const char* text = doc["text"].as<const char*>();
+    const size_t len = strlen(text);
+    if(len >= MELODY_TEXT_MAX) {
+        sendError(request, 400, (String("Höchstens ") + (MELODY_TEXT_MAX - 1) + " Zeichen.").c_str());
+        return;
+    }
+    static MelodyRequest req; // groß (≈ 260 Byte): nicht auf den Stack des Webserver-Tasks; der Callback kopiert
+    memset(&req, 0, sizeof(req));
+    if(len > 0) {
+        if(readSystemSettingsSnapshot().rdsClockEnabled) {
+            sendError(request, 409, "Erst RDS ausschalten.");
+            return;
+        }
+        const MelodyCheck mc = melodyCheck(text, (uint16_t)len);
+        if(!mc.ok) {
+            sendError(request, 400, (String("Zeichen ") + (mc.errorPos + 1) + ": " + mc.error + ".").c_str());
+            return;
+        }
+        memcpy(req.text, text, len);
+        req.durationMs = mc.durationMs > 0 ? mc.durationMs : 1;
+    }
+    g_stateCallback(STATE_CHANGE_PLAY_MELODY, &req);
+    request->send(200, "application/json", "{\"status\":\"ok\"}");
+}
+
 // POST /speaker_test: spielt 3 s den Probeton (Sanfter Ton) als Auftrag in loop(), auch bei ausgeschaltetem
 // Lautsprecher (zum Prüfen der Verdrahtung); 409, wenn RDS an ist (dann gehören G5–G7 dem RDS-Modul)
 static void handleSpeakerTest(AsyncWebServerRequest* request, const String&) {
@@ -648,6 +683,7 @@ std::vector<Route> initRouteHandlers(GenericStateUpdateCallback stateCallback) {
             {"/get_speech", HTTP_GET, handleGetSpeech},
             {"/play_speech", HTTP_POST, handlePlaySpeech},
             {"/speaker_test", HTTP_POST, handleSpeakerTest},
+            {"/play_melody", HTTP_POST, handlePlayMelody},
             {"/set_time", HTTP_POST, handleSetTime},
             {"/trigger_wifi_scan", HTTP_POST, handleTriggerWifiScan},
             {"/get_wifi_scan", HTTP_GET, handleGetWifiScan},
