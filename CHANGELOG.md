@@ -2,6 +2,10 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **Behoben: Aussetzer beim ersten Ton nach dem Start.** Die Tabellen der Klangerzeuger (Sinus, Handpan) wurden erst
+  beim ersten Ton berechnet (≈ 70–100 ms Gleitkomma ohne FPU), während I²S schon lief → 7 Unterläufe. Jetzt beim
+  Start. Neu im Log: jeder Unterlauf und jede Lücke über 40 ms im Audio-Task mit Zeitpunkt.
+
 - **Klänge zum Einschlafen überarbeitet und erweitert:** Wellen mit gleichmäßigem Puls (≈ 10 s), nie ganz still;
   Regen dunkler und sanfter. Neu: **Gewitter** (Regen + fernes Grollen), **Handpan** (ruhige, immer neue Melodie in
   D-Kurd) und **Wind im Baum** (Böen, raschelnde Blätter). Sauberere Töne (Sinustabelle 2048 statt 256 Werte),

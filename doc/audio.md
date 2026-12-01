@@ -60,7 +60,8 @@ Ton, war I²S schon gestartet und der DMA-Vorrat lief leer (7 Unterläufe bei je
 im Tonpfad in 32 Bit (64-Bit-Produkte rechnet der ESP32-C3 in Software); Hüllkurven der Handpan alle 8 Proben.
 Rechenzeit auf dem Gerät je 10-ms-Block (01.12.2026): Wellen 0,61 ms, Gewitter 0,82 ms, Wind 0,72 ms, Regen 0,73 ms,
 Handpan 1,1–1,3 ms; Grenze 2 ms. Der Task loggt einmal pro Minute
-`Audio: Block max … us in 60 s, Unterlaeufe …`.
+`Audio: Block max … us in 60 s, Unterlaeufe …`, dazu jeden Unterlauf sofort (`Audio: Unterlauf (n seit Start)`) und
+jede Lücke über 40 ms (`Audio: … ms nicht drangekommen`) — so lässt sich ein Aussetzer einer Ursache zuordnen.
 
 ## Klang je Szene
 
