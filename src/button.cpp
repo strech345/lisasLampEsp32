@@ -69,6 +69,37 @@ void initButtonCallbacks(FullConfig* pAppConfig, LampState* pLampState, WiFiTest
     s_wifiTracker = pWifiTracker;
 }
 
+// Helligkeit von Hand setzen (Drehknopf, Befehlszeile „led“): auf 0–7 begrenzen, sofort anzeigen und speichern.
+// Wie jede Bedienung beendet das Gute-Nacht/Sleep/Systemwarnung (→ Default); Alarm und Alerts bleiben.
+// Nur aus loop() aufrufen (LEDs und NVS).
+void setBrightnessManual(int newBrightness) {
+    if(newBrightness < 0)
+        newBrightness = 0;
+    if(newBrightness > 7)
+        newBrightness = 7;
+    const int currentBrightness = s_appConfig->brightnessMode;
+    if(newBrightness == currentBrightness)
+        return; // keine Änderung
+
+    s_appConfig->brightnessMode = (byte)newBrightness;
+    serialPrintf("Brightness mode changed from %d to: %d", currentBrightness, newBrightness);
+    setBrightnessLevel(s_appConfig->brightnessMode); // setzt Helligkeit und zeigt sofort an
+    saveFullConfig(*s_appConfig, true);
+    switch(*s_lampState) {
+    case LAMP_STATE_GOOD_NIGHT:
+        stopGoodNightMode();
+        *s_lampState = LAMP_STATE_DEFAULT;
+        break;
+    case LAMP_STATE_SLEEP:
+    case LAMP_STATE_SYS_WARNING:
+    case LAMP_STATE_SYS_ERROR:
+        *s_lampState = LAMP_STATE_DEFAULT;
+        break;
+    default:
+        break;
+    }
+}
+
 // Callback für alle Encoder-Ereignisse: Drehen, kurzer Druck, langer Druck und Boot-Button
 void myRotaryEncoderCallback(RotaryEncoderEventType eventType, int16_t value) {
     switch(eventType) {
@@ -92,40 +123,8 @@ void myRotaryEncoderCallback(RotaryEncoderEventType eventType, int16_t value) {
         }
         // Bedienung hat Vorrang vor der Hotspot-Animation
         dismissApAnimation();
-        // Helligkeit ändern (0–7) mit relativer Steuerung, sofort speichern und anwenden
-        int currentBrightness = s_appConfig->brightnessMode;
-        int newBrightness = currentBrightness + value;
-        serialPrintf("Rotary encoder rotated by %d, changing brightness from %d to %d", (int)value, currentBrightness,
-                     newBrightness);
-
-        // Begrenzungen intern prüfen (0-7)
-        if(newBrightness < 0)
-            newBrightness = 0;
-        if(newBrightness > 7)
-            newBrightness = 7;
-
-        if(newBrightness == currentBrightness)
-            break; // Keine Änderung
-
-        s_appConfig->brightnessMode = (byte)newBrightness;
-        serialPrintf("Brightness mode changed by %d to: %d", (int)value, newBrightness);
-        setBrightnessLevel(s_appConfig->brightnessMode); // setzt Helligkeit und zeigt sofort an
-        saveFullConfig(*s_appConfig, true);
-        // Drehen heißt "Lampe benutzen": Gute-Nacht wirklich beenden, Sleep/Systemwarnung → Default,
-        // damit Zustand und LEDs konsistent sind. Alarm und Alerts bleiben unverändert.
-        switch(*s_lampState) {
-        case LAMP_STATE_GOOD_NIGHT:
-            stopGoodNightMode();
-            *s_lampState = LAMP_STATE_DEFAULT;
-            break;
-        case LAMP_STATE_SLEEP:
-        case LAMP_STATE_SYS_WARNING:
-        case LAMP_STATE_SYS_ERROR:
-            *s_lampState = LAMP_STATE_DEFAULT;
-            break;
-        default:
-            break;
-        }
+        serialPrintf("Rotary encoder rotated by %d", (int)value);
+        setBrightnessManual(s_appConfig->brightnessMode + value);
         break;
     }
     case RotaryEncoderEventType::ShortBootClick:

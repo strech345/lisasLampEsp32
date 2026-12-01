@@ -13,6 +13,7 @@
 #include "store.h"
 #include "tsf_clock.h"
 #include "audio.h"
+#include "button.h"
 
 #define CONSOLE_LINE_MAX 512 // längste Zeile (set {json} mit Passwörtern passt locker hinein)
 // Längere Antworten in Stücke teilen: der Test-Adapter puffert nur ≈ 512 Zeichen pro Zeile
@@ -102,7 +103,7 @@ static void runLine(char* line) {
 
     if(strcmp(cmd, "help") == 0) {
         reply("help", "get | set {json} | backup | restore | net | time | ap on|off | sync | scan | scan? | test <ssid> [pw] | test? | "
-                      "tune | tune? | tune clear | tsf | tsf add <b64> | tsf load | audio | audio play <nr> | audio stop | audio opus | "
+                      "tune | tune? | tune clear | tsf | tsf add <b64> | tsf load | audio | audio play <nr> | audio stop | audio opus | led | led <0-7> | "
                       "restart | factory_reset");
     } else if(strcmp(cmd, "get") == 0) {
         reply("get", createSystemConfigJson(readSystemSettingsSnapshot()));
@@ -201,6 +202,19 @@ static void runLine(char* line) {
             reply("tsf", "cleared");
         } else {
             reply("err", "tsf | tsf add <base64> | tsf load | tsf clear");
+        }
+    } else if(strcmp(cmd, "led") == 0) {
+        // Helligkeit wie am Drehknopf: "led" = aktuelle Stufe, "led <0-7>" = setzen (0 = aus, NeoPixel-Daten stoppen)
+        if(*arg != '\0') {
+            const int level = atoi(arg);
+            if(level < 0 || level > 7 || (level == 0 && arg[0] != '0')) {
+                reply("err", "led <0-7>");
+                return;
+            }
+            setBrightnessManual(level);
+            reply("led", String(level)); // Schnappschuss wäre erst nach dem nächsten loop()-Durchlauf aktuell
+        } else {
+            reply("led", String(readConfigSnapshot().brightnessMode));
         }
     } else if(strcmp(cmd, "audio") == 0) {
         // Lautsprecher: "audio" = Zustand, "audio play <nr>" = Klang starten (audio_sounds.h), "audio stop" = Ruhe,
