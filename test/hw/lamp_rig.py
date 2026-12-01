@@ -205,7 +205,7 @@ class LampTest(unittest.TestCase):
         if not cls.rig.connected():
             cls.rig.close()
             raise unittest.SkipTest("Test-Adapter nicht verbunden (rig status)")
-        cls.rig.up()  # UART der Lampe öffnen, Status-LED und RDS-Strom überwachen
+        cls.rig.up()  # UART der Lampe öffnen, Status-LED überwachen
         reset_lamp_at_exit(cls.rig)  # TSF jetzt sichern; am Ende aller Tests: Lampe vollständig zurücksetzen
 
     @classmethod

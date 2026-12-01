@@ -79,7 +79,7 @@ base_url = "http://4.3.2.1"
 # --- rig up -------------------------------------------------------------------
 [setup]
 uart = ["lamp"]
-watch = ["status_led", "rds_power"]
+watch = ["status_led"] # rds_power (G7) nicht: mit Lautsprecher ist G7 I²S-DIN, die Flanken überfluten den Adapter
 
 # --- rig test -----------------------------------------------------------------
 [tests]
