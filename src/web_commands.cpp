@@ -79,6 +79,10 @@ static unsigned long s_speakerTestStopAt = 0; // Probeton beenden (0 = keiner l√
 static const unsigned long SPEAKER_TEST_MS = 3000;  // Dauer des Probetons
 static const uint16_t SPEAKER_TEST_FADE_MS = 300;   // Ausklingen am Ende
 
+bool isSpeakerTestRunning() {
+    return s_speakerTestStopAt != 0;
+}
+
 // Merkt sich die Zeiger auf den globalen Zustand (einmal in setup() aufrufen)
 void initWebCommands(FullConfig* appConfig, SystemSettings* systemSettings) {
     s_appConfig = appConfig;

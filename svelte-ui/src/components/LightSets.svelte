@@ -1,8 +1,9 @@
 <script>
-  // Szenen: bis zu 6 Kombinationen aus Lichtfarbe und Animation. Eines ist aktiv; am Drehknopf
-  // wechselt "gedrückt halten + drehen" zwischen den Sets.
+  // Szenen: bis zu 6 Kombinationen aus Lichtfarbe, Animation und (bei eingeschaltetem Lautsprecher) Klang.
+  // Eines ist aktiv; am Drehknopf wechselt "gedrückt halten + drehen" zwischen den Sets.
   import { configStore } from "../stores/configStore.js";
   import { limits } from "../stores/limitsStore.js";
+  import { speakerEnabled } from "../stores/systemStore.js";
   import { t } from "../lib/i18n.js";
 
   // Lichtfarben; Reihenfolge = Anzeige, id = colorMode in der Firmware
@@ -11,6 +12,8 @@
   const animationModes = [{ id: 0 }, { id: 1 }, { id: 2 }]; // Namen: anim.N im Wörterbuch
 
   $: sets = $configStore.sets || [];
+  // Klänge 0 … soundCount − 1 (Namen: sound.N im Wörterbuch); die Liste kommt von der Firmware
+  $: sounds = Array.from({ length: $limits.soundCount || 1 }, (_, id) => id);
   $: activeSet = $configStore.activeSet ?? 0;
 
   // RGB-Objekt → "#RRGGBB" für das Farbfeld
@@ -53,7 +56,7 @@
 
 <div class="sets">
   {#each sets as set, i}
-    <div class="set-row" class:active={i === activeSet}>
+    <div class="set-row" class:active={i === activeSet} class:with-sound={$speakerEnabled}>
       <input
         type="radio"
         name="activeSet"
@@ -108,6 +111,20 @@
         {/each}
       </select>
 
+      <!-- Klang der Szene: nur bei eingeschaltetem Lautsprecher (Settings → Töne) -->
+      {#if $speakerEnabled}
+        <select
+          class="sound-select"
+          aria-label={$t("sets.ariaSound", { n: i + 1 })}
+          value={set.sound ?? 0}
+          on:change={(e) => configStore.updateSet(i, { sound: parseInt(e.target.value) })}
+        >
+          {#each sounds as id}
+            <option value={id}>{$t("sound." + id)}</option>
+          {/each}
+        </select>
+      {/if}
+
       {#if sets.length > 1}
         <button
           type="button"
@@ -151,6 +168,11 @@
     padding: var(--row-pad);
     border-radius: 6px;
     border: 1px solid transparent;
+  }
+
+  /* Mit Klang-Auswahl: drei Auswahllisten teilen sich die Zeile */
+  .set-row.with-sound {
+    grid-template-columns: 2.5rem repeat(3, minmax(0, 1fr)) 2rem;
   }
 
   .set-row.active {
@@ -224,6 +246,18 @@
     font-size: 0.85rem;
     opacity: 0.75;
     margin: 0;
+  }
+
+  /* Schmale Bildschirme mit Klang-Auswahl: Klang in einer zweiten Zeile unter Farbe und Animation, damit die
+     Lichtfarbe lesbar bleibt (Radio und Löschen-Knopf bleiben in der ersten Zeile) */
+  @media (max-width: 480px) {
+    .set-row.with-sound {
+      grid-template-columns: var(--row-cols);
+    }
+    .set-row.with-sound .sound-select {
+      grid-column: 2 / 4;
+      grid-row: 2;
+    }
   }
 
   /* Schmale Bildschirme: kleinere Schrift und weniger Platz für den Pfeil → mehr Text sichtbar */

@@ -18,6 +18,9 @@ void queueWebCommand(StateChangeType type, void* data);
 // false = Warteschlange voll (Handler antwortet 503) oder kein Speicher.
 bool queueJsonCommand(StateChangeType type, const String& body);
 
+// true, solange der Probeton von /speaker_test läuft (3 s) — die Szenen-Steuerung (audio_control) wartet so lange
+bool isSpeakerTestRunning();
+
 // Führt abgelegte Aufträge und verzögerte Aktionen (WLAN-Neustart, Neustart) aus — nur aus loop()
 void processWebCommands();
 

@@ -88,9 +88,16 @@ Hält man weiter, startet nach 2 s zusätzlich das WLAN (siehe unten) — die La
 
 ## Szenen (Hauptseite der Weboberfläche)
 
-Eine Szene ist eine Kombination aus Lichtfarbe und Animation. Es gibt bis zu **6 Szenen**; eine ist aktiv
+Eine Szene ist eine Kombination aus Lichtfarbe, Animation und **Klang**. Es gibt bis zu **6 Szenen**; eine ist aktiv
 (in der Weboberfläche auswählen oder am Drehknopf: gedrückt halten + drehen). Szenen lassen sich
 hinzufügen, ändern und löschen (mindestens eine bleibt).
+
+**Klang je Szene** (nur sichtbar, wenn unter Einstellungen → Töne der Lautsprecher an ist): Aus, Sanfter Ton,
+Rauschen, Wellen oder Regen. Der Klang spielt, solange die Szene im Normalbetrieb leuchtet (auch bei
+Systemwarnung); er blendet über 2 s ein und beim Ausschalten über 1,5 s aus. Wechselt die Szene auf einen anderen
+Klang, blendet der alte kurz aus (0,5 s), dann der neue ein. Hinweise und die Hotspot-Animation unterbrechen ihn
+nicht; Wecker, Gute Nacht und Feier-Modus spielen (noch) keinen Klang. Auf schmalen Bildschirmen steht die
+Klang-Auswahl in einer zweiten Zeile unter Farbe und Animation. Standard: alle Szenen ohne Klang.
 
 | Standard-Szene | Lichtfarbe | Animation |
 |---|---|---|

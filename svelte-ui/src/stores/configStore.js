@@ -12,15 +12,15 @@ const DEFAULT_MAX_ALARMS = 16;
 // Freier Wecker-Platz: weder wöchentlich (day > 0) noch einmalig (once)
 const EMPTY_ALARM = { day: 0, hour: 0, minute: 0, active: false, once: false };
 
-// Neues Set beim Hinzufügen: Neutralweiß, statisch
-const NEW_SET = { colorMode: 1, animationMode: 0, color: { r: 255, g: 255, b: 255 } };
+// Neues Set beim Hinzufügen: Neutralweiß, statisch, ohne Klang
+const NEW_SET = { colorMode: 1, animationMode: 0, sound: 0, color: { r: 255, g: 255, b: 255 } };
 
 // Startwerte bis die Konfiguration vom Gerät geladen ist (entsprechen den Firmware-Standardwerten)
 const defaultConfig = {
   sets: [
-    { colorMode: 1, animationMode: 0, color: { r: 255, g: 255, b: 255 } },
-    { colorMode: 2, animationMode: 1, color: { r: 255, g: 255, b: 255 } },
-    { colorMode: 4, animationMode: 2, color: { r: 255, g: 255, b: 255 } },
+    { colorMode: 1, animationMode: 0, sound: 0, color: { r: 255, g: 255, b: 255 } },
+    { colorMode: 2, animationMode: 1, sound: 0, color: { r: 255, g: 255, b: 255 } },
+    { colorMode: 4, animationMode: 2, sound: 0, color: { r: 255, g: 255, b: 255 } },
   ],
   activeSet: 1,
   alarms: Array(DEFAULT_MAX_ALARMS)

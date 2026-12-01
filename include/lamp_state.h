@@ -15,6 +15,9 @@ void checkAndApplyColorMode(const FullConfig& config);
 // Zustandsmaschine: bestimmt anhand aller aktiven Modi welcher LED-Effekt gilt
 void checkLampState();
 
+// Zustand ohne Überlagerung: während eines kurzen Hinweises oder der Hotspot-Animation der Zustand davor
+LampState getBaseLampState();
+
 // Wendet den aktuellen Zustand auf die LEDs an (getrennt von checkLampState für bessere Kontrolle)
 void updateLed();
 

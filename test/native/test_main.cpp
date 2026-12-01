@@ -134,8 +134,8 @@ static void date_days_and_leap_years() {
 static FullConfig goodConfig() {
     FullConfig c;
     std::memset(&c, 0, sizeof(c));
-    c.sets[0] = {1, 0, {255, 255, 255}};
-    c.sets[1] = {2, 1, {255, 255, 255}};
+    c.sets[0] = {1, 0, SOUND_OFF, {255, 255, 255}};
+    c.sets[1] = {2, 1, SOUND_WAVES, {255, 255, 255}};
     c.setCount = 2;
     c.activeSet = 1;
     c.brightnessMode = 5;
@@ -168,10 +168,21 @@ static void sanitize_repairs_sets_and_indices() {
     d.setCount = 40;
     d.sets[1].colorMode = 9;
     d.sets[1].animationMode = 7;
+    d.sets[1].sound = 15; // ungültiger Klang → aus
     CHECK(sanitizeFullConfig(d));
     CHECK_EQ(d.setCount, MAX_LIGHT_SETS);
     CHECK_EQ(d.sets[1].colorMode, 1);
     CHECK_EQ(d.sets[1].animationMode, 0);
+    CHECK_EQ(d.sets[1].sound, SOUND_OFF);
+}
+
+// Klang einer Szene: gültige Werte bleiben, die Szene bleibt 5 Byte groß (Bitfelder teilen sich ein Byte)
+static void sanitize_keeps_valid_sound() {
+    FullConfig c = goodConfig();
+    CHECK(!sanitizeFullConfig(c));
+    CHECK_EQ(c.sets[1].sound, SOUND_WAVES);
+    CHECK_EQ(c.sets[1].animationMode, 1);
+    CHECK_EQ((int)sizeof(LightSet), 5);
 }
 
 static void sanitize_clears_broken_alarms_and_durations() {
@@ -832,6 +843,7 @@ int main() {
     RUN(date_days_and_leap_years);
     RUN(sanitize_keeps_valid_config);
     RUN(sanitize_repairs_sets_and_indices);
+    RUN(sanitize_keeps_valid_sound);
     RUN(sanitize_clears_broken_alarms_and_durations);
     RUN(sleep_no_events_full_interval);
     RUN(sleep_alarm_running_or_imminent);

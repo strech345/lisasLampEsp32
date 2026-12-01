@@ -29,11 +29,15 @@ struct RGB {
     uint8_t b;
 };
 
-// Ein Szene: Lichtfarbe + Animation (in der Weboberfläche anlegbar, per Drücken + Drehen wählbar)
+// Eine Szene: Lichtfarbe + Animation + Klang (in der Weboberfläche anlegbar, per Drücken + Drehen wählbar).
+// animationMode und sound teilen sich ein Byte (Bitfelder): Die Szene bleibt 5 Byte groß, gespeicherte Szenen
+// von vorher lesen sich unverändert (sound im oberen Halbbyte war 0). Bitfelder haben keine Adresse — für
+// Referenzen einen Zwischenwert nehmen.
 struct LightSet {
-    uint8_t colorMode;     // 0=Kaltweiß, 1=Neutralweiß, 2=Warmweiß, 3=Eigene Farbe, 4=Kerzenlicht
-    uint8_t animationMode; // 0=Statisch, 1=Atmen, 2=Flamme
-    RGB color;          // nur bei colorMode 3 (Eigene Farbe)
+    uint8_t colorMode;         // 0=Kaltweiß, 1=Neutralweiß, 2=Warmweiß, 3=Eigene Farbe, 4=Kerzenlicht
+    uint8_t animationMode : 4; // 0=Statisch, 1=Atmen, 2=Flamme
+    uint8_t sound         : 4; // Klang der Szene (audio_sounds.h), SOUND_OFF = keiner
+    RGB color;                 // nur bei colorMode 3 (Eigene Farbe)
 };
 
 #define MAX_LIGHT_SETS 6

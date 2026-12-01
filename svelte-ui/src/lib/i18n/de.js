@@ -76,6 +76,7 @@ export default {
   "sets.titleActivate": "Diese Szene aktivieren",
   "sets.ariaColor": "Lichtfarbe Szene {n}",
   "sets.ariaCustom": "Eigene Farbe Szene {n}",
+  "sets.ariaSound": "Klang Szene {n}",
   "sets.ariaAnim": "Animation Szene {n}",
   "sets.ariaDelete": "Szene {n} löschen",
   "sets.delete": "Löschen",

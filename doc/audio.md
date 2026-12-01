@@ -53,6 +53,23 @@ gleiche Ausgabe, im Audio-Task je Start `esp_random()`).
 Rechenzeit auf dem Gerät je 10-ms-Block: höchstens 0,64 ms (Regen), Grenze 2 ms. Der Task loggt einmal pro Minute
 `Audio: Block max … us in 60 s, Unterlaeufe …`.
 
+## Klang je Szene
+
+Jede Szene hat ein 4-Bit-Feld `sound` (im selben Byte wie `animationMode`, die Szene bleibt 5 Byte).
+`audio_control.cpp` vergleicht in jedem `loop()`-Durchlauf (nach `updateLed()`) den Soll-Klang mit dem, den sie
+gestartet hat, und schickt nur bei einer Änderung einen Befehl:
+
+| Lage | Befehl |
+|---|---|
+| Soll aus (Licht aus, Lautsprecher aus, Wecker/Gute Nacht/Party/Sleep, Szene ohne Klang) | `audioStop(1500)` |
+| anderer Klang | `audioStop(500)`, sobald der Task frei ist `audioPlay(neu, 2000)` |
+| gleicher Klang, aber der Task ist still (Probeton vorbei, `audio stop`, OTA) | neu starten |
+| Probeton läuft | warten |
+
+Soll-Klang nur im **Grundzustand** Normalbetrieb, Systemwarnung oder Systemfehler mit Helligkeit > 0; während
+eines Hinweises oder der Hotspot-Animation zählt der Zustand davor. Jede Änderung des Solls loggt
+`Audio: Szene <nr> Klang <nr>`.
+
 ## Lautstärke und Blenden
 
 Verstärkung je Probe = **Lautstärke** · **Blende** (beides Q15, 32767 = 1,0):

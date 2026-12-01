@@ -1,5 +1,6 @@
 // JSON-Serialisierung/-Deserialisierung — Implementierung
 #include "json_utils.h"
+#include "audio_sounds.h"
 #include "date_utils.h"
 
 // MIN_SYNC_INTERVAL_MIN als Text für Meldungen mit zwei Grenzwerten
@@ -17,6 +18,7 @@ String createConfigJson(const FullConfig& config) {
         JsonObject s = setsArray.add<JsonObject>();
         s["colorMode"] = config.sets[i].colorMode;
         s["animationMode"] = config.sets[i].animationMode;
+        s["sound"] = config.sets[i].sound;
         JsonObject c = s["color"].to<JsonObject>();
         c["r"] = config.sets[i].color.r;
         c["g"] = config.sets[i].color.g;
@@ -71,6 +73,7 @@ void fillLimitsJson(JsonObject obj) {
     for(int8_t l : TX_LEVELS)
         tx.add(l);
     obj["maxSets"] = MAX_LIGHT_SETS;
+    obj["soundCount"] = SOUND_COUNT; // Klänge 0 … soundCount − 1 (Namen sound.<nr> in der Oberfläche)
     obj["maxLeds"] = MAX_LED_COUNT;
     obj["maxCelebrations"] = MAX_CELEBRATIONS;
     obj["lampNameMax"] = LAMP_NAME_MAX_LEN;
@@ -136,6 +139,9 @@ bool parseConfigJson(const String& jsonString, FullConfig& config, String* error
             sets[i].colorMode = v;
             if(!readIntRange(s["animationMode"], 0, 0, 2, v)) return fail(error, "Animation muss 0–2 sein.");
             sets[i].animationMode = v;
+            if(!readIntRange(s["sound"], SOUND_OFF, 0, SOUND_COUNT - 1, v))
+                return failf(error, "Klang (sound) muss 0–%ld sein.", (long)(SOUND_COUNT - 1));
+            sets[i].sound = v;
             JsonObjectConst c = s["color"].as<JsonObjectConst>();
             if(!readIntRange(c["r"], 255, 0, 255, v)) return fail(error, "Rotwert muss 0–255 sein.");
             sets[i].color.r = v;

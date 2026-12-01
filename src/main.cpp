@@ -18,6 +18,7 @@
 #include "led.h"
 #include "rds_clock.h"
 #include "audio.h"
+#include "audio_control.h"
 #include "rtc_persist.h"
 #include "route_handlers.h"
 #include "rtc_crystal.h"
@@ -172,6 +173,7 @@ void loop() {
 
     // --- Ausgaben und Verwaltung ---
     updateLed();
+    audioControlLoop(appConfig, systemSettings); // Klang der Szene (nach updateLed: gleicher Zustand wie die LEDs)
     checkToSave();
     systemInfoLoop(); // Treiberwerte für den Systemmonitor (WLAN, Hotspot-Geräte, Temperatur)
     sharedStateLoop(); // geänderte Config/Einstellungen und Status für die Webhandler veröffentlichen

@@ -454,7 +454,7 @@ Log einmal pro Minute: `Audio: Block max … us in 60 s, Unterlaeufe …`. Hörp
 
 ---
 
-## P2.2 Klang je Szene
+## P2.2 Klang je Szene ✅ (01.12.2026)
 
 **Ziel:** Jede Szene hat „Aus“ oder einen Klang; er spielt, solange die Szene leuchtet.
 
@@ -480,6 +480,12 @@ i18n, `test/native/test_main.cpp`, `doc/bedienung.md`, `doc/zustaende.md`
 
 **Fertig, wenn:** Tests grün; Szene mit „Wellen“ → Wellen blenden ein; Szene ohne Klang → Ruhe; Licht aus → Klang
 blendet aus, danach Deep Sleep möglich; Hotspot-Hinweis unterbricht den Ton nicht; Werte bleiben nach Neustart.
+
+*Umgesetzt:* Szenenwechsel: alten Klang 0,5 s ausblenden, den neuen erst starten, wenn der Audio-Task frei ist.
+Läuft der Probeton, wartet die Steuerung (`isSpeakerTestRunning()`), danach startet der Szenen-Klang neu.
+Auf schmalen Bildschirmen (≤ 480 px) steht die Klang-Auswahl in einer zweiten Zeile. Nebenbei behoben: Die
+Oberfläche lud Name/Party-Tage/Lautsprecher beim ersten Öffnen nicht (`loadLampName()` lief nur nach einem
+Verbindungsabbruch).
 
 **Commit-Vorschlag:** `feat(ton): Klang je Szene`
 

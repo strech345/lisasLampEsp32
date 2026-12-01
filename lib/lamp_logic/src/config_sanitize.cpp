@@ -1,6 +1,7 @@
 // Plausibilisierung der Lampen-Konfiguration — Implementierung (siehe config_sanitize.h)
 #include "config_sanitize.h"
 #include <string.h>
+#include "audio_sounds.h"
 #include "date_utils.h"
 
 // Setzt v auf def, wenn es außerhalb [lo, hi] liegt; merkt die Änderung in changed
@@ -29,13 +30,19 @@ bool sanitizeFullConfig(FullConfig& c) {
         c.setCount = 1;
         c.sets[0].colorMode = 1;     // Neutralweiß
         c.sets[0].animationMode = 0; // statisch
+        c.sets[0].sound = SOUND_OFF;
         c.sets[0].color = {255, 255, 255};
         changed = true;
     }
     clampTo<uint8_t>(c.setCount, 1, MAX_LIGHT_SETS, MAX_LIGHT_SETS, changed);
     for(uint8_t i = 0; i < c.setCount; i++) {
         clampTo<uint8_t>(c.sets[i].colorMode, 0, 4, 1, changed);
-        clampTo<uint8_t>(c.sets[i].animationMode, 0, 2, 0, changed);
+        uint8_t anim = c.sets[i].animationMode; // Bitfelder: über Zwischenwerte prüfen
+        clampTo<uint8_t>(anim, 0, 2, 0, changed);
+        c.sets[i].animationMode = anim;
+        uint8_t sound = c.sets[i].sound;
+        clampTo<uint8_t>(sound, 0, SOUND_COUNT - 1, SOUND_OFF, changed);
+        c.sets[i].sound = sound;
     }
     clampTo<uint8_t>(c.activeSet, 0, c.setCount - 1, 0, changed);
     clampTo<uint8_t>(c.brightnessMode, 0, 7, 7, changed);

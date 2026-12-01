@@ -7,6 +7,7 @@ import { writable } from "svelte/store";
 export const limits = writable({
   maxAlarms: 16,
   maxSets: 6,
+  soundCount: 5, // Klänge 0 … soundCount − 1 (Namen sound.<nr> im Wörterbuch)
   maxLeds: 16,
   maxCelebrations: 8,
   lampNameMax: 20,

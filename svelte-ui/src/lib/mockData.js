@@ -4,7 +4,7 @@
 export const mockConfig = {
   sets: [
     { colorMode: 1, animationMode: 0, color: { r: 255, g: 255, b: 255 } },
-    { colorMode: 2, animationMode: 1, color: { r: 255, g: 255, b: 255 } },
+    { colorMode: 2, animationMode: 1, sound: 3, color: { r: 255, g: 255, b: 255 } },
     { colorMode: 4, animationMode: 2, color: { r: 255, g: 255, b: 255 } },
     { colorMode: 3, animationMode: 0, color: { r: 120, g: 80, b: 200 } },
   ],
@@ -45,7 +45,7 @@ export const mockSystemSettings = {
   rdsClockEnabled: false,
   rtcCrystalEnabled: false,
   ledCount: 4,
-  speakerOn: false,
+  speakerOn: true,
   speaker4Ohm: true,
   speakerPower: 3,
   volume: 3,

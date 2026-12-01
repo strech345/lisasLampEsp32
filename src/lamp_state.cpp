@@ -105,6 +105,10 @@ static bool isOverlayState(LampState s) {
     return isAlertState(s) || s == LAMP_STATE_AP_WAITING;
 }
 
+LampState getBaseLampState() {
+    return isOverlayState(*s_lampState) ? s_stateBeforeAlert : *s_lampState;
+}
+
 // Bestimmt den aktuellen Lampenzustand anhand der aktiven Modi — Priorität von oben nach unten:
 // Alert > Hotspot wartet > Alarm > Good Night > Celebration > Sleep > Systemwarnung > Default
 void checkLampState() {

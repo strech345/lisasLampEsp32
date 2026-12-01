@@ -2,6 +2,11 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **Klang je Szene:** Jede Szene hat jetzt einen Klang (Aus, Sanfter Ton, Rauschen, Wellen, Regen), auswählbar auf der
+  Hauptseite, sobald der Lautsprecher an ist. Er spielt, solange die Szene leuchtet, blendet weich ein/aus und
+  wechselt mit der Szene; Hinweise und Hotspot unterbrechen ihn nicht. Behoben: Die Oberfläche lud Name, Party-Tage
+  und Lautsprecher beim ersten Öffnen nicht.
+
 - **Neue Klänge: Rauschen, Wellen, Regen** (Klang 2–4), in der Firmware berechnet (Ganzzahl, keine Dateien). Vorerst
   über die Befehlszeile (`audio play 2` … `4`); die Zuordnung zu Szenen folgt. Rechenzeit ≤ 0,64 ms je 10-ms-Block,
   0 Unterläufe.

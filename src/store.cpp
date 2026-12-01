@@ -8,6 +8,7 @@
 
 #include "debug_utils.h"
 #include "event_log.h"
+#include "audio_sounds.h"
 #include "config_sanitize.h"
 
 #include "types.h"
@@ -118,9 +119,9 @@ FullConfig getDefaultFullConfig() {
 
     // Standard-Sets: 1 Neutralweiß statisch, 2 Warmweiß atmend (aktiv), 3 Kerzenlicht als Flamme
     memset(defaultConfig.sets, 0, sizeof(defaultConfig.sets));
-    defaultConfig.sets[0] = {1, 0, {255, 255, 255}};
-    defaultConfig.sets[1] = {2, 1, {255, 255, 255}};
-    defaultConfig.sets[2] = {4, 2, {255, 255, 255}};
+    defaultConfig.sets[0] = {1, 0, SOUND_OFF, {255, 255, 255}};
+    defaultConfig.sets[1] = {2, 1, SOUND_OFF, {255, 255, 255}};
+    defaultConfig.sets[2] = {4, 2, SOUND_OFF, {255, 255, 255}};
     defaultConfig.setCount = 3;
     defaultConfig.activeSet = 1;
     defaultConfig.brightnessMode = 7; // Maximale Helligkeit

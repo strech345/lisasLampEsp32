@@ -3,7 +3,7 @@
   import { onMount } from "svelte";
   import { messageStore } from "./stores/messageStore.js";
   import CheckButton from "./components/CheckButton.svelte";
-  import { WIFI_KEYS, systemStore, lampName, celebrations } from "./stores/systemStore.js";
+  import { WIFI_KEYS, systemStore, lampName, celebrations, speakerEnabled } from "./stores/systemStore.js";
   import { getJson, postJson, authHeaders, downloadBytes, logout } from "./lib/api.js";
   import { isMockEnabled } from "./lib/mockData.js";
   import { limits, applyLimits } from "./stores/limitsStore.js";
@@ -213,6 +213,7 @@
   async function handleSpeakerToggle() {
     try {
       await setOption("speaker", speakerOn);
+      speakerEnabled.set(speakerOn); // Hauptseite: Klang-Auswahl je Szene ein-/ausblenden
     } catch (e) {
       showError($t("set.err.saveFailed"), e);
       loadSwitches();
