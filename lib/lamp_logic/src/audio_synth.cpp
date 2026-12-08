@@ -123,6 +123,8 @@ void synthPrepareTables() {
     s_sineReady = true;
 }
 
+static void initModal(SynthState& s); // weiter unten (angeschlagene Instrumente)
+
 void synthInit(SynthState& s, uint8_t sound, uint32_t seed) {
     synthPrepareTables(); // nur beim ersten Mal teuer (≈ 100 ms Gleitkomma), deshalb schon in initAudio()
     s = SynthState{};
@@ -152,6 +154,8 @@ void synthInit(SynthState& s, uint8_t sound, uint32_t seed) {
     } else if(sound == SOUND_WIND) {
         s.wind.gust = 9830; // Start mit leichtem Wind (0,3)
         s.wind.gustTarget = 9830;
+    } else if(sound == SOUND_BOWL || sound == SOUND_KALIMBA || sound == SOUND_CHIMES) {
+        initModal(s);
     }
 }
 
@@ -508,6 +512,202 @@ static int32_t windSample(SynthState& s) {
     return ((body * bodyLevel) >> 15) * 2 + ((leaves * leafLevel) >> 15) * 3;
 }
 
+// --- Angeschlagene Instrumente: Klangschale, Kalimba, Windspiel ---
+// Gemeinsame „Modal“-Stimme: bis zu 4 Sinus-Teiltöne mit festen Frequenzverhältnissen (bei Schalen und Röhren nicht
+// ganzzahlig — das macht den metallischen Klang), jeder klingt mit eigener Zeitkonstante ab. Höchstens 6 Stimmen;
+// ist keine frei, blendet die leiseste in 10 ms aus (kein Abreißen, siehe Handpan).
+
+// Ein Instrument: Teiltonverhältnisse, Anteile und Nachklang je Teilton, Einsatz, Ausgangspegel
+struct ModalInstrument {
+    double ratio[SYNTH_MODE_PARTIALS];
+    double weight[SYNTH_MODE_PARTIALS];
+    double tauS[SYNTH_MODE_PARTIALS];
+    uint16_t attackMs;
+    int32_t gainQ15; // Pegel der Summe
+};
+// Klangschale: Grundton doppelt mit 0,8 Hz Abstand (Schwebung, „Wabern“), dann 2,76 und 5,04 × Grundton
+// (gemessene Teiltöne tibetischer Schalen liegen etwa so), langer Nachklang, weicher Filzschlägel
+static const ModalInstrument BOWL = {{1.0, 1.0, 2.76, 5.04}, {0.55, 0.45, 0.35, 0.12}, {14.0, 14.0, 6.0, 2.5}, 25, 15000};
+static const double BOWL_BEAT_HZ = 0.8;
+// Kalimba: Grundton, Zinken-Oberton ≈ 5,6 × (kurz, gibt den „Pling“), etwas 3 × für Wärme
+static const ModalInstrument KALIMBA = {{1.0, 5.6, 3.0, 0.0}, {1.0, 0.22, 0.06, 0.0}, {1.3, 0.07, 0.4, 0.0}, 2, 9000};
+// Windspiel-Röhre (frei schwingender Stab): 1 : 2,76 : 5,40 : 8,93
+static const ModalInstrument CHIME = {{1.0, 2.76, 5.40, 8.93}, {1.0, 0.5, 0.25, 0.1}, {5.0, 2.5, 1.2, 0.6}, 1, 7400};
+
+static const double BOWL_HZ[2] = {220.0, 329.6};                   // zwei Schalen (A3, E4)
+static const double KALIMBA_HZ[8] = {523.3, 587.3, 659.3, 784.0, 880.0, 1046.5, 1174.7, 1318.5}; // C-Pentatonik
+static const double CHIME_HZ[5] = {587.3, 659.3, 784.0, 880.0, 987.8}; // D E G A H (Pentatonik)
+
+// Instrument zur Klang-Nummer
+static const ModalInstrument& modalInstrument(uint8_t sound) {
+    return sound == SOUND_BOWL ? BOWL : (sound == SOUND_KALIMBA ? KALIMBA : CHIME);
+}
+
+// Ist die Stimme frei?
+static bool modeVoiceFree(const SynthModeVoice& v) {
+    return v.release == 0 && v.env[0] == 0 && v.env[1] == 0 && v.env[2] == 0 && v.env[3] == 0;
+}
+
+// Schlägt einen Ton mit Grundfrequenz f und Stärke (0 … 1) an; Frequenzen und Anteile aus dem Instrument
+static void strikeModal(SynthState& s, double f, double strength) {
+    SynthModal& m = s.modal;
+    const ModalInstrument& ins = modalInstrument(s.sound);
+    SynthModeVoice* v = nullptr;
+    for(SynthModeVoice& x : m.v)
+        if(modeVoiceFree(x)) {
+            v = &x;
+            break;
+        }
+    if(v == nullptr) { // keine frei: die leiseste übernehmen, die übrigen bleiben; die leiseste blendet aus
+        SynthModeVoice* q = &m.v[0];
+        for(SynthModeVoice& x : m.v)
+            if(x.release == 0 && x.env[0] < q->env[0])
+                q = &x;
+        // freie Stimme gibt es nicht: die am weitesten ausgeblendete nehmen, sonst die leiseste hart
+        for(SynthModeVoice& x : m.v)
+            if(x.release > 0 && (v == nullptr || x.release < v->release))
+                v = &x;
+        if(v == nullptr)
+            v = q;
+        else if(q != v)
+            q->release = AUDIO_SAMPLE_RATE / 100;
+    }
+    for(int k = 0; k < SYNTH_MODE_PARTIALS; k++) {
+        double fk = f * ins.ratio[k];
+        if(s.sound == SOUND_BOWL && k == 1)
+            fk = f + BOWL_BEAT_HZ;
+        const bool ok = ins.weight[k] > 0 && fk < AUDIO_SAMPLE_RATE * 0.45; // über ≈ 10,8 kHz weglassen
+        v->inc[k] = ok ? phaseInc(fk) : 0;
+        v->phase[k] = 0;
+        v->env[k] = ok ? (int32_t)(2147483647.0 * strength * ins.weight[k]) : 0;
+    }
+    v->attack = 0;
+    v->release = 0;
+}
+
+// Kalimba: nächster Ton der Melodie (meist schrittweise in der Pentatonik, Phrasen 3–7 Töne, dann Pause)
+static void playKalimbaNote(SynthState& s) {
+    SynthModal& m = s.modal;
+    if(m.left == 0)
+        m.left = (uint8_t)randomRange(s, 3, 5);
+    const uint32_t r = nextRandom(s) % 10;
+    int step = r < 6 ? 1 : (r < 9 ? 2 : 3);
+    if(nextRandom(s) & 1)
+        step = -step;
+    int next = m.note + step;
+    if(next < 0 || next >= 8)
+        next = m.note - step;
+    next = next < 0 ? 0 : (next > 7 ? 7 : next);
+    m.note = (uint8_t)next;
+    const double strength = 0.55 + 0.45 * (nextRandom(s) % 1000) / 1000.0;
+    strikeModal(s, KALIMBA_HZ[m.note], strength);
+    m.pluck = (int32_t)(9000 * strength); // kurzes Zupfgeräusch
+    if(nextRandom(s) % 5 == 0 && m.note >= 2) // Zweiklang mit dem Ton zwei Stufen darunter
+        strikeModal(s, KALIMBA_HZ[m.note - 2], strength * 0.6);
+    m.left--;
+    const uint32_t humanize = randomRange(s, 0, m.beat / 20 + 1);
+    if(m.left == 0)
+        m.wait = m.beat * randomRange(s, 3, 3) + humanize;
+    else
+        m.wait = (nextRandom(s) % 4 == 0 ? m.beat / 2 : m.beat) + humanize;
+}
+
+// Windspiel: Böen steuern, wie oft die Röhren anschlagen — ruhig: bei Flaute etwa alle 15–20 s eine Röhre, in der
+// Böe höchstens ≈ 0,7 je Sekunde, nie schneller als alle 0,8 s (vorher bis 3 je Sekunde: „zu viel, zu schnell“)
+static const uint32_t CHIME_MIN_GAP = AUDIO_SAMPLE_RATE * 8 / 10;
+static void playChime(SynthState& s) {
+    SynthModal& m = s.modal;
+    const int32_t g = m.gust; // 0 … 32767
+    // Anschläge je Sekunde ≈ 0,06 + 0,6 · Böe² → Wartezeit zufällig um den Mittelwert, mindestens 0,8 s
+    const double rate = 0.06 + 0.6 * ((double)g / 32767.0) * ((double)g / 32767.0);
+    const uint32_t mean = (uint32_t)(AUDIO_SAMPLE_RATE / rate);
+    m.wait = randomRange(s, mean / 2, mean + 1);
+    if(m.wait < CHIME_MIN_GAP)
+        m.wait = CHIME_MIN_GAP;
+    uint8_t tube = (uint8_t)(nextRandom(s) % 5);
+    if(tube == m.note)
+        tube = (uint8_t)((tube + 1 + nextRandom(s) % 4) % 5);
+    m.note = tube;
+    const double strength = (0.25 + 0.75 * g / 32767.0) * (0.5 + 0.5 * (nextRandom(s) % 1000) / 1000.0);
+    strikeModal(s, CHIME_HZ[tube], strength);
+}
+
+// Klangschale: alle 12–20 s eine der beiden Schalen, mal kräftiger, mal zarter
+static void playBowl(SynthState& s) {
+    SynthModal& m = s.modal;
+    m.note = (uint8_t)(nextRandom(s) % 3 == 0 ? 1 : 0); // meist die tiefe Schale
+    strikeModal(s, BOWL_HZ[m.note], 0.6 + 0.4 * (nextRandom(s) % 1000) / 1000.0);
+    m.wait = randomRange(s, 12 * AUDIO_SAMPLE_RATE, 8 * AUDIO_SAMPLE_RATE);
+}
+
+// Anfangszustand der angeschlagenen Instrumente (Gleitkomma nur hier, vor dem I²S-Start)
+static void initModal(SynthState& s) {
+    SynthModal& m = s.modal;
+    const ModalInstrument& ins = modalInstrument(s.sound);
+    for(int k = 0; k < SYNTH_MODE_PARTIALS; k++)
+        m.decay8[k] = ins.tauS[k] > 0 ? (int32_t)(2147483647.0 * exp(-8.0 / (ins.tauS[k] * AUDIO_SAMPLE_RATE))) : 0;
+    m.attackLen = (uint16_t)(AUDIO_SAMPLE_RATE * ins.attackMs / 1000 + 1);
+    m.beat = AUDIO_SAMPLE_RATE * 60 / randomRange(s, 66, 10); // Kalimba: 66–75 Schläge je Minute
+    m.wait = AUDIO_SAMPLE_RATE / 2;                            // erster Anschlag nach 0,5 s
+    m.note = (uint8_t)randomRange(s, 2, 3);
+    m.gust = m.gustTarget = 13000;
+}
+
+// Eine Probe eines angeschlagenen Instruments
+static int32_t modalSample(SynthState& s) {
+    SynthModal& m = s.modal;
+    if(s.sound == SOUND_CHIMES) { // Böen langsam ansteuern (wie Wind im Baum)
+        if(m.gustWait == 0) {
+            m.gustTarget = (int32_t)randomRange(s, 3000, 29767);
+            m.gustWait = randomRange(s, 8 * AUDIO_SAMPLE_RATE, 12 * AUDIO_SAMPLE_RATE); // gemächlich: 8–20 s
+        } else {
+            m.gustWait--;
+        }
+        if((m.tick & 63) == 0)
+            m.gust += (m.gustTarget - m.gust) >> 6;
+    }
+    if(m.wait > 0)
+        m.wait--;
+    else if(s.sound == SOUND_KALIMBA)
+        playKalimbaNote(s);
+    else if(s.sound == SOUND_BOWL)
+        playBowl(s);
+    else
+        playChime(s);
+    const bool update = (m.tick++ & 7) == 0;
+    int32_t sum = 0;
+    for(SynthModeVoice& v : m.v) {
+        if(modeVoiceFree(v))
+            continue;
+        int32_t att = v.attack < m.attackLen ? (int32_t)v.attack++ * 32767 / m.attackLen : 32767;
+        if(v.release > 0) {
+            att = att * (int32_t)v.release / (AUDIO_SAMPLE_RATE / 100);
+            if(--v.release == 0)
+                v.env[0] = v.env[1] = v.env[2] = v.env[3] = 0;
+        }
+        int32_t mix = 0;
+        for(int k = 0; k < SYNTH_MODE_PARTIALS; k++) {
+            if(v.env[k] == 0)
+                continue;
+            if(update) {
+                v.env[k] = (int32_t)(((int64_t)v.env[k] * m.decay8[k]) >> 31);
+                if(v.env[k] < (1 << 16))
+                    v.env[k] = 0;
+            }
+            mix += (SINE_AT(v.phase[k]) * (v.env[k] >> 16)) >> 15;
+            v.phase[k] += v.inc[k];
+        }
+        sum += (mix * att) >> 15;
+    }
+    if(s.sound == SOUND_KALIMBA && m.pluck > 0) { // Zupfgeräusch: weißes Rauschen, Tiefpass, ≈ 4 ms
+        sum += lowpass(m.pluckLp, (whiteFull(s) * m.pluck) >> 15, 9000);
+        m.pluck -= m.pluck >> 6;
+        if(m.pluck < 16)
+            m.pluck = 0;
+    }
+    return (sum * modalInstrument(s.sound).gainQ15) >> 15;
+}
+
 void synthRender(SynthState& s, int16_t* out, int n) {
     for(int i = 0; i < n; i++) {
         switch(s.sound) {
@@ -532,6 +732,11 @@ void synthRender(SynthState& s, int16_t* out, int n) {
             break;
         case SOUND_WIND:
             out[i] = clamp16(windSample(s));
+            break;
+        case SOUND_BOWL:
+        case SOUND_KALIMBA:
+        case SOUND_CHIMES:
+            out[i] = clamp16(modalSample(s));
             break;
         default:
             out[i] = 0;

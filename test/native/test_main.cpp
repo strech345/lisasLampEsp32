@@ -1134,6 +1134,49 @@ static void upsample_sine_accuracy() {
     CHECK(ok);
 }
 
+// Angeschlagene Instrumente: hörbar, nie übersteuert, gleicher Startwert → gleiche Ausgabe; Windspiel ruhig
+// (höchstens ≈ 25 Anschläge je Minute, nie schneller als alle 0,8 s)
+static void synth_modal_instruments() {
+    static int16_t a[120 * AUDIO_SAMPLE_RATE], b[120 * AUDIO_SAMPLE_RATE];
+    for(uint8_t sound : {SOUND_BOWL, SOUND_KALIMBA, SOUND_CHIMES}) {
+        SynthState s1, s2;
+        synthInit(s1, sound, 5);
+        synthInit(s2, sound, 5);
+        for(int i = 0; i < 120 * AUDIO_SAMPLE_RATE; i += 240) {
+            synthRender(s1, a + i, 240);
+            synthRender(s2, b + i, 240);
+        }
+        int32_t peak = 0;
+        bool same = true;
+        for(int i = 0; i < 120 * AUDIO_SAMPLE_RATE; i++) {
+            const int32_t v = a[i] < 0 ? -a[i] : a[i];
+            peak = v > peak ? v : peak;
+            same = same && a[i] == b[i];
+        }
+        CHECK(peak > 8000);  // hörbar
+        CHECK(peak < 30000); // Reserve, nie am Anschlag
+        CHECK(same);
+    }
+    SynthState st;
+    synthInit(st, SOUND_CHIMES, 3);
+    int16_t one[1];
+    long strikes = 0, last = -1000000, minGap = 1L << 30;
+    uint16_t prev[SYNTH_MODE_VOICES] = {};
+    for(long i = 0; i < 300L * AUDIO_SAMPLE_RATE; i++) {
+        synthRender(st, one, 1);
+        for(int k = 0; k < SYNTH_MODE_VOICES; k++) {
+            if(st.modal.v[k].attack < prev[k]) {
+                strikes++;
+                minGap = i - last < minGap ? i - last : minGap;
+                last = i;
+            }
+            prev[k] = st.modal.v[k].attack;
+        }
+    }
+    CHECK(strikes > 20 && strikes < 125); // 5 min: ≈ 4–25 je Minute
+    CHECK(minGap >= AUDIO_SAMPLE_RATE * 8 / 10);
+}
+
 int main() {
     setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1); // wie TIMEZONE in wifi_controller.cpp
     tzset();
@@ -1186,6 +1229,7 @@ int main() {
     RUN(synth_same_seed_same_output);
     RUN(synth_off_and_unknown_silent);
     RUN(upsample_sine_accuracy);
+    RUN(synth_modal_instruments);
     RUN(synth_noise_levels);
     RUN(synth_noise_same_seed);
     RUN(synth_storm_thunder);

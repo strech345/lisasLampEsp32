@@ -26,7 +26,7 @@
 #define AUDIO_FRAMES 240          // Proben je Block = 10 ms bei 24 kHz
 #define AUDIO_DMA_DESC 8          // DMA-Puffer à AUDIO_FRAMES → 80 ms Vorrat
 #define AUDIO_STOP_SILENCE_BLOCKS 10 // 100 ms Stille vor dem Abschalten (kein Knacken durch abgeschnittene Welle)
-#define AUDIO_TASK_STACK 4096 // gemessen: 596 Byte frei bei 3072 mit Handpan/Wind im SynthState (01.12.2026)
+#define AUDIO_TASK_STACK 5120 // 596 Byte frei bei 3072 (01.12.2026), 1364 bei 4096 (08.12.2026); + Klangschale/Kalimba/Windspiel (≈ 350 Byte) im SynthState
 // Über dem Webserver (async_tcp: 10) und loop() (1), unter lwIP (18) und WLAN (23). Mit 4 lag er unter async_tcp:
 // Bei ≈ 36 HTTP-Abfragen/s über den Hotspot kam er länger als den DMA-Vorrat (80 ms) nicht dran → 9 Unterläufe
 // in 12 s (test_ton, 01.12.2026). Er schläft fast immer in i2s_channel_write (≈ 6 % CPU), höher kostet nichts.

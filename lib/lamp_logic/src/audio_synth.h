@@ -75,6 +75,35 @@ struct SynthWind {
     int32_t flutter;    // schnelles Flattern der Blätter (Tiefpass über Rauschen)
 };
 
+// Eine Stimme eines angeschlagenen Instruments (Klangschale, Kalimba, Windspiel): bis zu 4 Teiltöne mit eigener
+// Hüllkurve; Abklingen je Teilton steht im Instrument (SynthModal::decay8)
+#define SYNTH_MODE_PARTIALS 4
+#define SYNTH_MODE_VOICES 6
+struct SynthModeVoice {
+    uint32_t phase[SYNTH_MODE_PARTIALS];
+    uint32_t inc[SYNTH_MODE_PARTIALS];
+    int32_t env[SYNTH_MODE_PARTIALS]; // Q31, 0 = still
+    uint16_t attack;  // Proben seit dem Anschlag (weicher Einsatz)
+    uint16_t release; // > 0: blendet aus (verdrängt)
+};
+
+// Zustand der angeschlagenen Instrumente
+struct SynthModal {
+    SynthModeVoice v[SYNTH_MODE_VOICES];
+    int32_t decay8[SYNTH_MODE_PARTIALS]; // Abklingfaktor je 8 Proben (Q31) je Teilton
+    uint16_t attackLen;  // Einsatz in Proben (Schlägel weich/hart)
+    uint32_t wait;       // Proben bis zum nächsten Anschlag
+    uint32_t beat;       // Kalimba: Proben je Schlag
+    uint8_t left;        // Kalimba: Töne der laufenden Phrase
+    uint8_t note;        // zuletzt gespielter Ton (Index)
+    uint8_t tick;        // alle 8 Proben Hüllkurven fortschreiben
+    int32_t pluck;       // Kalimba: Zupfgeräusch, Hüllkurve (Q15)
+    int32_t pluckLp;     // … dessen Tiefpass
+    int32_t gust;        // Windspiel: Windstärke (Q15, geglättet)
+    int32_t gustTarget;  // … Ziel der laufenden Böe
+    uint32_t gustWait;   // … Proben bis zum nächsten Böen-Ziel
+};
+
 // Zustand eines laufenden Klangs. Felder nur, wenn ein Klang sie braucht.
 struct SynthState {
     uint8_t sound;        // Klang-Nummer (audio_sounds.h)
@@ -101,6 +130,8 @@ struct SynthState {
     SynthHandpan pan;
     // Wind in Blättern
     SynthWind wind;
+    // Klangschale, Kalimba, Windspiel
+    SynthModal modal;
 };
 
 // Füllt Sinustabelle und Handpan-Tabellen (einmalig). Kostet auf dem ESP32-C3 ≈ 100 ms Gleitkomma in Software —

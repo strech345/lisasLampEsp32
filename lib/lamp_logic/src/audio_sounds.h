@@ -11,7 +11,11 @@
 #define SOUND_STORM 3   // Gewitter (Regen + fernes Donnergrollen)
 #define SOUND_HANDPAN 4 // Handpan (ruhige Melodie in D-Kurd, mit den Fingern gespielt)
 #define SOUND_WIND 5    // Sturm unter einem Baum (Wind in Böen, raschelnde Blätter)
-#define SOUND_COUNT 6   // höchste wählbare Nummer + 1
+// Angeschlagene Instrumente (audio_synth.cpp, „Modal“-Stimmen):
+#define SOUND_BOWL 6    // Klangschale: lang ausklingend, schwebend, alle 12–20 s angeschlagen
+#define SOUND_KALIMBA 7 // Kalimba: gezupfte, ruhige Melodie in C-Pentatonik
+#define SOUND_CHIMES 8  // Windspiel: Röhren, vom Wind in Böen angestoßen (12–17 Anschläge je Minute)
+#define SOUND_COUNT 9   // höchste wählbare Nummer + 1
 // Nur intern (nicht wählbar, nicht gespeichert): Probeton „Sanfter Ton“ für /speaker_test
 #define SOUND_CHIME 15
 
