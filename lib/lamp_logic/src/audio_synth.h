@@ -8,7 +8,7 @@
 
 #define SYNTH_PINK_ROWS 8 // Zeilen des Rosa-Rauschens (Voss-McCartney)
 #define SYNTH_RAIN_DROPS 4 // höchstens so viele Tropfen gleichzeitig
-#define SYNTH_PAN_VOICES 6 // Handpan: so viele Töne klingen höchstens gleichzeitig nach
+#define SYNTH_PAN_VOICES 9 // Handpan: Stimmen insgesamt (6 klingen nach, der Rest blendet gerade aus)
 
 // Eine Welle (SOUND_WAVES): schwillt gleichmäßig an und ab; Periode und Stärke variieren je Welle leicht
 struct SynthWave {
@@ -49,6 +49,7 @@ struct SynthPanVoice {
     int32_t env[3];    // Hüllkurve je Teilton (Q31), 0 = still
     int32_t amp[3];    // daraus abgeleitete Lautstärke (Q15), alle 8 Proben neu
     uint16_t attack;   // Proben seit dem Anschlag (weicher Einsatz)
+    uint16_t release;  // > 0: Stimme blendet aus (verbleibende Proben), weil ein neuer Ton Platz braucht
 };
 
 // Handpan: spielt ruhige Phrasen; höchstens SYNTH_PAN_VOICES Töne klingen gleichzeitig nach

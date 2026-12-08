@@ -13,6 +13,7 @@
 #include <freertos/stream_buffer.h>
 #include "audio_gain.h"
 #include "audio_synth.h"
+#include "audio_upsample.h"
 #include "debug_utils.h"
 #include "pins.h"
 // Prototyp P4.1: Opus-Testclip, nur wenn der Header erzeugt wurde (scripts/make_opus_test_clip.py, nicht im Repo)
@@ -75,7 +76,19 @@ struct AudioCmd {
 static const SystemSettings* s_settings = nullptr;
 static QueueHandle_t s_queue = nullptr;
 static i2s_chan_handle_t s_tx = nullptr;
-static int16_t* s_buf = nullptr;            // Stereo-Block (L, R, L, R …), nur während eines Tons angelegt
+static int16_t* s_buf = nullptr;            // Mono-Block (Klang bzw. Opus, 16 Bit), nur während eines Tons angelegt
+// Ausgabe an den Verstärker in 32 Bit je Kanal (L, R, L, R …): Die Lautstärke wird erst hier verrechnet. In 16 Bit
+// blieben bei leiser Einstellung nur wenige Bit übrig — ausklingende Töne (Handpan) klangen körnig/klirrend
+// (Störabstand in leisen Stellen ≈ 45 dB bei Stufe 5, ≈ 10 dB bei Stufe 1; gemessen am Rechner 07.12.2026).
+// Abtastrate zum Verstärker: 48 kHz. Der MAX98357A unterstützt 24 kHz laut Datenblatt NICHT (nur 8, 16, 32, 44,1,
+// 48, 88,2, 96 kHz) — mit 24 kHz klangen tonale Klänge (Handpan) verzerrt und scheppernd. Gerechnet wird weiter mit
+// 24 kHz, writeBlock verdoppelt (lib/lamp_logic/src/audio_upsample.cpp).
+#define AUDIO_OUT_RATE (AUDIO_SAMPLE_RATE * 2)
+#define AUDIO_OUT_FRAMES (AUDIO_FRAMES * 2) // Ausgangsproben je 10-ms-Block
+static int32_t* s_out = nullptr;
+#define AUDIO_OUT_BYTES (AUDIO_OUT_FRAMES * 2 * sizeof(int32_t))
+static int32_t s_mix[AUDIO_FRAMES]; // Block nach Lautstärke und Ansage, 24 kHz, Q30 (nur Audio-/Opus-Task)
+static Upsampler s_upsampler;       // Verlauf des Hochrechnens über Blockgrenzen
 static volatile bool s_running = false;     // I²S läuft (Ton oder Ausklingen)
 static volatile uint8_t s_sound = SOUND_OFF;
 static volatile uint32_t s_underruns = 0;
@@ -99,22 +112,30 @@ static void pinsLow() {
 
 // Legt Puffer und I²S-Kanal an, lädt Stille vor (kein Unterlauf beim Start) und startet die Takte
 static bool startI2s() {
-    s_buf = (int16_t*)malloc(AUDIO_FRAMES * 2 * sizeof(int16_t));
-    if(s_buf == nullptr)
+    s_buf = (int16_t*)malloc(AUDIO_FRAMES * sizeof(int16_t));
+    s_out = (int32_t*)malloc(AUDIO_OUT_BYTES);
+    if(s_buf == nullptr || s_out == nullptr) {
+        free(s_buf);
+        free(s_out);
+        s_buf = nullptr;
+        s_out = nullptr;
         return false;
+    }
     i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     cc.dma_desc_num = AUDIO_DMA_DESC;
-    cc.dma_frame_num = AUDIO_FRAMES;
+    cc.dma_frame_num = AUDIO_OUT_FRAMES;
     cc.auto_clear = true; // bei Unterlauf Nullen senden statt den alten Block zu wiederholen
     if(i2s_new_channel(&cc, &s_tx, nullptr) != ESP_OK) {
         free(s_buf);
+        free(s_out);
         s_buf = nullptr;
+        s_out = nullptr;
         s_tx = nullptr;
         return false;
     }
     i2s_std_config_t sc = {};
-    sc.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(AUDIO_SAMPLE_RATE);
-    sc.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
+    sc.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(AUDIO_OUT_RATE);
+    sc.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_STEREO);
     sc.gpio_cfg.mclk = I2S_GPIO_UNUSED;
     sc.gpio_cfg.bclk = (gpio_num_t)PIN_I2S_BCLK;
     sc.gpio_cfg.ws = (gpio_num_t)PIN_I2S_LRC;
@@ -126,14 +147,17 @@ static bool startI2s() {
         i2s_del_channel(s_tx);
         s_tx = nullptr;
         free(s_buf);
+        free(s_out);
         s_buf = nullptr;
+        s_out = nullptr;
         return false;
     }
     // Alle DMA-Puffer mit Stille füllen, bevor die Takte laufen (sonst zählte der Start als Unterlauf)
-    memset(s_buf, 0, AUDIO_FRAMES * 2 * sizeof(int16_t));
-    size_t loaded = AUDIO_FRAMES * 2 * sizeof(int16_t);
-    for(int i = 0; i < AUDIO_DMA_DESC && loaded == AUDIO_FRAMES * 2 * sizeof(int16_t); i++)
-        i2s_channel_preload_data(s_tx, s_buf, AUDIO_FRAMES * 2 * sizeof(int16_t), &loaded);
+    memset(s_out, 0, AUDIO_OUT_BYTES);
+    s_upsampler = Upsampler{}; // Verlauf: Stille
+    size_t loaded = AUDIO_OUT_BYTES;
+    for(int i = 0; i < AUDIO_DMA_DESC && loaded == AUDIO_OUT_BYTES; i++)
+        i2s_channel_preload_data(s_tx, s_out, AUDIO_OUT_BYTES, &loaded);
     i2s_channel_enable(s_tx);
     return true;
 }
@@ -146,7 +170,9 @@ static void stopI2s() {
         s_tx = nullptr;
     }
     free(s_buf);
+    free(s_out);
     s_buf = nullptr;
+    s_out = nullptr;
     pinsLow();
 }
 
@@ -171,23 +197,32 @@ static void startFade(Fade& f, int32_t from, int32_t to, uint32_t ms) {
         fadeStart(f, from, to, fadeSamples(ms));
 }
 
-// Schreibt einen Block: Mono-Proben stehen in der ersten Hälfte von s_buf, werden mit der Verstärkung multipliziert
-// (innerhalb des Blocks linear von gainStart nach gainEnd, Q15 — kein „Zippern“ bei Blenden), die Ansage-Proben
-// (clip, darf nullptr sein) mit clipGain dazugemischt und rückwärts zu Stereo (L = R) auseinandergezogen — rückwärts,
-// damit keine noch ungelesene Probe überschrieben wird
+// Schreibt einen Block: die Mono-Proben in s_buf (16 Bit) werden mit der Verstärkung multipliziert (innerhalb des
+// Blocks linear von gainStart nach gainEnd, Q15 — kein „Zippern“ bei Blenden), die Ansage-Proben (clip, darf nullptr
+// sein) mit clipGain dazugemischt, auf 48 kHz verdoppelt und als 32-Bit-Stereo (L = R) nach s_out geschrieben. Das
+// Produkt 16 Bit · Q15 passt ohne Rundung in 31 Bit — so geht bei leiser Lautstärke keine Auflösung verloren.
 static void writeBlock(int32_t gainStart, int32_t gainEnd, const int16_t* clip = nullptr, int32_t clipGain = 0) {
     const int32_t diff = gainEnd - gainStart;
-    for(int i = AUDIO_FRAMES - 1; i >= 0; i--) {
+    const int32_t LIMIT = 0x3FFFFFFF; // ±2^30: nach dem Verdoppeln voller 32-Bit-Bereich
+    for(int i = 0; i < AUDIO_FRAMES; i++) {
         const int32_t g = gainStart + diff * i / AUDIO_FRAMES;
-        int32_t v = ((int32_t)s_buf[i] * g) >> 15;
-        if(clip != nullptr)
-            v += ((int32_t)clip[i] * clipGain) >> 15;
-        v = v > 32767 ? 32767 : (v < -32767 ? -32767 : v);
-        s_buf[2 * i] = (int16_t)v;
-        s_buf[2 * i + 1] = (int16_t)v;
+        int32_t v = (int32_t)s_buf[i] * g; // Q30
+        if(clip != nullptr) {
+            const int32_t c = (int32_t)clip[i] * clipGain;
+            v = (v > 0 && c > LIMIT - v) ? LIMIT : ((v < 0 && c < -LIMIT - v) ? -LIMIT : v + c); // ohne Überlauf
+        }
+        s_mix[i] = v > LIMIT ? LIMIT : (v < -LIMIT ? -LIMIT : v);
+    }
+    // 24 → 48 kHz in die erste Hälfte von s_out, dann rückwärts zu Stereo auseinanderziehen (rückwärts, damit keine
+    // noch ungelesene Probe überschrieben wird); · 2 → voller 32-Bit-Bereich
+    upsample2(s_upsampler, s_mix, AUDIO_FRAMES, s_out);
+    for(int i = AUDIO_OUT_FRAMES - 1; i >= 0; i--) {
+        const int32_t v = s_out[i] * 2;
+        s_out[2 * i] = v;
+        s_out[2 * i + 1] = v;
     }
     size_t written = 0;
-    i2s_channel_write(s_tx, s_buf, AUDIO_FRAMES * 2 * sizeof(int16_t), &written, portMAX_DELAY);
+    i2s_channel_write(s_tx, s_out, AUDIO_OUT_BYTES, &written, portMAX_DELAY);
 }
 
 static void startClips(); // weiter unten (Decoder-Task der Ansagen)

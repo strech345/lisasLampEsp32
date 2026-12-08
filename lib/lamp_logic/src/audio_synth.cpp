@@ -341,13 +341,37 @@ static const uint16_t PAN_ATTACK = AUDIO_SAMPLE_RATE * 15 / 1000;
 // und lassen kleine Lautsprecher klirren; hörbar bleibt die Tonhöhe über Oktave und Duodezime
 static const int32_t PAN_HP_A = 31097;
 
-// Schlägt einen Ton an (Stärke Q31): die am leisesten nachklingende Stimme wird überschrieben
+// Höchstens so viele Töne klingen nach; ein weiterer schickt den leisesten in ein kurzes Ausblenden. Vorher wurde er
+// hart überschrieben — bei fast jedem Anschlag riss so ein noch hörbarer Ton ab (bis −17 dBFS, gemessen 07.12.2026),
+// das klang auf jedem Lautsprecher als Klirren.
+static const int PAN_SUSTAIN_MAX = 6;
+static const uint16_t PAN_RELEASE = AUDIO_SAMPLE_RATE / 100; // 10 ms Ausblenden einer verdrängten Stimme
+
+// Ist die Stimme frei (verklungen, blendet nicht aus)?
+static bool panVoiceFree(const SynthPanVoice& v) {
+    return v.env[0] == 0 && v.env[1] == 0 && v.env[2] == 0 && v.release == 0;
+}
+
+// Schlägt einen Ton an (Stärke Q31) auf einer freien Stimme; ist keine frei, auf der leisesten ausblendenden (im
+// Notfall der leisesten überhaupt). Danach blendet die leiseste nachklingende aus, wenn es mehr als 6 sind.
 static void strikePan(SynthHandpan& p, uint8_t note, int32_t strength) {
-    SynthPanVoice* v = &p.voices[0];
-    for(SynthPanVoice& x : p.voices) {
-        if(x.env[0] < v->env[0])
+    SynthPanVoice* v = nullptr;
+    for(SynthPanVoice& x : p.voices)
+        if(panVoiceFree(x)) {
             v = &x;
+            break;
+        }
+    if(v == nullptr)
+        for(SynthPanVoice& x : p.voices)
+            if(x.release > 0 && (v == nullptr || x.release < v->release))
+                v = &x; // am weitesten ausgeblendet
+    if(v == nullptr) {
+        v = &p.voices[0];
+        for(SynthPanVoice& x : p.voices)
+            if(x.env[0] < v->env[0])
+                v = &x;
     }
+    v->release = 0;
     for(int i = 0; i < 4; i++) {
         v->inc[i] = s_panInc[note][i];
         v->phase[i] = 0; // alle Teiltöne beginnen beim Nulldurchgang: kein Knacken
@@ -357,6 +381,18 @@ static void strikePan(SynthHandpan& p, uint8_t note, int32_t strength) {
         v->amp[k] = 0;
     }
     v->attack = 0;
+    // zu viele nachklingende Töne: den leisesten (nicht den neuen) ausblenden
+    int sustaining = 0;
+    SynthPanVoice* quiet = nullptr;
+    for(SynthPanVoice& x : p.voices) {
+        if(panVoiceFree(x) || x.release > 0)
+            continue;
+        sustaining++;
+        if(&x != v && (quiet == nullptr || x.amp[0] + x.amp[1] + x.amp[2] < quiet->amp[0] + quiet->amp[1] + quiet->amp[2]))
+            quiet = &x;
+    }
+    if(sustaining > PAN_SUSTAIN_MAX && quiet != nullptr)
+        quiet->release = PAN_RELEASE;
 }
 
 // Nächster Ton der Melodie: meist ein Schritt, manchmal zwei, selten ein Sprung; der Ding (Ton 0) nur am
@@ -401,7 +437,7 @@ static int32_t handpanSample(SynthState& s) {
     const bool update = (p.tick++ & 7) == 0; // Hüllkurven nur alle 8 Proben fortschreiben (64-Bit-Rechnung)
     int32_t sum = 0;
     for(SynthPanVoice& v : p.voices) {
-        if(v.env[0] == 0 && v.env[1] == 0 && v.env[2] == 0)
+        if(panVoiceFree(v))
             continue;
         if(update) {
             for(int k = 0; k < 3; k++) {
@@ -411,7 +447,12 @@ static int32_t handpanSample(SynthState& s) {
                 v.amp[k] = (int32_t)(((int64_t)v.env[k] * PAN_AMP_MAX) >> 31);
             }
         }
-        const int32_t att = v.attack < PAN_ATTACK ? (v.attack++ * 32767) / PAN_ATTACK : 32767;
+        int32_t att = v.attack < PAN_ATTACK ? (v.attack++ * 32767) / PAN_ATTACK : 32767;
+        if(v.release > 0) { // verdrängt: linear ausblenden, danach frei
+            att = (att * (int32_t)v.release / PAN_RELEASE);
+            if(--v.release == 0)
+                v.env[0] = v.env[1] = v.env[2] = 0;
+        }
         const int32_t fund = SINE_AT(v.phase[0]);
         const int32_t oct = (SINE_AT(v.phase[1]) + SINE_AT(v.phase[2])) >> 1;
         const int32_t twelfth = SINE_AT(v.phase[3]);

@@ -9,6 +9,7 @@
 #include "alarm_calc.h"
 #include "audio_gain.h"
 #include "audio_synth.h"
+#include "audio_upsample.h"
 #include "auth_logic.h"
 #include "check.h"
 #include "config_sanitize.h"
@@ -1098,6 +1099,41 @@ static void speech_plan_events() {
     CHECK_EQ(speechPlanFor(SPEECH_EVENT_ALARM_START, {true, 8, 30, 7}, p, 2), 2); // Platz begrenzt
 }
 
+// --- Abtastrate verdoppeln (audio_upsample) ---
+
+// Sinus mit 24 kHz in Blöcken zu 240 Proben verdoppeln und mit dem exakten 48-kHz-Sinus vergleichen (8 Proben
+// Verzögerung): Fehler (Durchlass-Abweichung + Spiegelung) für Töne bis 8 kHz mindestens 60 dB unter dem Signal
+static void upsample_sine_accuracy() {
+    for(double f : {100.0, 1000.0, 4000.0, 8000.0}) {
+        Upsampler u = {};
+        const int N = 24000;
+        std::vector<int32_t> in(N), out(2 * N);
+        for(int i = 0; i < N; i++)
+            in[i] = (int32_t)(std::sin(2 * M_PI * f * i / 24000.0) * (1 << 29));
+        for(int i = 0; i < N; i += 240)
+            upsample2(u, in.data() + i, 240, out.data() + 2 * i);
+        double sig = 0, err = 0;
+        for(int j = 2000; j < 2 * N; j++) {
+            const double ideal = std::sin(2 * M_PI * f * (j - 16) / 48000.0) * (1 << 29);
+            sig += ideal * ideal;
+            err += (out[j] - ideal) * (out[j] - ideal);
+        }
+        const double db = 10 * std::log10(err / sig);
+        std::printf("  Hochrechnen %5.0f Hz: Fehler %.1f dB\n", f, db);
+        CHECK(db < -60);
+    }
+    // Vollaussteuerung läuft nicht über (Begrenzung auf ±2^30)
+    Upsampler u = {};
+    int32_t in[240], out[480];
+    for(int i = 0; i < 240; i++)
+        in[i] = (i / 3) % 2 ? (1 << 30) : -(1 << 30); // harte Rechteck-Sprünge
+    upsample2(u, in, 240, out);
+    bool ok = true;
+    for(int32_t v : out)
+        ok = ok && v <= (1 << 30) && v >= -(1 << 30);
+    CHECK(ok);
+}
+
 int main() {
     setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1); // wie TIMEZONE in wifi_controller.cpp
     tzset();
@@ -1149,6 +1185,7 @@ int main() {
     RUN(synth_chime_range_and_level);
     RUN(synth_same_seed_same_output);
     RUN(synth_off_and_unknown_silent);
+    RUN(upsample_sine_accuracy);
     RUN(synth_noise_levels);
     RUN(synth_noise_same_seed);
     RUN(synth_storm_thunder);
