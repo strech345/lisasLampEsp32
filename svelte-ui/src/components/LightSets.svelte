@@ -158,11 +158,12 @@
     gap: 0.4rem;
   }
 
-  /* Ein Set = immer genau eine Zeile, auch bei schmalen Bildschirmen: die beiden Auswahllisten
-     teilen sich den Platz und dürfen schrumpfen, alles andere hat eine feste kleine Breite */
+  /* Ein Set = immer genau eine Zeile, auch bei schmalen Bildschirmen: die Auswahllisten teilen sich den Platz und
+     dürfen schrumpfen, alles andere hat eine feste kleine Breite. Die Spalte des Auswahlknopfs ist schmaler als bei
+     den Weckern (dort braucht der Schalter 2,5rem) — mehr Platz für die Listen */
   .set-row {
     display: grid;
-    grid-template-columns: var(--row-cols);
+    grid-template-columns: 1.4rem minmax(0, 1fr) minmax(0, 1fr) 2rem;
     align-items: center;
     gap: var(--row-gap);
     padding: var(--row-pad);
@@ -172,7 +173,7 @@
 
   /* Mit Klang-Auswahl: drei Auswahllisten teilen sich die Zeile */
   .set-row.with-sound {
-    grid-template-columns: 2.5rem repeat(3, minmax(0, 1fr)) 2rem;
+    grid-template-columns: 1.4rem minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) 2rem; /* Farbe etwas breiter: längste Namen */
   }
 
   .set-row.active {
@@ -246,18 +247,6 @@
     font-size: 0.85rem;
     opacity: 0.75;
     margin: 0;
-  }
-
-  /* Schmale Bildschirme mit Klang-Auswahl: Klang in einer zweiten Zeile unter Farbe und Animation, damit die
-     Lichtfarbe lesbar bleibt (Radio und Löschen-Knopf bleiben in der ersten Zeile) */
-  @media (max-width: 480px) {
-    .set-row.with-sound {
-      grid-template-columns: var(--row-cols);
-    }
-    .set-row.with-sound .sound-select {
-      grid-column: 2 / 4;
-      grid-row: 2;
-    }
   }
 
   /* Schmale Bildschirme: kleinere Schrift und weniger Platz für den Pfeil → mehr Text sichtbar */
