@@ -120,6 +120,9 @@ Belastbarkeit in 8 Stufen (`speakerPower` 0–7): **0,25 · 0,5 · 0,75 · 1 · 
 | 3 | `SOUND_STORM` | Gewitter | nach P2.3 (Wunsch) |
 | 4 | `SOUND_HANDPAN` | Handpan | nach P2.3 (Wunsch) |
 | 5 | `SOUND_WIND` | Wind im Baum | nach P2.3 (Wunsch) |
+| 6 | `SOUND_BOWL` | Klangschale | 08.12.2026 (Wunsch) |
+| 7 | `SOUND_KALIMBA` | Kalimba | 08.12.2026 (Wunsch) |
+| 8 | `SOUND_CHIMES` | Windspiel | 08.12.2026 (Wunsch) |
 | 15 | `SOUND_CHIME` | nur intern: Probeton (Sanfter Ton) | P1.2 |
 
 `SOUND_COUNT` = höchste wählbare Nr. + 1. In der UI heißen die Klänge `sound.<nr>` in `de.js`/`en.js`.

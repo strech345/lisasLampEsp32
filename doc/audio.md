@@ -10,8 +10,9 @@ einschalten. Verdrahtung und Messwerte: [hardware.md](hardware.md) → „Lautsp
 
 | Datei | Aufgabe |
 |---|---|
-| `lib/lamp_logic/src/audio_sounds.h` | Klang-Nummern (0 Aus, 1 Wellen … 5 Wind; 15 nur intern: Probeton), Abtastrate 24 kHz |
+| `lib/lamp_logic/src/audio_sounds.h` | Klang-Nummern (0 Aus, 1 Wellen … 5 Wind, 6 Klangschale, 7 Kalimba, 8 Windspiel; 15 nur intern: Probeton), Abtastrate 24 kHz (Klänge; Ausgabe 48 kHz) |
 | `lib/lamp_logic/src/audio_synth.h/.cpp` | Klangerzeuger in Ganzzahl-Rechnung (der ESP32-C3 hat keine FPU) |
+| `lib/lamp_logic/src/audio_upsample.h/.cpp` | Abtastrate 24 → 48 kHz verdoppeln (Halbband-Filter) für den Verstärker |
 | `lib/lamp_logic/src/audio_gain.h/.cpp` | Lautstärke-Stufen, Grenze aus Ohm/Belastbarkeit, lineare Blenden (`Fade`) |
 | `include/audio.h`, `src/audio.cpp` | Audio-Task, Befehls-Queue, I²S-Treiber, Zustand |
 | `src/web_commands.cpp` | Probeton (`/speaker_test`) und Klang-Probe (`/play_sound`): Start in `loop()`, nach 3 s bzw. 20 s ausblenden |
@@ -31,7 +32,7 @@ loop() / Webhandler / Befehlszeile
 audio-Task (Priorität 11: über dem Webserver, unter lwIP/WLAN; 4 KB Stack)
    ├─ wartet ohne Ton blockierend auf die Queue (kostet keine Rechenzeit)
    ├─ PLAY: I²S anlegen, DMA mit Stille vorfüllen, Takte starten
-   ├─ je 10-ms-Block (240 Proben): Queue prüfen → Klang rechnen → Verstärkung anwenden → i2s_channel_write()
+   ├─ je 10-ms-Block (240 Proben): Queue prüfen → Klang rechnen (16 Bit) → Verstärkung anwenden (32 Bit) → i2s_channel_write()
    │     i2s_channel_write() blockiert, bis im DMA-Puffer Platz ist — das gibt den Takt vor
    └─ STOP: ausblenden, 100 ms Stille, I²S abbauen, Pins G5–G7 Ausgang LOW (Verstärker stumm)
 ```
@@ -49,8 +50,15 @@ gleiche Ausgabe, im Audio-Task je Start `esp_random()`).
 | 1 | Wellen | gleichmäßiger Puls wie Brandung: Hauptwelle ≈ 10 s (±10 %, je Welle 75–100 % stark) plus schwächere Nebenwelle ≈ 14 s; braunes Rauschen durch zwei Tiefpässe, die am Kamm heller werden (175 → 850 Hz); im Tal nie unter 40 % (nie still); etwas Gischt nur am Kamm |
 | 2 | Regen | gedämpftes rosa Rauschen (Voss-McCartney, 8 Zeilen + weißer Anteil) (zwei Tiefpässe ≈ 600 Hz) plus ≈ 15 weiche Tropfen je Sekunde (30–100 % stark, ≈ 4 ms, höchstens 4 gleichzeitig) |
 | 3 | Gewitter | Regen plus Donnergrollen, erstes nach 2–5 s, danach etwa alle 30–60 s (Pause 15–40 s, wenn der vorige auf −37 dB abgeklungen ist): rollendes Rauschen im Band ≈ 180–450 Hz (darunter gibt ein kleiner Lautsprecher fast nichts wieder; mit 140 Hz war der Donner auf der Lampe kaum zu hören), schwillt 0,6–1,8 s an, klingt 2,5–5 s ab, über 250 Hz ≈ 2,5–3 × Regen-Pegel; der Regen wird unter dem Donner bis 40 % leiser, Spitzen über ±22000 weich begrenzt (nie hart abgeschnitten), kein Knall |
-| 4 | Handpan | ruhige Melodie in D-Kurd (D3 · A3 B♭3 C4 D4 E4 F4 G4 A4), 60–72 Schläge/min, Phrasen aus 4–8 Tönen meist schrittweise, 2–4 Schläge Pause, manchmal Zweiklang oder Ding; Ton = Grundton + Oktave (0,5 Hz verstimmt gedoppelt → Schweben) + Duodezime, Nachklang 2,8 / 1,8 / 0,9 s; Grundton unter ≈ 400 Hz zurückgenommen und Hochpass ≈ 200 Hz, Anschlag 15 ms weich (kleine Lautsprecher klirren und scheppern bei tiefen reinen Tönen und harten Spitzen), jedes Mal anders (Zufall) |
+| 4 | Handpan | ruhige Melodie in D-Kurd (D3 · A3 B♭3 C4 D4 E4 F4 G4 A4), 60–72 Schläge/min, Phrasen aus 4–8 Tönen meist schrittweise, 2–4 Schläge Pause, manchmal Zweiklang oder Ding; Ton = Grundton + Oktave (0,5 Hz verstimmt gedoppelt → Schweben) + Duodezime, Nachklang 2,8 / 1,8 / 0,9 s; Grundton unter ≈ 400 Hz zurückgenommen und Hochpass ≈ 200 Hz, Anschlag 15 ms weich (kleine Lautsprecher klirren und scheppern bei tiefen reinen Tönen und harten Spitzen); höchstens 6 Töne klingen nach, ein weiterer blendet den leisesten in 10 ms aus (9 Stimmen) — vorher wurde er hart überschrieben, das klirrte bei fast jedem Anschlag auch auf guten Lautsprechern; jedes Mal anders (Zufall) |
 | 5 | Wind im Baum | Böen alle 2–7 s (20–100 %, sanft angesteuert): Rosa-Rauschen, in der Böe heller und lauter (nie unter 30 %), dazu raschelnde Blätter (Hochpass-Rauschen mit schnellem Flattern, Stärke ≈ Böe²) |
+| 6 | Klangschale | zwei Schalen (A3, E4), alle 12–20 s angeschlagen, meist die tiefe; Grundton doppelt mit 0,8 Hz Abstand (Schweben), dazu 2,76 × und 5,04 × Grundton; Nachklang 14 / 6 / 2,5 s, weicher Einsatz 25 ms |
+| 7 | Kalimba | gezupfte Melodie in C-Pentatonik (C5 … E6), 66–75 Schläge/min, Phrasen aus 3–7 Tönen, dann 3–5 Schläge Pause, manchmal Zweiklang; Grundton (1,3 s) + Zinken-Oberton 5,6 × (70 ms) + wenig 3 ×, dazu ≈ 4 ms Zupfgeräusch |
+| 8 | Windspiel | fünf Röhren in D-Pentatonik (D5 E5 G5 A5 H5), Teiltöne 1 : 2,76 : 5,40 : 8,93 (frei schwingender Stab), Nachklang 5 / 2,5 / 1,2 / 0,6 s; vom „Wind“ angestoßen: Stärke wechselt alle 8–20 s, Anschläge ≈ 0,06 + 0,6 · Böe² je Sekunde (gemessen 12–17 je Minute), nie schneller als alle 0,8 s |
+
+Klangschale, Kalimba und Windspiel teilen sich eine „Modal“-Stimme (`SynthModal`, 6 Stimmen à 4 Teiltöne mit eigenem
+Nachklang): Ist keine frei, blendet die leiseste in 10 ms aus. Pegel so gewählt, dass die Spitzen wie bei der
+Handpan bei ≈ 20 000–25 000 liegen (Host-Test `synth_modal_instruments`, nie über 30 000).
 
 Sinus aus einer Tabelle mit 2048 Werten (256 erzeugten bei klaren Tönen hörbare Nebentöne). Die Tabellen füllt
 `synthPrepareTables()` schon beim Start in `initAudio()` (69 ms Gleitkomma in Software): Lief das erst beim ersten
@@ -201,6 +209,33 @@ geprüft 01.12.2026), Piper selbst GPL-3 (nur Werkzeug am Rechner, nichts davon 
 Gemessen (01.12.2026, piper-tts 1.8.0): Beispieltexte (7 Varianten) + Uhrzeit-Stimme in ≈ 60 s; Uhrzeit-Stimme
 63 s Sprache, 115 KB; Paket ≈ 118 KB von 256 KB.
 
+## Klang verzerrt: Ursachen und Messung (08.12.2026)
+
+Die Handpan schepperte auf der Lampe, am Rechner nicht. Gefunden mit einem einzigen Messtest (Ruhe, Startsignal,
+1-kHz-Pegeltreppe, Gleitton 60 Hz – 10 kHz, Zweiton 400 + 500 Hz, echte Hang-Aufnahme; als Opus-Testclip abgespielt
+und mit dem Handy ≈ 10 cm vor dem Lautsprecher aufgenommen, ausgewertet gegen die Quelldatei):
+
+| Befund | Wert |
+|---|---|
+| Pegeltreppe 1 kHz (Stufe 5) | 3. Oberwelle −59/−51 dB, dann **sprunghaft −25 dB** ab einer festen Schwelle (≈ −43 dBFS am Verstärker), oben gestaucht |
+| Zweiton 400 + 500 Hz | Mischtöne bei 300/600/1300/1400 Hz bis −37 dB |
+| Hang-Aufnahme | über 1,6 kHz fast nur noch Verzerrung |
+| Versorgung VIN | bricht nicht ein |
+
+Ursache: **sättigende Ferritperlen am Ausgang des (Klon-)Moduls** (bekannt, siehe
+[ESP32-audioI2S, Diskussion #1406](https://github.com/schreibfaul1/ESP32-audioI2S/discussions/1406)) — Umbau
+Schritt für Schritt in [hardware.md](hardware.md) → „Umbau MAX98357A: Ferritperlen am Ausgang überbrücken“. Danach
+klang die Handpan sauber.
+
+Unabhängig davon korrigiert: **24 kHz unterstützt der MAX98357A laut Datenblatt nicht** (nur 8, 16, 32, 44,1, 48,
+88,2, 96 kHz). Die Ausgabe läuft deshalb mit 48 kHz; gerechnet wird weiter mit 24 kHz und in `writeBlock` verdoppelt
+(`lib/lamp_logic/src/audio_upsample.cpp`: Halbband-Filter, 31 Taps, Durchlass bis 8 kHz < 0,01 dB, Spiegelungen ab
+16 kHz −73 dB; Host-Test: Fehler −84 dB bis 4 kHz, −70 dB bei 8 kHz). Ausgabe in 32 Bit je Kanal (Lautstärke ohne
+Auflösungsverlust).
+
+Merksatz für die Fehlersuche: **erst die Kette teilen** (echte Aufnahme am Laptop gegen die Lampe), dann mit einem
+Messtest Pegel- und Frequenzabhängigkeit messen — nicht am Klang drehen, solange die Ursache nicht feststeht.
+
 ## Ausschluss RDS ↔ Lautsprecher
 
 - `/set_option` lehnt `rdsClock` an mit **409** ab, solange der Lautsprecher an ist, und umgekehrt.
@@ -214,11 +249,12 @@ Einstellungen → **Töne** → **Testen** spielt 3 s den Probeton, auch bei aus
 fragt die Oberfläche danach **„Ton gehört?“**: Nur **Ja** schaltet ihn ein, **Nein** zeigt einen Hinweis zur
 Verdrahtung. Ausschalten geht immer am Schalter.
 
-## Gemessen (ESP32-C3, 24 kHz, 16 bit)
+## Gemessen (ESP32-C3, Klang 24 kHz/16 Bit, Ausgabe 48 kHz/32 Bit)
 
 | Wert | Messung |
 |---|---|
-| RAM während eines Tons | ≈ 10,5 KB (DMA 8 × 240 Frames + Block-Puffer), danach wieder frei |
+| RAM während eines Tons | ≈ 33 KB (DMA 8 × 480 Frames × 2 × 32 Bit bei 48 kHz + Block-Puffer), danach wieder frei |
+| Ausgabe | 48 kHz (der MAX98357A kann keine 24 kHz), 32 Bit je Kanal: die Lautstärke wird erst beim Schreiben verrechnet (16 Bit · Q15 → 31 Bit). Vorher in 16 Bit: Störabstand in leisen Stellen ≈ 45 dB bei Stufe 5, ≈ 10 dB bei der leisesten Stufe → ausklingende Töne klangen körnig (07.12.2026) |
 | Stack des Audio-Tasks | 4096 Byte (bei 3072 nur noch 596 frei, seit Handpan und Wind im Klangzustand, 01.12.2026) |
 | Rechenzeit | ≈ +3 Prozentpunkte CPU |
 | Unterläufe | 0 in 60 s mit Hotspot; mit Wellen und ≈ 35 HTTP-Abfragen/s über den Hotspot: **9 in 12 s bei Priorität 4**, **0 bei Priorität 11** (`test_ton`, 01.12.2026) |

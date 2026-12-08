@@ -24,6 +24,16 @@
 
 ## November 2026 — Nach der Bereinigung
 
+- **Neue Klänge: Klangschale, Kalimba, Windspiel.** Wählbar wie die anderen Klänge für Szenen, Wecker und Gute
+  Nacht. Die Klangschale wird alle 12–20 s angeschlagen und klingt lange schwebend nach, die Kalimba spielt eine
+  ruhige gezupfte Melodie, das Windspiel klingt je nach „Wind“ etwa 12–17-mal pro Minute.
+
+- **Behoben: Handpan und Musik schepperten auf der Lampe.** Ursache waren die Ferritperlen am Ausgang des billigen
+  MAX98357A-Moduls, die schon bei wenigen Milliwatt sättigen (gemessen mit einem Messtest; Abhilfe: Ferrite
+  überbrücken, Anleitung in doc/hardware.md → „Umbau MAX98357A“, Quelle: ESP32-audioI2S, Diskussion #1406 auf GitHub).
+  Außerdem: Ausgabe jetzt mit 48 kHz statt 24 kHz (24 kHz unterstützt der Verstärker laut
+  Datenblatt nicht) und in 32 Bit; bei der Handpan blendet ein verdrängter Ton kurz aus, statt abzureißen.
+
 - **Skript für Ansagen:** `scripts/make_speech_clips.py <ordner>` wandelt MP3/M4A/WAV … in Opus um und kann mit der
   Sprachausgabe Piper Texte aus `ansagen.txt` und eine ganze Uhrzeit-Stimme erzeugen (Anleitung in doc/audio.md).
 

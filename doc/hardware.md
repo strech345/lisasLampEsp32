@@ -80,11 +80,60 @@ sich BCLK/LRC/DIN beziehen. Ein Elko am Strip half nicht, die Unterläufe der Fi
 hat: **Verstärker mit eigenen Leitungen für 5 V und GND direkt an die Einspeisung bzw. den ESP (sternförmig)**.
 Kein Lackdraht und keine blanke Litze im Steckbrett (schlechter Kontakt → Knistern).
 
+**Pflicht-Umbau des Verstärker-Moduls:** Ferritperlen am Ausgang überbrücken, siehe unten (sonst scheppern Musik und
+Handpan schon leise).
+
 Probeton: Einstellungen → Töne → **Testen** oder Befehlszeile `audio play 1` / `audio stop`
 (Plan: [plan-lautsprecher.md](plan-lautsprecher.md)).
 
 **Deep-Sleep-Wakeup** funktioniert nur an RTC-fähigen GPIOs (0–5). `PIN_ENCODER_SW` und `PIN_ENCODER_CLK`
 müssen deshalb dort liegen. CLK weckt nur, wenn der Pin vor dem Schlaf HIGH ist (Encoder in Rastung).
+
+### Umbau MAX98357A: Ferritperlen am Ausgang überbrücken
+
+**Quelle:** [ESP32-audioI2S, Diskussion #1406 „MAX98357A (Adafruit / Clones): Persistent Crackling & Noise
+Fix“](https://github.com/schreibfaul1/ESP32-audioI2S/discussions/1406) — in der README der Bibliothek ESP32-audioI2S
+verlinkt; dort mit Foto, auf dem die Stellen markiert sind. Mehrere Nutzer berichten dasselbe Fehlerbild und dieselbe
+Abhilfe.
+
+**Fehlerbild:** Musik und Klänge mit mehreren Tönen (Handpan, Hang-Aufnahme) klingen übersteuert/scheppernd, schon bei
+geringer Lautstärke; reine Einzeltöne klingen dagegen noch „in Ordnung, nur schrill“. Wird es leiser (Stufe 3), ist
+es sauber, aber kaum zu hören. Firmware, Versorgung (VIN bricht nicht ein), Lautsprecher und Verdrahtung waren in
+Ordnung; das war auch in der Diskussion so (dort zusätzlich erfolglos: andere Lautsprecher, Netzteile, Module, ESP32,
+Abtastraten, Bibliotheken, Kondensatoren, Widerstände in den I²S-Leitungen).
+
+**Ursache:** Auf billigen Modulen (Klone) sitzt am Lautsprecher-Ausgang ein Entstörfilter aus Ferritperlen, die für
+den Strom zu schwach ausgelegt sind. Sie sättigen schon bei wenigen Milliwatt und verzerren dann. Analog Devices
+empfiehlt solche Filter nur gegen Abstrahlung bei langen Lautsprecherleitungen; der Chip darf laut Datenblatt direkt
+an den Lautsprecher.
+
+**Messung bei uns (08.12.2026, Messtest mit Handy-Aufnahme, siehe [audio.md](audio.md) → „Klang verzerrt“):**
+
+| | vor dem Umbau |
+|---|---|
+| 1-kHz-Pegeltreppe | 3. Oberwelle −59 / −51 dB, dann **sprunghaft −25 dB** ab einer festen, sehr niedrigen Schwelle; oben gestaucht |
+| Zweiton 400 + 500 Hz | Mischtöne bei 300 / 600 / 1300 / 1400 Hz bis −37 dB (deshalb klingen Klänge mit mehreren Tönen schlimm) |
+| Hang-Aufnahme | über 1,6 kHz fast nur noch Verzerrung |
+
+Nach dem Umbau: Handpan sauber (Höreindruck).
+
+**Umbau (so beschreibt es die Diskussion, Bild dort):**
+
+1. Strom aus. Das Modul von oben ansehen, die Lautsprecher-Schraubklemme oben.
+2. Direkt unter der Klemme sitzen **vier kleine SMD-Bauteile in einer Reihe** (im Foto rote Linie): außen je ein
+   **beiges**, in der Mitte zwei **schwarze**.
+3. **Alle vier** auslöten bzw. entfernen.
+4. Auf den Plätzen der **beiden mittleren (schwarzen)** je eine **Zinnbrücke** von einer Lötfläche zur anderen setzen
+   (im Foto grüne Linien) — so ist jeder Ausgang (OUT+ und OUT−) direkt mit der Klemme verbunden.
+5. Auf den Plätzen der beiden äußeren (beigen) **keine** Brücke.
+
+Einordnung (eigene Deutung, nicht aus der Diskussion): Die schwarzen sind die Ferritperlen in den beiden
+Lautsprecherleitungen — ohne Brücke wäre der Lautsprecher abgetrennt. Die beigen sind vermutlich die kleinen
+Kondensatoren des Filters gegen Masse; ohne sie bleibt der Ton verbunden.
+
+**Danach beachten:** Ohne Filter strahlt der Ausgang (Klasse D, ≈ 300 kHz) über die Lautsprecherleitung stärker ab —
+Leitungen kurz halten (unter ≈ 30 cm). Ein anderes Modul (z. B. Original Adafruit) hat bessere Ferrite; laut
+Diskussion tritt das Problem dort nicht auf.
 
 ### Reserve-Pins GPIO18/19 (USB D−/D+)
 
