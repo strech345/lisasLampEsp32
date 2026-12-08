@@ -38,7 +38,8 @@ bool requestFromHotspot(AsyncWebServerRequest* request) {
 // Prüft den Zugriff: über das Heimnetz nur, solange der Hotspot läuft (sonst 403); offene Routen und Anfragen
 // über den Hotspot immer, über das Heimnetz nur angemeldet
 // (sonst 401 mit "status":"auth" — die Oberfläche zeigt dann die Anmeldung). Anfragen über das Heimnetz
-// zählen als Gerät (noteHomeRequest: der Hotspot bleibt an, solange jemand die Seite im Heimnetz offen hat).
+// zählen als Gerät (noteHomeRequest: die Sitzung bleibt an, solange jemand die Seite im Heimnetz offen hat);
+// angemeldete schließen den Hotspot, wenn niemand daran hängt (noteHomeAuthorizedUse).
 // Gibt false zurück, wenn abgelehnt.
 static bool checkAccess(AsyncWebServerRequest* request, bool open) {
     bool viaHotspot = requestFromHotspot(request);
@@ -53,8 +54,11 @@ static bool checkAccess(AsyncWebServerRequest* request, bool open) {
         request->send(401, "application/json", "{\"status\":\"auth\",\"message\":\"Anmeldung nötig.\"}");
         return false;
     }
-    if(!viaHotspot)
+    if(!viaHotspot) {
         noteHomeRequest();
+        if(!open)
+            noteHomeAuthorizedUse(); // angemeldet bedient: der Hotspot wird nicht mehr gebraucht (wifi_controller)
+    }
     return true;
 }
 

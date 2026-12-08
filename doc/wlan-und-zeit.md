@@ -38,7 +38,8 @@ NTP-Versuch der Sitzung selbst endet mit ihr (`s_syncOfSession`).
 
 **Bediensitzung** (`s_session`, `homeLoop()`): Der lange Druck startet eine Sitzung, sie endet mit dem Hotspot.
 Alles, was früher am Hotspot hing (Heimnetz-Zugang, Anmeldung über das Heimnetz, Abschaltregeln, Komet), hängt
-an ihr; der Hotspot ist nur ein Teil davon (`s_sessionAp`, ein späterer Modus „nur Heimnetz“ ließe ihn weg).
+an ihr; der Hotspot ist nur ein Teil davon (`s_sessionAp`). Er geht zu, sobald er überflüssig ist (siehe
+**Hotspot zu bei Bedienung über das Heimnetz**).
 Ablauf mit Heimnetz-Zugang — der Hotspot startet erst, wenn der Kanal feststeht, und wechselt ihn danach nicht:
 
 1. **Probe** (`HOME_PROBE`): aktive Suche nur auf dem zuletzt bekannten Router-Kanal (`NetLast.staCh`, 150 ms).
@@ -75,6 +76,15 @@ Adresse 1,6 s; anderer Kanal → 2,6 s / 3,7 s; Router aus → Hotspot 2,6 s; fa
 - **Bedienung über das Heimnetz** zählt wie am Hotspot: echte Anfragen verlängern die Hotspot-Laufzeit
   (`noteWebActivity()`), jede Anfrage (auch Polling) gilt für die 1-min-Regel als Gerät (`noteHomeRequest()`)
   und beendet die Warte-Animation der Lampe.
+- **Hotspot zu bei Bedienung über das Heimnetz:** Kommt in der Sitzung eine angemeldete Anfrage über das Heimnetz
+  (gültiges Token bzw. Hotspot ohne Passwort; Seite, Bilder und `/login` zählen nicht — `noteHomeAuthorizedUse()`
+  in `checkAccess()`), hängt kein Gerät am Hotspot und ist das Heimnetz verbunden, schließt `homeApLoop()` den
+  Hotspot (APSTA → STA, Ereignis „Hotspot aus: Bedienung über das Heimnetz“). Die Sitzung läuft weiter: Heimnetz-
+  Zugang, Laufzeit und „1 min ohne Gerät“ (Anfragen übers Heimnetz) gelten wie vorher. Hängt jemand am Hotspot,
+  bleibt er offen. **Wieder auf** geht er (`sessionApReopen()` bzw. `homeStop()`, Ereignis „Hotspot wieder an“)
+  auf seinem bisherigen Kanal, wenn das Heimnetz wegfällt, „Heimnetz mit dem Hotspot“ ausgeschaltet wird oder
+  jemand ihn ausdrücklich startet (langer Druck, `ap on`). Danach bleibt er bis zum Ende der Sitzung offen
+  (`s_apKeep`). Suche und Test der WLANs gehen nur über den Hotspot — dafür einmal lang drücken.
 - **WLAN-Optimierung über das Heimnetz** geht: Die Lampe ist dort während des Laufs (3–5 min) nicht erreichbar,
   danach verbindet die Sitzung sie wieder auf dem Kanal des Hotspots (`endTool()` → `homeReconnectOnApChannel()`);
   das Ende des Laufs zählt als Bedienung (Hotspot-Laufzeit). Die Oberfläche fragt weiter ab, unterdrückt so lange

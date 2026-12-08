@@ -85,7 +85,10 @@ Hält man weiter, startet nach 2 s zusätzlich das WLAN (siehe unten) — die La
   Startet der Hotspot anders (nach einem Update, über die Befehlszeile, nach geändertem Hotspot-Namen), gibt es
   keinen Kometen.
 - **WLAN läuft schon:** Ein langer Druck zeigt dann den Kometen kurz (2,4 s, zwei Durchläufe) als Bestätigung und
-  startet Hotspot-Laufzeit und „1 min ohne Gerät“ neu. Drücken oder Drehen beendet ihn vorzeitig, das WLAN
+  startet Hotspot-Laufzeit und „1 min ohne Gerät“ neu. War der Hotspot zu, geht er wieder auf.
+- **Hotspot zu bei Bedienung über das Heimnetz:** Ist man über das Heimnetz angemeldet und hängt kein Gerät am
+  Hotspot, schließt die Lampe den Hotspot; die Weboberfläche bleibt unter der Heimnetz-Adresse erreichbar. Fällt
+  das Heimnetz weg, geht der Hotspot von selbst wieder an. Drücken oder Drehen beendet ihn vorzeitig, das WLAN
   bleibt dabei an.
 - Die Animation hat Vorrang vor einem Wecker; der läuft im Hintergrund weiter.
 - **Abbrechen:** Kurzer Druck während der Animation schaltet Hotspot (samt Heimnetz) und Animation aus,

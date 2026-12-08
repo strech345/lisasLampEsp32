@@ -202,6 +202,8 @@ export default {
   "ev.121": "Heimnetz aus: „Heimnetz mit dem Hotspot verbinden“ ausgeschaltet",
   "ev.122": "Heimnetz nicht gefunden, nur Hotspot",
   "ev.123": "Anmeldung am Heimnetz gescheitert, nur Hotspot",
+  "ev.124": "Hotspot aus: Bedienung über das Heimnetz",
+  "ev.125": "Hotspot wieder an",
   "ev.130": "NTP veraltet",
   "ev.131": "NTP-Abgleich über Web ausgelöst",
   "ev.132": "NTP-Abgleich erfolgreich",

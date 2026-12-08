@@ -19,6 +19,8 @@ void initWiFiController(const SystemSettings& settings, const std::vector<Route>
 //                „Heimnetz mit dem Hotspot“ erst den Router suchen, dann den Hotspot auf dessen Kanal starten und
 //                höchstens 5 s anmelden; scheitert das, nur Hotspot bis zum nächsten Knopfdruck (Web-UI auch über
 //                die Heimnetz-Adresse, auth.h)
+//                Bedienung übers Heimnetz mit Anmeldung schließt den Hotspot (Sitzung läuft weiter); ein erneuter
+//                Aufruf öffnet ihn wieder
 // withAP=false → Heimnetz für den NTP-Abgleich an (nicht während einer Sitzung: wartet bis zu ihrem Ende)
 // byButton = langer Knopfdruck: nur dann zeigt die Lampe den blauen Kometen, bis sich zum ersten Mal ein Gerät
 // verbindet (Update-Neustart, Befehlszeile, Hotspot-Neustart nach Einstellungen: ohne Komet)
@@ -51,6 +53,7 @@ void checkWifiStop();         // Sitzung (Hotspot) und Heimnetz getrennt nach ih
 bool isWiFiActive();
 void noteWebActivity();       // echte Bedienung der Weboberfläche: Hotspot-Laufzeit (apTimeoutMin) neu starten
 void noteHomeRequest();       // Anfrage über das Heimnetz (auch Polling): zählt für „1 min ohne Gerät“ als Gerät
+void noteHomeAuthorizedUse(); // angemeldete Anfrage übers Heimnetz: Hotspot wird überflüssig (geht zu, wenn leer)
 bool homeAccessAllowed();     // Bedienung übers Heimnetz erlaubt: Schalter homeWithHotspot an und Sitzung läuft
 
 // Kanal und Adresse von Hotspot und Heimnetz (für /get_net_info). Ist ein Netz aus, stehen die zuletzt

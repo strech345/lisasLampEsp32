@@ -202,6 +202,8 @@ export default {
   "ev.121": "Home WiFi off: “connect home WiFi with the hotspot” switched off",
   "ev.122": "Home WiFi not found, hotspot only",
   "ev.123": "Home WiFi login failed, hotspot only",
+  "ev.124": "Hotspot off: used via home WiFi",
+  "ev.125": "Hotspot on again",
   "ev.130": "NTP stale",
   "ev.131": "NTP sync triggered via web",
   "ev.132": "NTP sync successful",

@@ -239,7 +239,8 @@ POSTs ohne Nutzdaten senden `{}`.
 
 ### Zugriff und Anmeldung
 
-Solange der Hotspot läuft, ist die Lampe auch im Heimnetz verbunden ([wlan-und-zeit.md](wlan-und-zeit.md#heimnetz-zugang)).
+Solange die Bediensitzung läuft, ist die Lampe auch im Heimnetz verbunden ([wlan-und-zeit.md](wlan-und-zeit.md#heimnetz-zugang)).
+Wer dort angemeldet bedient, schließt damit den Hotspot (die Sitzung läuft weiter, siehe dort).
 Schutz bietet das Hotspot-Passwort (`src/auth.cpp`, Prüfung in `checkAccess()` in `src/captive_portal.cpp`):
 
 - **Über den Hotspot** (lokale Adresse `4.3.2.1`, `requestFromHotspot()`): alles ohne Anmeldung — wer

@@ -2,6 +2,11 @@
 
 ## Dezember 2026
 
+- **Hotspot zu, wenn man übers Heimnetz angemeldet ist:** Bedient man die Lampe angemeldet über die Heimnetz-Adresse
+  und hängt niemand am Hotspot, geht der Hotspot zu — er wird dann nicht gebraucht. Fällt das Heimnetz weg, geht er
+  von selbst wieder an; ein langer Druck öffnet ihn ebenfalls (dann bleibt er offen). Neue Protokoll-Ereignisse
+  „Hotspot aus: Bedienung über das Heimnetz“ und „Hotspot wieder an“.
+
 - **Langer Druck bei laufendem WLAN:** Bisher passierte sichtbar nichts, das WLAN wirkte wie „nicht startbar“. Jetzt
   läuft der blaue Komet kurz (2,4 s) als Bestätigung, und die Hotspot-Laufzeit beginnt neu. Drücken oder Drehen
   beendet den Kometen, das WLAN bleibt an.

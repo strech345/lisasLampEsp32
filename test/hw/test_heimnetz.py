@@ -132,6 +132,33 @@ class HeimnetzZugangTest(HeimnetzTest):
         self.assertEqual(self._wifi_test("Lampe-gibt-es-nicht", "egal-12345"), "not_found")
         self.wait_home_connected()
 
+    # -- Hotspot zu bei Bedienung über das Heimnetz ----------------------------------
+
+    def _wait_hotspot_closed(self, seq: int) -> None:
+        """Angemeldete Anfrage übers Heimnetz → Hotspot zu (niemand am Hotspot), Heimnetz bleibt bedienbar."""
+        self.assertEqual(self.home("GET", "/ping", token=self._token()), (200, "pong"))
+        self._wait_log(r"Hotspot off: used via home network", seq, 5)
+        n = self.net()
+        self.assertFalse(n["ap"]["on"], n)
+        self.assertTrue(n["sta"]["connected"], n)
+        self.assertEqual(self.home("GET", "/ping", token=self._token()), (200, "pong"))
+
+    def test_10_hotspot_zu_nach_anmeldung_und_wieder_auf(self):
+        """Hotspot geht zu, sobald die Lampe angemeldet übers Heimnetz bedient wird; „ap on“ öffnet ihn wieder,
+        und er bleibt dann offen. Neue Sitzung, weil die Anfragen der Tests davor den Hotspot schon geschlossen haben."""
+        self.console("ap off")
+        self.console("ap on")
+        self.wait_home_connected()
+        self._wait_hotspot_closed(self.rig.mark("Hotspot zu"))
+        seq = self.rig.mark("Hotspot wieder auf")
+        self.console("ap on")
+        self._wait_log(r"Hotspot on again \(request\)", seq, 5)
+        self.assertEqual(self.home("GET", "/ping", token=self._token()), (200, "pong"))
+        time.sleep(1)
+        n = self.net()
+        self.assertTrue(n["ap"]["on"], n)
+        self.assertTrue(n["sta"]["connected"], n)
+
     # -- Trennen und Wiederverbinden ------------------------------------------------
 
     def test_11_schalter_aus_trennt_ein_verbindet(self):
@@ -159,6 +186,20 @@ class HeimnetzZugangTest(HeimnetzTest):
         self.assertFalse(n["sta"]["on"], n)
         with self.assertRaises(RigError):
             self.home("GET", "/ping", token=self._token(), timeout=4)
+
+    def test_13_hotspot_wieder_an_wenn_heimnetz_weg(self):
+        """Hotspot zu (Bedienung übers Heimnetz), dann fällt das Heimnetz weg → Hotspot geht wieder an."""
+        self.console("ap on")  # neue Sitzung (test_12 hat sie beendet)
+        self.wait_home_connected()
+        self._wait_hotspot_closed(self.rig.mark("Hotspot zu"))
+        seq = self.rig.mark("Testnetz aus")
+        self.net_off()
+        try:
+            self._wait_log(r"Hotspot on again \(home gone\)", seq, 20)
+            n = self.net()
+            self.assertTrue(n["ap"]["on"], n)
+        finally:
+            self.net_on()
 
 
 if __name__ == "__main__":

@@ -97,6 +97,8 @@ bool evKnown(uint8_t type) {
     case Ev::STA_OFF_SETTING:
     case Ev::STA_HOME_NOT_FOUND:
     case Ev::STA_HOME_FAILED:
+    case Ev::HOTSPOT_OFF_HOME_USE:
+    case Ev::HOTSPOT_BACK:
     case Ev::NTP_STALE:
     case Ev::NTP_SYNC_TRIGGERED_WEB:
     case Ev::NTP_SYNC_OK:

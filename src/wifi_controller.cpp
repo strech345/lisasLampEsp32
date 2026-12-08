@@ -127,12 +127,19 @@ static void syncFailed(Ev ev, const char* text);
 // nächsten Knopfdruck nur der Hotspot — kein erneuter Versuch, keine Suche, die den Hotspot-Kanal verlässt.
 // Der ESP32 hat nur ein Funkteil: Hotspot und Heimnetz senden auf demselben Kanal. Während der Sitzung warten der
 // automatische Zeitabgleich (checkWifiStart) und die TSF-Erfassung (wifiSessionActive) bis zu ihrem Ende.
-// Der Hotspot ist Teil der Sitzung (s_sessionAp); ein späterer Modus „nur Heimnetz“ ließe ihn weg.
+// Der Hotspot ist Teil der Sitzung (s_sessionAp); wird die Lampe angemeldet übers Heimnetz bedient, geht er zu
+// (homeApLoop), die Sitzung läuft dann nur übers Heimnetz weiter.
 static volatile bool s_session = false; // Bediensitzung läuft (aus dem async_tcp-Task gelesen: homeAccessAllowed)
 static bool s_sessionByButton = false;    // Sitzung per langem Knopfdruck gestartet (nur dann blauer Komet)
 static volatile bool s_sessionHadClient = false; // in dieser Sitzung war schon ein Gerät da (Komet danach nie wieder;
                                                  // auch aus dem WLAN-Ereignis-Task gesetzt)
 static bool s_sessionAp = false;        // der Hotspot der Sitzung soll laufen (startet nach der Suche)
+// Hotspot zu, sobald die Lampe angemeldet über das Heimnetz bedient wird und niemand am Hotspot hängt (homeApLoop).
+// Fällt das Heimnetz weg, geht er auf demselben Kanal wieder an und bleibt dann bis zum Ende der Sitzung.
+static volatile bool s_homeAuthUse = false; // angemeldete Anfrage übers Heimnetz in dieser Sitzung (async_tcp-Task)
+static bool s_apKeep = false;           // Hotspot nicht mehr automatisch schließen (wieder geöffnet)
+static uint8_t s_sessionApCh = 0;       // Kanal, auf dem der Hotspot der Sitzung gestartet ist
+static void sessionApReopen(const char* why);
 // Langer Druck bei schon laufender Sitzung: kurzer Komet als Bestätigung (isWifiConfirmActive)
 #define WIFI_CONFIRM_MS 2400            // zwei Durchläufe des Kometen (AP_ANIM_CYCLE_MS in led.cpp)
 static bool s_wifiConfirmOn = false;
@@ -151,6 +158,8 @@ static unsigned long s_homeScanTryMs = 0; // letzter Startversuch der Suche
 static HomeState s_homeResult = HOME_ST_OFF; // Ausgang des Heimnetz-Zugangs (nach homeStop), für die Anzeige
 static uint8_t s_homeResultReason = 0;       // zugehöriger Trennungsgrund (0 = keiner)
 static void homeLoop();
+static void homeApLoop();
+static void sessionApUp(uint8_t ch, bool withSta);
 static void homeFindStart(uint8_t ch, bool fullScan);
 static void homeStop(Ev ev, const char* text, uint8_t reason);
 static void startCaptivePortal();
@@ -425,12 +434,43 @@ void initWiFiController(const SystemSettings& settings, const std::vector<Route>
     serialPrint("WiFi controller initialized");
 }
 
+// Angemeldete Anfrage über das Heimnetz (aus dem async_tcp-Task): Der Hotspot wird dann nicht mehr gebraucht
+void noteHomeAuthorizedUse() {
+    s_homeAuthUse = true;
+}
+
+// Hotspot der Sitzung wieder öffnen (war wegen Bedienung übers Heimnetz zu), auf seinem bisherigen Kanal —
+// das Heimnetz bleibt verbunden. Danach schließt er sich in dieser Sitzung nicht mehr von selbst.
+// why = Anlass fürs serielle Log
+static void sessionApReopen(const char* why) {
+    s_sessionAp = true;
+    s_apKeep = true;
+    const wifi_mode_t m = WiFi.getMode();
+    const bool staOn = m == WIFI_MODE_STA || m == WIFI_MODE_APSTA;
+    logEventf(Ev::HOTSPOT_BACK, "Hotspot on again (%s)", why);
+    sessionApUp(staOn && WiFi.status() == WL_CONNECTED ? currentChannel() : s_sessionApCh, staOn);
+}
+
+// Hotspot schließen, sobald er überflüssig ist: Sitzung mit verbundenem Heimnetz, die Lampe wurde angemeldet
+// darüber bedient und niemand hängt am Hotspot. Die Sitzung (Heimnetz-Zugang, Abschaltregeln) läuft weiter.
+static void homeApLoop() {
+    if(!s_session || !s_sessionAp || s_apKeep || !s_homeAuthUse || s_homePhase != HOME_UP || s_toolActive)
+        return;
+    if(WiFi.getMode() != WIFI_MODE_APSTA || WiFi.status() != WL_CONNECTED || WiFi.softAPgetStationNum() > 0)
+        return;
+    logEventf(Ev::HOTSPOT_OFF_HOME_USE, "Hotspot off: used via home network");
+    s_sessionAp = false;
+    dnsServer.stop();
+    WiFi.mode(WIFI_MODE_STA);
+}
+
 // Läuft in der Hauptschleife: Events, DNS-Anfragen, Auto-Start/Stop, Telemetrie, Reconnect
 void wifiLoop() {
     processWifiEvents();
     dropStaAfterSync();
     dropStaAfterFail();
     homeLoop();
+    homeApLoop();
     wifiToolsLoop();
     handleClientRequests();
     checkWifiStart();
@@ -611,6 +651,7 @@ static void sessionApUp(uint8_t ch, bool withSta) {
     if(apOn)
         return;
     startAccessPoint(withSta ? "APSTA" : "AP", ch);
+    s_sessionApCh = ch;
     startCaptivePortal();
     serialPrintf("AP aktiv — SSID: '%s'  IP: %s  mode=%d  ch=%u", g_systemSettings->internalSSID,
                  WiFi.softAPIP().toString().c_str(), (int)WiFi.getMode(), (unsigned)currentChannel());
@@ -690,6 +731,15 @@ static void homeStop(Ev ev, const char* text, uint8_t reason) {
                                                 : HOME_ST_OFF;
     s_homeResultReason = reason;
     logEventf(ev, text, (unsigned)reason);
+    if(s_session && !s_sessionAp) {
+        // Hotspot war wegen Bedienung übers Heimnetz zu: wieder an, sonst wäre die Lampe nicht mehr erreichbar
+        s_sessionAp = true;
+        s_apKeep = true;
+        logEventf(Ev::HOTSPOT_BACK, "Hotspot on again (home gone)");
+        sessionApUp(s_sessionApCh ? s_sessionApCh : s_wifiChannel, false);
+        restoreApTxPower();
+        return;
+    }
     sessionApUp(s_wifiChannel, false); // Heimnetz-Schnittstelle aus: unverbunden störte sie die Anmeldung am Hotspot
     restoreApTxPower();
 }
@@ -856,12 +906,17 @@ void startWifi(bool withAP, bool byButton) {
                 s_lastWebActivityMs = millis();
                 serialPrint("WLAN läuft schon: kurzer Komet");
             }
+            // Hotspot zu (Bedienung übers Heimnetz): wer ihn ausdrücklich startet, will ihn (bleibt bis zum Ende an)
+            if(!s_sessionAp)
+                sessionApReopen(byButton ? "long press" : "request");
             return;
         }
         // Neue Bediensitzung. Eine Beacon-Erfassung von vorher (Kanalwechsel!) abbrechen, ihre Aufträge verwerfen.
         tsfCancelCapture();
         s_session = true;
         s_sessionAp = true;
+        s_homeAuthUse = false;
+        s_apKeep = false;
         s_sessionByButton = byButton;
         s_sessionHadClient = false;
         s_homePhase = HOME_IDLE;
@@ -978,6 +1033,8 @@ void homeWithHotspotChanged() {
         homeStop(Ev::STA_OFF_SETTING, "STA off (setting)", 0);
         return;
     }
+    if(s_session && !s_sessionAp)
+        sessionApReopen("setting"); // ohne Heimnetz-Zugang ginge die Sitzung sonst nur noch übers Heimnetz — gesperrt
     if(WiFi.getMode() != WIFI_MODE_APSTA)
         return;
     if(s_syncInProgress || s_syncFailPending || s_dropStaPending)
@@ -1738,7 +1795,7 @@ static void endTool(bool staTouched) {
         if(s_session) {
             s_homePhase = HOME_IDLE;
             s_toolActive = false; // homeReconnectOnApChannel() startet nicht während eines Werkzeugs
-            WiFi.mode(WIFI_MODE_AP);
+            WiFi.mode(s_sessionAp ? WIFI_MODE_AP : WIFI_MODE_STA); // Hotspot zu (Heimnetz-Bedienung): bleibt zu
             homeReconnectOnApChannel();
         } else {
             beginSta(s_staIdx); // gespeichertes Netz wieder verbinden (GOT_IP setzt den Status)

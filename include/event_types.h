@@ -116,6 +116,8 @@ enum class Ev : uint8_t {
     STA_OFF_SETTING = 121, // "STA off (setting)" — Heimnetz aus: „Heimnetz mit dem Hotspot verbinden“ ausgeschaltet
     STA_HOME_NOT_FOUND = 122, // "STA home not found, hotspot only" — Hotspot-Start: Heimnetz nicht gefunden, nur Hotspot
     STA_HOME_FAILED = 123, // "STA home failed (reason <n>), hotspot only" — Hotspot-Start: Anmeldung am Heimnetz gescheitert, nur Hotspot (Grund nur seriell)
+    HOTSPOT_OFF_HOME_USE = 124, // "Hotspot off: used via home network" — Hotspot aus: Lampe wird angemeldet über das Heimnetz bedient, kein Gerät am Hotspot (Sitzung läuft weiter)
+    HOTSPOT_BACK = 125, // "Hotspot on again" — Hotspot der Sitzung wieder an (Heimnetz weg, Einstellung aus oder langer Druck)
 
     // --- 130-179 Uhr (NTP / TSF / RDS / RTC-Quarz / Browser) ---
     NTP_STALE = 130, // "NTP stale" — NTP-Abgleich seit 24 h nicht mehr erfolgt, Status zurückgenommen
