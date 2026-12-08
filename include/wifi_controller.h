@@ -85,6 +85,8 @@ const char* homeStateName(uint8_t st); // HomeState → "off" | "searching" | �
 NetInfo getNetInfo(); // nur aus loop()
 uint8_t wifiStatusBlinkCount(); // Status-LED: 0 = WLAN aus, 1 = Heimnetz, 2 = Hotspot, 3 = beides
 bool isApWaitingForClient();  // per Knopf gestartete Sitzung läuft, und noch nie war ein Gerät da (→ blauer Komet)
+bool isWifiConfirmActive();   // langer Druck bei laufendem WLAN: kurzer Komet (2,4 s) als Bestätigung
+void wifiConfirmDismiss();    // Bestätigungs-Komet vorzeitig beenden (Bedienung), WLAN bleibt an
 bool hasWifiClients();        // Gibt true zurück wenn mindestens ein Gerät verbunden ist
 uint32_t wifiMsgDropped();    // verworfene WLAN-Nachrichten (Queue voll) seit dem Start; sollte 0 sein
 

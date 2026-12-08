@@ -28,7 +28,7 @@ void onShortPress();
 bool isLampSwitchedOff();
 
 // Bricht den wartenden Hotspot bei einer Bedienung (Drücken/Drehen) ab: Animation und Hotspot aus;
-// sonst ohne Wirkung
+// beim Bestätigungs-Komet (langer Druck bei laufendem WLAN) nur die Animation; sonst ohne Wirkung
 bool dismissApAnimation(); // true wenn abgebrochen wurde
 
 // Wechselt das Szene um delta Schritte (zyklisch); Drehen bei gedrückter Taste

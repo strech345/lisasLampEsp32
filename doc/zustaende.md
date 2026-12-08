@@ -103,5 +103,5 @@ aus der LED-Bibliothek zurückgelesen (deren `getBrightness()` liefert 1 zu weni
 Gedrückt halten + drehen wechselt in jedem Zustand das Szene (siehe [bedienung.md](bedienung.md)).
 Langer Druck (2 s, ohne Drehen) schaltet in jedem Zustand das WLAN mit Hotspot ein (ohne Blitz gleich der
 blaue Komet bis sich zum ersten Mal ein Gerät verbindet, am Hotspot oder über das Heimnetz; geht es wieder, bleibt
-der Hotspot noch 1 min an, aber ohne Komet. Andere Hotspot-Starts — Update-Neustart, Befehlszeile — zeigen keinen). „Hotspot abbrechen“ schaltet auch den
+der Hotspot noch 1 min an, aber ohne Komet. Andere Hotspot-Starts — Update-Neustart, Befehlszeile — zeigen keinen). Läuft das WLAN schon, zeigt ein langer Druck den Kometen 2,4 s als Bestätigung (`isWifiConfirmActive()`; Drücken/Drehen beendet nur ihn, nicht das WLAN) und setzt die Hotspot-Laufzeit zurück. „Hotspot abbrechen“ schaltet auch den
 Heimnetz-Zugang aus; nur ein Zeitabgleich, der schon vor dem langen Druck lief, darf noch fertig werden.

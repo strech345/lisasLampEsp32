@@ -2,6 +2,10 @@
 
 ## Dezember 2026
 
+- **Langer Druck bei laufendem WLAN:** Bisher passierte sichtbar nichts, das WLAN wirkte wie „nicht startbar“. Jetzt
+  läuft der blaue Komet kurz (2,4 s) als Bestätigung, und die Hotspot-Laufzeit beginnt neu. Drücken oder Drehen
+  beendet den Kometen, das WLAN bleibt an.
+
 - **Lampe wurde nach einem Blitz dunkler:** Nach jedem Farb-Blitz (z. B. rot beim Beenden von Gute Nacht) stellte die
   Lampe die Helligkeit 1 Wert zu dunkel wieder her (Stufe 1: 20 → 19) und begann das Atmen von ganz dunkel. Auf
   Stufe 1 ging sie dadurch beim Atmen kurz aus. Jetzt pausiert der Blitz die Animation nur, und die Helligkeit kommt

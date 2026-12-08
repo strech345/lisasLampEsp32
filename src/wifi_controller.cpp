@@ -133,6 +133,10 @@ static bool s_sessionByButton = false;    // Sitzung per langem Knopfdruck gesta
 static volatile bool s_sessionHadClient = false; // in dieser Sitzung war schon ein Gerät da (Komet danach nie wieder;
                                                  // auch aus dem WLAN-Ereignis-Task gesetzt)
 static bool s_sessionAp = false;        // der Hotspot der Sitzung soll laufen (startet nach der Suche)
+// Langer Druck bei schon laufender Sitzung: kurzer Komet als Bestätigung (isWifiConfirmActive)
+#define WIFI_CONFIRM_MS 2400            // zwei Durchläufe des Kometen (AP_ANIM_CYCLE_MS in led.cpp)
+static bool s_wifiConfirmOn = false;
+static unsigned long s_wifiConfirmStartMs = 0;
 enum HomePhase : uint8_t { HOME_IDLE, HOME_PROBE, HOME_SCAN, HOME_CONNECT, HOME_UP };
 static HomePhase s_homePhase = HOME_IDLE;
 static bool s_homeFullScan = false;     // nach erfolgloser Probe auf allen Kanälen suchen (nur vor dem Hotspot-Start)
@@ -843,6 +847,15 @@ void startWifi(bool withAP, bool byButton) {
     if(withAP) {
         if(s_session) {
             s_sessionByButton = s_sessionByButton || byButton; // Knopf in laufender Sitzung: Komet, falls noch niemand da war
+            if(byButton) {
+                // Langer Druck bei laufendem WLAN: kurzer Komet als Bestätigung (sonst sähe man nichts),
+                // Hotspot-Laufzeit und „1 min ohne Gerät“ beginnen neu
+                s_wifiConfirmStartMs = millis();
+                s_wifiConfirmOn = true;
+                s_wifiStopTimerMs = millis();
+                s_lastWebActivityMs = millis();
+                serialPrint("WLAN läuft schon: kurzer Komet");
+            }
             return;
         }
         // Neue Bediensitzung. Eine Beacon-Erfassung von vorher (Kanalwechsel!) abbrechen, ihre Aufträge verwerfen.
@@ -1036,6 +1049,18 @@ uint8_t wifiStatusBlinkCount() {
 bool isApWaitingForClient() {
     return s_session && s_sessionByButton && !s_sessionHadClient && WiFi.softAPgetStationNum() == 0
            && !homeClientActive();
+}
+
+// Bestätigungs-Komet nach langem Druck bei laufendem WLAN: läuft WIFI_CONFIRM_MS lang (endet auch mit der Sitzung
+// oder per wifiConfirmDismiss). Anders als die Warte-Animation schaltet Bedienung dabei den Hotspot nicht aus.
+bool isWifiConfirmActive() {
+    if(s_wifiConfirmOn && (!s_session || millis() - s_wifiConfirmStartMs >= WIFI_CONFIRM_MS))
+        s_wifiConfirmOn = false;
+    return s_wifiConfirmOn;
+}
+
+void wifiConfirmDismiss() {
+    s_wifiConfirmOn = false;
 }
 
 // Gibt true zurück wenn WiFi in irgendeinem Modus aktiv ist

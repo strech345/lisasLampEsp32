@@ -139,7 +139,9 @@ oder es nie einen gab) und **vom Gerät**: stellt die Uhr auf die Uhrzeit des Ha
 - **Hotspot ohne Gerät:** 1 min kein Gerät im Hotspot und keine Anfrage über das Heimnetz → Hotspot aus
   (`STOP_WIFI_AFTER_MS`), das Heimnetz mit; ein laufender Abgleich übers Heimnetz darf fertig werden. War schon ein
   Gerät da (`s_sessionHadClient`), läuft diese Minute ohne blauen Kometen (`isApWaitingForClient()`); den gibt es
-  ohnehin nur in einer Sitzung, die per Knopf gestartet wurde (`startWifi(true, true)`).
+  ohnehin nur in einer Sitzung, die per Knopf gestartet wurde (`startWifi(true, true)`). Ein langer Druck in
+  einer laufenden Sitzung zeigt ihn 2,4 s als Bestätigung (`isWifiConfirmActive()`) und startet diese Minute und
+  die Hotspot-Laufzeit neu.
 - **Heimnetz-Zeitlimit:** Ein Abgleich, der nach 1 min (`STA_SYNC_TIMEOUT_MS`, gezählt ab `beginSta()`) weder
   geklappt noch aufgegeben hat, gilt als gescheitert (`syncFailed()`, siehe unten). Gilt nur, solange ein
   Abgleich läuft (`s_syncInProgress`), nicht während WLAN-Suche/-Test und nicht, solange nach Erfolg noch der

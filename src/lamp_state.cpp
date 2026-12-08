@@ -135,7 +135,8 @@ void checkLampState() {
     if(!apWaiting)
         s_apAnimationDismissed = false;
     LampState overlay = alertState;
-    if(overlay == LAMP_STATE_DEFAULT && apWaiting && !s_apAnimationDismissed) {
+    // Bestätigungs-Komet (langer Druck bei laufendem WLAN) zeigt sich auch nach abgebrochener Warte-Animation
+    if(overlay == LAMP_STATE_DEFAULT && ((apWaiting && !s_apAnimationDismissed) || isWifiConfirmActive())) {
         overlay = LAMP_STATE_AP_WAITING;
     }
     if(overlay != LAMP_STATE_DEFAULT) {
@@ -354,6 +355,12 @@ void updateLed() {
 bool dismissApAnimation() {
     if(*s_lampState != LAMP_STATE_AP_WAITING)
         return false;
+    if(isWifiConfirmActive() && !isApWaitingForClient()) {
+        // Nur der Bestätigungs-Komet: beenden, WLAN bleibt an
+        wifiConfirmDismiss();
+        *s_lampState = s_stateBeforeAlert;
+        return true;
+    }
     s_apAnimationDismissed = true;
     stopAccessPoint();
     *s_lampState = s_stateBeforeAlert;
