@@ -193,8 +193,12 @@
           max={$limits.durationMax}
         />
         <span class="unit">{$t("main.min")}</span>
+        <!-- Ablauf: die Weckzeit ist der Beginn; Licht steigt über 70 % der Dauer (getAlarmBrightness, src/alarm.cpp),
+             Klang 30 % → voll in 1 min, Uhrzeit alle 15 min (src/audio_control.cpp), danach aus -->
+        <small class="dur-hint">{$t($speakerEnabled ? "main.alarmHintSound" : "main.alarmHint",
+          { rise: Math.round(alarmDuration * 0.7), dur: alarmDuration })}</small>
         {#if $speakerEnabled}
-          <!-- Klang für den Wecker: blendet wie das Licht über 70 % der Weckdauer ein -->
+          <!-- Klang für den Wecker: beginnt bei 30 % und ist nach 1 min voll -->
           <label for="alarmSound" class="sound-label">{$t("main.sound")}</label>
           <select id="alarmSound" class="sound-select" value={alarmSound}
             on:change={(e) => configStore.updateDuration("alarmSound", parseInt(e.target.value))}>
@@ -399,6 +403,14 @@
     padding-left: 1rem;
     font-size: 0.9rem;
     opacity: 0.85;
+  }
+  /* Hinweis über die ganze Zeile, unter der Wecker-Dauer */
+  .duration-grid .dur-hint {
+    grid-column: 1 / -1;
+    padding-left: 1rem;
+    font-size: 0.8rem;
+    opacity: 0.8;
+    margin-top: -0.3rem;
   }
   .duration-grid .sound-select {
     grid-column: 3 / 5;

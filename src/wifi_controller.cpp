@@ -129,6 +129,9 @@ static void syncFailed(Ev ev, const char* text);
 // automatische Zeitabgleich (checkWifiStart) und die TSF-Erfassung (wifiSessionActive) bis zu ihrem Ende.
 // Der Hotspot ist Teil der Sitzung (s_sessionAp); ein späterer Modus „nur Heimnetz“ ließe ihn weg.
 static volatile bool s_session = false; // Bediensitzung läuft (aus dem async_tcp-Task gelesen: homeAccessAllowed)
+static bool s_sessionByButton = false;    // Sitzung per langem Knopfdruck gestartet (nur dann blauer Komet)
+static volatile bool s_sessionHadClient = false; // in dieser Sitzung war schon ein Gerät da (Komet danach nie wieder;
+                                                 // auch aus dem WLAN-Ereignis-Task gesetzt)
 static bool s_sessionAp = false;        // der Hotspot der Sitzung soll laufen (startet nach der Suche)
 enum HomePhase : uint8_t { HOME_IDLE, HOME_PROBE, HOME_SCAN, HOME_CONNECT, HOME_UP };
 static HomePhase s_homePhase = HOME_IDLE;
@@ -561,6 +564,8 @@ void checkWifiStop() {
     bool homeClient = homeClientActive();
     // Während Suche/Test/Optimierung nie: das Gerät, das sie gestartet hat, kann dabei kurz getrennt sein
     // (Hotspot folgt dem Kanal des Heimnetzes) und holt das Ergebnis danach ab
+    if(apOn && (hasWifiClients() || homeClient))
+        s_sessionHadClient = true; // ab jetzt kein Komet mehr, auch wenn das Gerät geht (die 1 min läuft dunkel)
     if(!apOn || apTimeoutMs == 0 || hasWifiClients() || homeClient || s_toolActive) {
         s_wifiStopTimerMs = millis();
     } else if(isTimeForAction(&s_wifiStopTimerMs, STOP_WIFI_AFTER_MS)) {
@@ -829,19 +834,23 @@ static void startCaptivePortal() {
 //                (APSTA, Heimnetz-Zugang); läuft es schon, bleibt es.
 // withAP=false → Heimnetz für den NTP-Abgleich (nur mit eingetragenem WLAN); läuft der Hotspot, wird es APSTA.
 // Läuft der gewünschte Modus schon, passiert nichts.
-void startWifi(bool withAP) {
+void startWifi(bool withAP, bool byButton) {
     const SystemSettings* s = g_systemSettings;
     wifi_mode_t mode = WiFi.getMode();
     bool apOn = (mode == WIFI_MODE_AP || mode == WIFI_MODE_APSTA);
     bool staOn = (mode == WIFI_MODE_STA || mode == WIFI_MODE_APSTA);
 
     if(withAP) {
-        if(s_session)
+        if(s_session) {
+            s_sessionByButton = s_sessionByButton || byButton; // Knopf in laufender Sitzung: Komet, falls noch niemand da war
             return;
+        }
         // Neue Bediensitzung. Eine Beacon-Erfassung von vorher (Kanalwechsel!) abbrechen, ihre Aufträge verwerfen.
         tsfCancelCapture();
         s_session = true;
         s_sessionAp = true;
+        s_sessionByButton = byButton;
+        s_sessionHadClient = false;
         s_homePhase = HOME_IDLE;
         s_homeResult = HOME_ST_OFF;
         s_homeResultReason = 0;
@@ -1021,10 +1030,12 @@ uint8_t wifiStatusBlinkCount() {
     }
 }
 
-// Hotspot läuft, aber noch kein Gerät verbunden — weder am Hotspot noch über das Heimnetz (Lampe zeigt dann
-// die Warte-Animation; Drehen/Drücken bricht sie ab und schaltet den Hotspot samt Heimnetz-Zugang aus)
+// Per langem Knopfdruck gestartete Sitzung, und in ihr war noch nie ein Gerät da — weder am Hotspot noch über das
+// Heimnetz (Lampe zeigt dann die Warte-Animation; Drehen/Drücken bricht sie ab und schaltet den Hotspot samt
+// Heimnetz-Zugang aus). Geht ein Gerät wieder, bleibt der Hotspot noch 1 min an (checkWifiStop), aber ohne Komet.
 bool isApWaitingForClient() {
-    return s_session && WiFi.softAPgetStationNum() == 0 && !homeClientActive();
+    return s_session && s_sessionByButton && !s_sessionHadClient && WiFi.softAPgetStationNum() == 0
+           && !homeClientActive();
 }
 
 // Gibt true zurück wenn WiFi in irgendeinem Modus aktiv ist
@@ -1478,6 +1489,8 @@ static void logApClient(bool joined, uint16_t reason) {
     char step[24] = ""; // Messschritt nur während der Optimierung anhängen
     if(s_tuneState == TOOL_RUNNING)
         snprintf(step, sizeof(step), ", tune Schritt %u", (unsigned)s_tuneIdx);
+    if(joined)
+        s_sessionHadClient = true;
     if(joined)
         serialPrintf("AP: Geraet verbunden, %d am Hotspot, tx %.2f dBm, ch %u%s", (int)WiFi.softAPgetStationNum(),
                      q / 4.0, (unsigned)currentChannel(), step);

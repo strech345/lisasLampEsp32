@@ -15,7 +15,7 @@ from lamp_rig import HotspotTest
 
 TZ = ZoneInfo("Europe/Berlin")  # entspricht TIMEZONE in src/wifi_controller.cpp
 STATE_ALARM = 1                  # LAMP_STATE_ALARM in include/types.h
-SOUND_HANDPAN = 6                # lib/lamp_logic/src/audio_sounds.h
+SOUND_HANDPAN = 4                # lib/lamp_logic/src/audio_sounds.h
 
 
 class WeckerTest(HotspotTest):

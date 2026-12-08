@@ -18,14 +18,14 @@ _Stand: November 2026 · Code: `src/lamp_state.cpp`, Enum `LampState` in `includ
 | `LAMP_STATE_CELEBRATION` | 7 | Feier-Modus | Regenbogen, Helligkeit 7 |
 | `LAMP_STATE_SYS_ERROR` | 8 | Systemfehler: keine gültige Uhrzeit | ganze Lampe rot, Nutzer-Helligkeit |
 | `LAMP_STATE_SYS_WARNING` | 9 | Systemwarnung: Zeit veraltet | ganze Lampe gelb, Nutzer-Helligkeit |
-| `LAMP_STATE_AP_WAITING` | 10 | Hotspot an (oder Lampe sucht nach dem langen Druck noch den Router), noch kein Gerät verbunden | blauer Komet (läuft von vorn nach hinten, Schweif wird dunkler), Stufe 5 |
+| `LAMP_STATE_AP_WAITING` | 10 | Hotspot per langem Druck an (oder Lampe sucht danach noch den Router), in dieser Sitzung noch nie ein Gerät verbunden | blauer Komet (läuft von vorn nach hinten, Schweif wird dunkler), Stufe 5 |
 
 **Klang** (Lautsprecher an, `src/audio_control.cpp`), nach dem **Grundzustand** (bei Hinweis oder Hotspot-Animation der
 Zustand davor, `getBaseLampState()` — Überlagerungen unterbrechen den Klang nicht), Vorrang von oben nach unten:
 
 | Grundzustand | Klang |
 |---|---|
-| Wecker | `alarmSound`: blendet in dB über 70 % der Weckdauer (bzw. deren Rest) von Stille bis zur Lautstärke ein; gestoppt → 1,5 s aus; zu Beginn Ansage `morgen` + Uhrzeit + Wochentag, nach `alarmAnnounceMin` Minuten `aufstehen` + Uhrzeit |
+| Wecker | `alarmSound`: beginnt bei 30 % und blendet in dB in 1 min (bzw. deren Rest) bis zur Lautstärke ein; gestoppt → 1,5 s aus; zu Beginn Ansage `morgen` + Uhrzeit + Wochentag, nach `alarmAnnounceMin` Minuten `aufstehen` + Uhrzeit, alle 15 min die Uhrzeit; Ansagen so laut wie der Klang |
 | Gute Nacht | `goodNightSound`: 2 s ein, dann in dB über die restliche Gute-Nacht-Dauer bis zur Stille aus; zu Beginn Ansage `nacht` |
 | Normalbetrieb, Systemwarnung, Systemfehler (Helligkeit > 0) | Klang der aktiven Szene, 2 s ein; Licht aus → 1,5 s aus |
 | Feier-Modus, Sleep | keiner |
@@ -98,5 +98,6 @@ Timer-Wakeup für den Zeitabgleich) nicht erneut.
 
 Gedrückt halten + drehen wechselt in jedem Zustand das Szene (siehe [bedienung.md](bedienung.md)).
 Langer Druck (2 s, ohne Drehen) schaltet in jedem Zustand das WLAN mit Hotspot ein (ohne Blitz gleich der
-blaue Komet bis sich ein Gerät verbindet, am Hotspot oder über das Heimnetz). „Hotspot abbrechen“ schaltet auch den
+blaue Komet bis sich zum ersten Mal ein Gerät verbindet, am Hotspot oder über das Heimnetz; geht es wieder, bleibt
+der Hotspot noch 1 min an, aber ohne Komet. Andere Hotspot-Starts — Update-Neustart, Befehlszeile — zeigen keinen). „Hotspot abbrechen“ schaltet auch den
 Heimnetz-Zugang aus; nur ein Zeitabgleich, der schon vor dem langen Druck lief, darf noch fertig werden.

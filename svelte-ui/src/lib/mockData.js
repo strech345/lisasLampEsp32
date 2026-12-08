@@ -4,7 +4,7 @@
 export const mockConfig = {
   sets: [
     { colorMode: 1, animationMode: 0, color: { r: 255, g: 255, b: 255 } },
-    { colorMode: 2, animationMode: 1, sound: 3, color: { r: 255, g: 255, b: 255 } },
+    { colorMode: 2, animationMode: 1, sound: 1, color: { r: 255, g: 255, b: 255 } },
     { colorMode: 4, animationMode: 2, color: { r: 255, g: 255, b: 255 } },
     { colorMode: 3, animationMode: 0, color: { r: 120, g: 80, b: 200 } },
   ],
@@ -30,10 +30,9 @@ export const mockConfig = {
   goodNightDuration: 30,
   alarmDuration: 30,
   animationSpeed: 200,
-  goodNightSound: 4,
+  goodNightSound: 2,
   alarmAnnounceMin: 5,
-  melody: "t=100 i=spieluhr C5/4 D5 E5 F5 | G5/2 G5",
-  alarmSound: 6,
+  alarmSound: 4,
 };
 
 export const mockSystemSettings = {
@@ -191,7 +190,7 @@ export const mockFetch = (url, options) => {
           ], tempC: r(38, 44), resetReason: "poweron",
           rtcSrc: "xtal", rtcNomHz: 32768, rtcHz: r(32767.8, 32768.4),
           lastCrash: "task_wdt: task async_tcp pc 0x40384f58 ra 0x40384f48 cause 0",
-          audioSound: 3,
+          audioSound: 1,
           audioUnderruns: 0,
           clock: { now: Math.floor(Date.now() / 1000), ntpAt: Math.floor(Date.now() / 1000) - 1260, rdsAt: 0,
             tsfAt: Math.floor(Date.now() / 1000) - 7400, lastSyncOk: true, staActive: false, nextSyncInMs: 17880000,
@@ -208,6 +207,8 @@ export const mockFetch = (url, options) => {
           { seq: 2, ago: 1500, ev: 3 },
           { seq: 1, ago: null, ev: 1 },
         ].filter((e) => e.seq > since) }) });
+      } else if (/\/(play_sound|play_speech|speaker_test)/.test(url)) {
+        resolve({ ok: true, json: () => Promise.resolve({ status: "ok" }) }); // Abspielen: nur „ok“
       } else if (url.includes("/search_rtc_crystal")) {
         resolve({ ok: true, json: () => Promise.resolve({ status: "ok" }) });
       } else if (/\/get_(tsf_fallback|rds_clock|rtc_crystal)/.test(url)) {

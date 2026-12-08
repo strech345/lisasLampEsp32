@@ -20,7 +20,9 @@ void initWiFiController(const SystemSettings& settings, const std::vector<Route>
 //                höchstens 5 s anmelden; scheitert das, nur Hotspot bis zum nächsten Knopfdruck (Web-UI auch über
 //                die Heimnetz-Adresse, auth.h)
 // withAP=false → Heimnetz für den NTP-Abgleich an (nicht während einer Sitzung: wartet bis zu ihrem Ende)
-void startWifi(bool withAP = true);
+// byButton = langer Knopfdruck: nur dann zeigt die Lampe den blauen Kometen, bis sich zum ersten Mal ein Gerät
+// verbindet (Update-Neustart, Befehlszeile, Hotspot-Neustart nach Einstellungen: ohne Komet)
+void startWifi(bool withAP = true, bool byButton = false);
 bool wifiSessionActive(); // Bediensitzung läuft (TSF-Erfassung und Zeitabgleich warten bis zu ihrem Ende)
 void stopWifi();          // beides aus
 void stopAccessPoint();   // Hotspot aus, Heimnetz mit (ein laufender Zeitabgleich darf fertig werden)
@@ -82,7 +84,7 @@ enum HomeState : uint8_t {
 const char* homeStateName(uint8_t st); // HomeState → "off" | "searching" | … (für JSON)
 NetInfo getNetInfo(); // nur aus loop()
 uint8_t wifiStatusBlinkCount(); // Status-LED: 0 = WLAN aus, 1 = Heimnetz, 2 = Hotspot, 3 = beides
-bool isApWaitingForClient();  // Sitzung läuft (auch während der Suche), aber noch kein Gerät verbunden
+bool isApWaitingForClient();  // per Knopf gestartete Sitzung läuft, und noch nie war ein Gerät da (→ blauer Komet)
 bool hasWifiClients();        // Gibt true zurück wenn mindestens ein Gerät verbunden ist
 uint32_t wifiMsgDropped();    // verworfene WLAN-Nachrichten (Queue voll) seit dem Start; sollte 0 sein
 

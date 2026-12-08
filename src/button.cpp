@@ -112,7 +112,7 @@ void myRotaryEncoderCallback(RotaryEncoderEventType eventType, int16_t value) {
         // ist Rückmeldung genug (der frühere gelbe Blitz wirkte auf den LEDs grün)
         serialPrint("LongClick Event!");
         logEventf(Ev::BUTTON_WIFI_LONG_PRESS, "WiFi started (long press)");
-        startWifi();
+        startWifi(true, true); // per Knopf: blauer Komet, bis sich ein Gerät verbindet
         break;
     case RotaryEncoderEventType::Rotate: {
         // Drehen bei gedrückter Taste: Szene wechseln (statt Helligkeit), kein Hotspot für diesen Druck

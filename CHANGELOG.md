@@ -1,5 +1,27 @@
 # Änderungen
 
+## Dezember 2026
+
+- **Klänge probehören:** Einstellungen → Töne → **Klänge** listet alle Klänge mit „▶ 20 s“ zum Anhören auf der Lampe;
+  danach läuft wieder der Klang der Szene. Der Knopf „Ordner wählen“ bei den Ansagen sieht jetzt aus wie die anderen.
+
+- **Weniger Klänge:** Rauschen, Sanfter Ton, die vier Lieder und das eigene Stück (Editor, `/play_melody`) sind raus.
+  Übrig: Wellen, Regen, Gewitter, Handpan, Wind im Baum. Sanfter Ton bleibt nur als Probeton bei „Testen“. Die Klänge
+  sind neu nummeriert; **die Lampen-Konfiguration wird beim Update einmal auf Standard gesetzt** (Feld entfernt).
+
+- **Blauer Komet nur nach Knopfdruck:** Er läuft nur nach dem langen Druck und nur, bis sich zum ersten Mal ein Gerät
+  verbindet. Verlässt jemand die Oberfläche, bleibt der Hotspot noch 1 min an, die Lampe aber dunkel bzw. normal.
+
+- **Wecker-Klang und Uhrzeit:** Der Weckklang beginnt bei 30 % und ist nach 1 min voll (vorher: von Stille über 70 %
+  der Weckdauer). Solange der Wecker läuft, sagt die Lampe alle 15 min die Uhrzeit an. Ansagen sind so laut wie der
+  Klang gerade ist.
+
+- **Weckablauf erklärt:** Unter der Wecker-Dauer steht jetzt z. B. „Ab der Weckzeit 21 min lang heller und lauter,
+  nach 30 min aus.“ — die Weckzeit ist der Beginn.
+
+- **Gewitter mit hörbarem Donner:** Das Grollen liegt jetzt höher (≈ 180–450 Hz statt 140 Hz), damit der kleine
+  Lautsprecher es wiedergibt; erster Donner nach 2–5 s, danach etwa alle 30–60 s.
+
 ## November 2026 — Nach der Bereinigung
 
 - **Skript für Ansagen:** `scripts/make_speech_clips.py <ordner>` wandelt MP3/M4A/WAV … in Opus um und kann mit der

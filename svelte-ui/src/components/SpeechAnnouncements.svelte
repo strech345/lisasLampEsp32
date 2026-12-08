@@ -13,6 +13,7 @@
   let reading = 0; // Dateien, die gerade gelesen werden (0 = fertig)
   let preview = null; // { rows, skipped, pack, volumeHint }
   let uploadProgress = -1; // -1 = kein Upload
+  let folderInput; // verstecktes Ordner-Feld, geöffnet über einen normalen Knopf (sieht aus wie die anderen)
 
   const kb = (bytes) => Math.round(bytes / 1024);
   const sec = (ms) => (ms / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 }) + " s";
@@ -198,10 +199,8 @@
     </table>
 
     <!-- Ordner vom Rechner: Vorschau, Größe, Hochladen -->
-    <label class="btn-small btn-blue folder-btn">
-      {$t("set.speech.choose")}
-      <input type="file" webkitdirectory multiple on:change={chooseFolder} hidden />
-    </label>
+    <button type="button" class="btn-small btn-blue" on:click={() => folderInput.click()}>{$t("set.speech.choose")}</button>
+    <input bind:this={folderInput} type="file" webkitdirectory multiple on:change={chooseFolder} hidden />
     <small class="hint">{$t("set.speech.chooseHint")}</small>
     {#if reading > 0}
       <small>{$t("set.speech.reading", { n: reading })}</small>
@@ -279,11 +278,6 @@
   }
   .speech-list button {
     margin: 0.1rem 0.25rem 0.1rem 0;
-  }
-  .folder-btn {
-    display: inline-block;
-    cursor: pointer;
-    margin-bottom: 0.2rem;
   }
   .skipped {
     font-size: 0.8rem;

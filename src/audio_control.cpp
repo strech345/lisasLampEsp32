@@ -1,16 +1,17 @@
 // Klang je Lampenmodus — Implementierung (siehe audio_control.h)
 // Bestimmt in jedem loop()-Durchlauf den Kontext (Vorrang Wecker > Gute Nacht > Szene) und seinen Klang und schickt
 // nur bei einer Änderung Befehle an den Audio-Task:
-//   Wecker      → Klang blendet über 70 % der Weckdauer (Rest davon, falls er später beginnt) in dB von Stille bis
-//                 zur eingestellten Lautstärke ein — wie das Licht in getAlarmBrightness()
+//   Wecker      → Klang beginnt bei 30 % der eingestellten Lautstärke und ist nach 1 min voll (in dB; beginnt er
+//                 später, über den Rest dieser Minute, mindestens 3 s)
 //   Gute Nacht  → Klang blendet 2 s ein und dann über die restliche Gute-Nacht-Dauer in dB bis zur Stille aus
 //   Szene       → Klang der aktiven Szene, 2 s ein, bei Licht aus 1,5 s aus
 //   Wechsel     → alten Klang kurz ausblenden (0,5 s), den neuen starten, sobald der Audio-Task frei ist
 // Wird der Ton unterbrochen (Probeton, `audio stop`, OTA), starten Wecker und Szene ihn neu; Gute Nacht nicht (die
 // blendet ohnehin bis zur Stille aus). Während des Probetons wartet die Steuerung.
 // Ansagen (unabhängig vom Klang, auch wenn keiner gewählt ist): Wecker beginnt → Gruß, Uhrzeit, Wochentag; Wecker läuft
-// seit alarmAnnounceMin Minuten → „Aufstehen“ + Uhrzeit; Gute Nacht beginnt → Gute-Nacht-Gruß. Bausteine:
-// lib/lamp_logic/src/speech_plan.cpp. Ein laufender Klang wird währenddessen abgesenkt (audio.cpp).
+// seit alarmAnnounceMin Minuten → „Aufstehen“ + Uhrzeit; Wecker läuft weiter → alle 15 min die Uhrzeit (entfällt,
+// wenn gerade „Aufstehen“ dran ist); Gute Nacht beginnt → Gute-Nacht-Gruß. Bausteine:
+// lib/lamp_logic/src/speech_plan.cpp. Ansagen sind so laut wie der Klang; der wird währenddessen abgesenkt (audio.cpp).
 #include "audio_control.h"
 #include <Arduino.h>
 #include "alarm.h"
@@ -25,7 +26,9 @@
 #define SCENE_FADE_IN_MS 2000    // Szene / Gute Nacht: einblenden
 #define STOP_FADE_MS 1500        // kein Klang mehr (Licht aus, Wecker gestoppt): ausblenden
 #define SWITCH_FADE_MS 500       // anderer Klang: alten kurz ausblenden
-#define ALARM_RISE_PERCENT 70    // Wecker: Klang steigt wie das Licht über 70 % der Dauer
+#define ALARM_RISE_MS 60000      // Wecker: Klang ist nach 1 min voll …
+#define ALARM_START_Q15 9830     // … und beginnt bei 30 % der eingestellten Lautstärke
+#define ALARM_TIME_EVERY_MS (15u * 60000u) // Wecker: Uhrzeit-Ansage alle 15 min
 #define MIN_LONG_FADE_MS 3000    // kürzeste lange Blende (Wecker spät erkannt, Gute Nacht fast vorbei)
 
 enum AudioCtx : uint8_t { CTX_NONE, CTX_SCENE, CTX_ALARM, CTX_GOOD_NIGHT };
@@ -42,6 +45,7 @@ static LampState s_lastBase = LAMP_STATE_DEFAULT; // Grundzustand im letzten Dur
                                                    // beginnt direkt im Wecker → zählt als Beginn)
 static uint8_t s_speechPending = SPEECH_NONE;     // wartende Ansage (SpeechEvent)
 static bool s_getupSaid = false;                  // „Aufstehen“ in diesem Wecker schon angesagt
+static uint32_t s_timeSaidQuarter = 0;            // Wecker: zuletzt angesagte Viertelstunde (0 = Beginn)
 
 // Name eines Kontexts für das Log
 static const char* ctxName(AudioCtx c) {
@@ -93,6 +97,7 @@ static void announceEvents(const FullConfig& c, const SystemSettings& s) {
         if(base == LAMP_STATE_ALARM) {
             s_speechPending = SPEECH_EVENT_ALARM_START;
             s_getupSaid = false;
+            s_timeSaidQuarter = 0;
         } else if(base == LAMP_STATE_GOOD_NIGHT) {
             s_speechPending = SPEECH_EVENT_GOOD_NIGHT;
         } else {
@@ -104,6 +109,15 @@ static void announceEvents(const FullConfig& c, const SystemSettings& s) {
        && alarmElapsedMs() >= (uint32_t)c.alarmAnnounceMin * 60000u) {
         s_getupSaid = true;
         s_speechPending = SPEECH_EVENT_ALARM_GETUP;
+    }
+    // alle 15 min die Uhrzeit, solange der Wecker läuft („Aufstehen“ sagt sie schon mit: dann nicht doppelt)
+    if(base == LAMP_STATE_ALARM) {
+        const uint32_t quarter = alarmElapsedMs() / ALARM_TIME_EVERY_MS;
+        if(quarter > s_timeSaidQuarter) {
+            s_timeSaidQuarter = quarter;
+            if(s_speechPending == SPEECH_NONE)
+                s_speechPending = SPEECH_EVENT_TIME;
+        }
     }
     if(s_speechPending == SPEECH_NONE)
         return;
@@ -149,11 +163,12 @@ void audioControlLoop(const FullConfig& config, const SystemSettings& settings) 
         if(isAudioBusy() && audioCurrentSound() != SOUND_OFF)
             return; // alter Ton blendet noch aus oder läuft von Hand (Befehlszeile): warten (reine Ansage: nicht)
         uint32_t fadeIn = SCENE_FADE_IN_MS;
+        int32_t from = 0;
         if(s_ctx == CTX_ALARM) {
-            const uint32_t riseMs = (uint32_t)config.alarmDuration * 60000u * ALARM_RISE_PERCENT / 100;
-            fadeIn = remainingMs(riseMs, alarmElapsedMs());
+            fadeIn = remainingMs(ALARM_RISE_MS, alarmElapsedMs());
+            from = ALARM_START_Q15;
         }
-        if(audioPlay(s_wanted, fadeIn)) {
+        if(audioPlay(s_wanted, fadeIn, from)) {
             serialPrintf("Audio: %s einblenden %lu ms", ctxName(s_ctx), (unsigned long)fadeIn);
             s_started = s_wanted;
             s_needStart = false;

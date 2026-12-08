@@ -10,13 +10,12 @@ einschalten. Verdrahtung und Messwerte: [hardware.md](hardware.md) → „Lautsp
 
 | Datei | Aufgabe |
 |---|---|
-| `lib/lamp_logic/src/audio_sounds.h` | Klang-Nummern (0 Aus … 7 Wind, 8–11 Melodien, 12 Eigenes Stück; 15 nur intern: Probe), Abtastrate 24 kHz |
-| `lib/lamp_logic/src/audio_melody.h/.cpp` | Melodien: Notentext lesen und prüfen, Synthesizer mit 4 Stimmen (Spieluhr, Glocke, Flöte), eingebaute Stücke |
+| `lib/lamp_logic/src/audio_sounds.h` | Klang-Nummern (0 Aus, 1 Wellen … 5 Wind; 15 nur intern: Probeton), Abtastrate 24 kHz |
 | `lib/lamp_logic/src/audio_synth.h/.cpp` | Klangerzeuger in Ganzzahl-Rechnung (der ESP32-C3 hat keine FPU) |
 | `lib/lamp_logic/src/audio_gain.h/.cpp` | Lautstärke-Stufen, Grenze aus Ohm/Belastbarkeit, lineare Blenden (`Fade`) |
 | `include/audio.h`, `src/audio.cpp` | Audio-Task, Befehls-Queue, I²S-Treiber, Zustand |
-| `src/web_commands.cpp` | Probeton (`/speaker_test`): Start in `loop()`, nach 3 s ausblenden |
-| `src/route_handlers.cpp` | `/get_speaker`, `/speaker_test`, Ausschluss RDS ↔ Lautsprecher bei `/set_option` |
+| `src/web_commands.cpp` | Probeton (`/speaker_test`) und Klang-Probe (`/play_sound`): Start in `loop()`, nach 3 s bzw. 20 s ausblenden |
+| `src/route_handlers.cpp` | `/get_speaker`, `/speaker_test`, `/play_sound`, Ausschluss RDS ↔ Lautsprecher bei `/set_option` |
 
 Die Teile in `lib/lamp_logic/src/` laufen ohne Arduino und haben Host-Tests (`./test/native/run.sh`).
 
@@ -46,18 +45,12 @@ gleiche Ausgabe, im Audio-Task je Start `esp_random()`).
 
 | Nr. | Klang | Aufbau |
 |---:|---|---|
-| 1 | Sanfter Ton | C5 + Oktave (30 %), Anschlag alle 4 s, Abklingen mit 1 s Zeitkonstante |
-| 2 | Rauschen | rosa (Voss-McCartney, 8 Zeilen + weißer Anteil), ≈ −13 dBFS |
-| 3 | Wellen | gleichmäßiger Puls wie Brandung: Hauptwelle ≈ 10 s (±10 %, je Welle 75–100 % stark) plus schwächere Nebenwelle ≈ 14 s; braunes Rauschen durch zwei Tiefpässe, die am Kamm heller werden (175 → 850 Hz); im Tal nie unter 40 % (nie still); etwas Gischt nur am Kamm |
-| 4 | Regen | gedämpftes rosa Rauschen (zwei Tiefpässe ≈ 600 Hz) plus ≈ 15 weiche Tropfen je Sekunde (30–100 % stark, ≈ 4 ms, höchstens 4 gleichzeitig) |
-| 5 | Gewitter | Regen plus fernes Donnergrollen alle 25–70 s (erstes nach 6–16 s): tiefes, rollendes Rauschen (≈ 140 Hz), schwillt 0,6–1,8 s an, klingt 2,5–5 s ab, kein Knall |
-| 6 | Handpan | ruhige Melodie in D-Kurd (D3 · A3 B♭3 C4 D4 E4 F4 G4 A4), 60–72 Schläge/min, Phrasen aus 4–8 Tönen meist schrittweise, 2–4 Schläge Pause, manchmal Zweiklang oder Ding; Ton = Grundton + Oktave (0,5 Hz verstimmt gedoppelt → Schweben) + Duodezime, Nachklang 2,8 / 1,8 / 0,9 s; Grundton unter ≈ 400 Hz zurückgenommen und Hochpass ≈ 200 Hz, Anschlag 15 ms weich (kleine Lautsprecher klirren und scheppern bei tiefen reinen Tönen und harten Spitzen), jedes Mal anders (Zufall) |
-| 8 | Wiegenlied (Brahms) | Spieluhr, Tempo 76, Pause 4 s vor der Wiederholung |
-| 9 | Morgenstimmung (Grieg, Anfang) | Flöte, Tempo 84 |
-| 10 | Kleiner Stern („Ah ! vous dirai-je, maman“) | Spieluhr, Tempo 88 |
-| 11 | Ode an die Freude (Beethoven) | Glocke, Tempo 108 |
-| 12 | Eigenes Stück | Notentext aus der Konfiguration (`melody`, Einstellungen → Töne → Eigenes Stück) |
-| 7 | Wind im Baum | Böen alle 2–7 s (20–100 %, sanft angesteuert): Rosa-Rauschen, in der Böe heller und lauter (nie unter 30 %), dazu raschelnde Blätter (Hochpass-Rauschen mit schnellem Flattern, Stärke ≈ Böe²) |
+| 15 | Probeton (Sanfter Ton, nur `/speaker_test`, nicht wählbar) | C5 + Oktave (30 %), Anschlag alle 4 s, Abklingen mit 1 s Zeitkonstante |
+| 1 | Wellen | gleichmäßiger Puls wie Brandung: Hauptwelle ≈ 10 s (±10 %, je Welle 75–100 % stark) plus schwächere Nebenwelle ≈ 14 s; braunes Rauschen durch zwei Tiefpässe, die am Kamm heller werden (175 → 850 Hz); im Tal nie unter 40 % (nie still); etwas Gischt nur am Kamm |
+| 2 | Regen | gedämpftes rosa Rauschen (Voss-McCartney, 8 Zeilen + weißer Anteil) (zwei Tiefpässe ≈ 600 Hz) plus ≈ 15 weiche Tropfen je Sekunde (30–100 % stark, ≈ 4 ms, höchstens 4 gleichzeitig) |
+| 3 | Gewitter | Regen plus Donnergrollen, erstes nach 2–5 s, danach etwa alle 30–60 s (Pause 15–40 s, wenn der vorige auf −37 dB abgeklungen ist): rollendes Rauschen im Band ≈ 180–450 Hz (darunter gibt ein kleiner Lautsprecher fast nichts wieder; mit 140 Hz war der Donner auf der Lampe kaum zu hören), schwillt 0,6–1,8 s an, klingt 2,5–5 s ab, über 250 Hz ≈ 2,5–3 × Regen-Pegel; der Regen wird unter dem Donner bis 40 % leiser, Spitzen über ±22000 weich begrenzt (nie hart abgeschnitten), kein Knall |
+| 4 | Handpan | ruhige Melodie in D-Kurd (D3 · A3 B♭3 C4 D4 E4 F4 G4 A4), 60–72 Schläge/min, Phrasen aus 4–8 Tönen meist schrittweise, 2–4 Schläge Pause, manchmal Zweiklang oder Ding; Ton = Grundton + Oktave (0,5 Hz verstimmt gedoppelt → Schweben) + Duodezime, Nachklang 2,8 / 1,8 / 0,9 s; Grundton unter ≈ 400 Hz zurückgenommen und Hochpass ≈ 200 Hz, Anschlag 15 ms weich (kleine Lautsprecher klirren und scheppern bei tiefen reinen Tönen und harten Spitzen), jedes Mal anders (Zufall) |
+| 5 | Wind im Baum | Böen alle 2–7 s (20–100 %, sanft angesteuert): Rosa-Rauschen, in der Böe heller und lauter (nie unter 30 %), dazu raschelnde Blätter (Hochpass-Rauschen mit schnellem Flattern, Stärke ≈ Böe²) |
 
 Sinus aus einer Tabelle mit 2048 Werten (256 erzeugten bei klaren Tönen hörbare Nebentöne). Die Tabellen füllt
 `synthPrepareTables()` schon beim Start in `initAudio()` (69 ms Gleitkomma in Software): Lief das erst beim ersten
@@ -65,37 +58,17 @@ Ton, war I²S schon gestartet und der DMA-Vorrat lief leer (7 Unterläufe bei je
 `synthInit()` läuft außerdem vor dem I²S-Start. Tiefpässe und Hüllkurven
 im Tonpfad in 32 Bit (64-Bit-Produkte rechnet der ESP32-C3 in Software); Hüllkurven der Handpan alle 8 Proben.
 Rechenzeit auf dem Gerät je 10-ms-Block (01.12.2026): Wellen 0,61 ms, Gewitter 0,82 ms, Wind 0,72 ms, Regen 0,73 ms,
-Handpan 1,1–1,3 ms, Melodie mit Glocke 0,55 ms; Grenze 2 ms. Der Task loggt einmal pro Minute
+Handpan 1,1–1,3 ms; Grenze 2 ms. Der Task loggt einmal pro Minute
 `Audio: Block max … us in 60 s, Unterlaeufe …`, dazu jeden Unterlauf sofort (`Audio: Unterlauf (n seit Start)`) und
 jede Lücke über 40 ms (`Audio: … ms nicht drangekommen`) — so lässt sich ein Aussetzer einer Ursache zuordnen.
 
-## Melodien
+Rauschen, Sanfter Ton (als Klang), die vier Lieder und eigene Stücke sind am 04.12.2026 entfernt worden; die
+Klänge wurden dabei neu nummeriert.
 
-`audio_melody.cpp` liest einen **Notentext** und spielt ihn mit bis zu 4 Stimmen; am Ende beginnt das Stück nach der
-Pause von vorn. Beim Spielen wird immer nur das nächste Ereignis gelesen (nichts vorab übersetzt); `melodyCheck()`
-prüft einen Text mit demselben Leser (Lampe beim Speichern und Probehören, Host-Tests).
-
-| Angabe | Bedeutung |
-|---|---|
-| `t=90` | Tempo: Viertel je Minute (30–240) |
-| `i=spieluhr` · `glocke` · `floete` | Instrument |
-| `p=3` | Pause vor der Wiederholung in s (0–60; mindestens 0,5 s) |
-| `C5/4`, `F#4/8.`, `Bb4/2`, `H4` | Note A–G (H = B), `#`/`b`, Oktave 2–7, Länge /1 … /32, `.` punktiert; Oktave und Länge dürfen fehlen (wie davor) |
-| `./4` oder `-/4` | Pause |
-| `[C4 E4 G4]/2` | Akkord, höchstens 4 Töne |
-| Leerzeichen, `|`, `,` | trennen nur (Taktstriche zur Übersicht) |
-
-Instrumente (Hüllkurven alle 8 Proben): **Spieluhr** = Grundton + 2./3. Harmonische, Obertöne klingen schneller ab
-(0,35 s) als der Grundton (1,2 s); **Glocke** = 2-Operator-FM, Modulator 3,5 × Grundton, Index 2,5 klingt in 0,45 s ab,
-Lautstärke in 1,8 s; **Flöte** = Sinus + wenig Oktave, 60 ms Einsatz, hält 90 % der Notenlänge, 80 ms Ausklang. Töne
-unter C4 spielen mit 60 % (kleiner Lautsprecher). Eine Stimme je Ton; ist keine frei, übernimmt der leiseste Nachklang.
-Die eingebauten Stücke sind gemeinfrei, die Notensätze eigene (eine Oktave höher als üblich).
-
-**Eigenes Stück:** Feld `melody` in `FullConfig` (255 Zeichen + Endnull; Standard: „Alle meine Entchen“), über
-`/set_config` geprüft (Fehler: „Stück, Zeichen n: Grund.“). Der Spieler liest den Text direkt aus der Konfiguration
-(`audioSetCustomMelody`). **Probehören** im Editor: `POST /play_melody {"text"}` prüft (400 mit Zeichen und Grund), spielt
-den Text einmal (Klang 15, Dauer + 1 s, höchstens 1 min) und blendet dann wie der Probeton aus; `{"text":""}` beendet
-die Probe. Währenddessen wartet die Szenen-Steuerung.
+**Klänge probehören** (Einstellungen → Töne → Klänge, `svelte-ui/src/components/SoundPreview.svelte`): Liste aller Klänge
+1 … `SOUND_COUNT` − 1 mit Knopf „▶ 20 s“. `POST /play_sound {"sound"}` spielt den Klang 20 s und blendet dann wie der
+Probeton aus; `{"sound":0}` beendet die Probe (400 bei unbekannter Nummer, 409 bei RDS an). Währenddessen wartet die
+Szenen-Steuerung und setzt danach ihren Klang fort.
 
 ## Klang je Modus (Szene, Wecker, Gute Nacht)
 
@@ -107,7 +80,7 @@ Grundzustand (während eines Hinweises oder der Hotspot-Animation zählt der Zus
 
 | Lage | Befehl |
 |---|---|
-| Wecker beginnt | `audioPlay(alarmSound, Rest von 70 % der Weckdauer)` — Blende in dB von Stille bis zur Lautstärke |
+| Wecker beginnt | `audioPlay(alarmSound, Rest von 1 min, 30 %)` — Blende in dB von 30 % bis zur Lautstärke (mindestens 3 s) |
 | Gute Nacht beginnt | `audioPlay(goodNightSound, 2000)`, 2,2 s später `audioStop(Rest der Gute-Nacht-Dauer)` in dB bis Stille |
 | Szene | `audioPlay(Klang, 2000)` |
 | kein Klang mehr (Licht aus, Wecker gestoppt, Sleep, Party, Lautsprecher aus) | `audioStop(1500)` — ein kürzeres Stopp übernimmt auch ein laufendes langes Ausblenden |
@@ -178,7 +151,8 @@ Stunde ohne Minute). 404 ohne diese Variante, 409 ohne gültiges Paket oder bei 
 **Abspielen** (`speechSay` / `audioPlayClips`): je Kennung wird **eine Variante zufällig** gewählt (`esp_random`,
 nichts gespeichert); alle Uhrzeit-Teile einer Ansage kommen aus derselben Stimme. Fehlt eine Kennung im Paket, wird
 der Baustein übersprungen (Log), der Rest läuft. Der Clip-Task dekodiert in einen Stream-Puffer; der Audio-Task mischt
-die Ansage mit der eingestellten Lautstärke · Faktor des Eintrags in seine Blöcke. Ein **laufender Klang spielt weiter,
+die Ansage so laut wie der Klang gerade ist (eingestellte Lautstärke · Einblenden, ohne Klang nur die Lautstärke)
+· Faktor des Eintrags in seine Blöcke. Ein **laufender Klang spielt weiter,
 um 12 dB abgesenkt** (über 300 ms), und kommt danach zurück. Ohne Klang spielt der Audio-Task Stille als Hintergrund
 und hört mit der Ansage auf. `audioStop(ms, false)` (Szenen-Steuerung) lässt eine Ansage zu Ende sprechen,
 `audioStop(ms)` (Befehlszeile, Probeton, OTA, Hochladen) bricht sie ab.

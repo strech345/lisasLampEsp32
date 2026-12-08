@@ -80,7 +80,10 @@ Hält man weiter, startet nach 2 s zusätzlich das WLAN (siehe unten) — die La
     (orange). Die Seite fragt das während der Suche alle 1,5 s ab, danach alle 10 s (`/get_net_info`, `sta.home`).
 - Ohne Blitz läuft gleich ein **blauer Komet** über die Pixel, bis sich ein
   Gerät verbindet (am Hotspot oder über das Heimnetz). Dann kehrt die Lampe in ihren vorherigen Zustand
-  zurück (aus bleibt aus).
+  zurück (aus bleibt aus). Der Komet kommt nur nach dem Knopfdruck und nur, bis sich zum ersten Mal jemand
+  verbunden hat: Geht das Gerät wieder, bleibt der Hotspot noch 1 min an, die Lampe bleibt dabei aber normal.
+  Startet der Hotspot anders (nach einem Update, über die Befehlszeile, nach geändertem Hotspot-Namen), gibt es
+  keinen Kometen.
 - Die Animation hat Vorrang vor einem Wecker; der läuft im Hintergrund weiter.
 - **Abbrechen:** Kurzer Druck während der Animation schaltet Hotspot (samt Heimnetz) und Animation aus,
   sonst nichts. Drehen bricht ebenfalls ab und ändert zusätzlich die Helligkeit. Ein gerade laufender
@@ -92,8 +95,8 @@ Eine Szene ist eine Kombination aus Lichtfarbe, Animation und **Klang**. Es gibt
 (in der Weboberfläche auswählen oder am Drehknopf: gedrückt halten + drehen). Szenen lassen sich
 hinzufügen, ändern und löschen (mindestens eine bleibt).
 
-**Klang je Szene** (nur sichtbar, wenn unter Einstellungen → Töne der Lautsprecher an ist): Aus, Sanfter Ton,
-Rauschen, Wellen, Regen, Gewitter, Handpan oder Wind im Baum — ruhige Klänge zum Einschlafen, die sich laufend leicht verändern (nichts wiederholt sich). Der Klang spielt, solange die Szene im Normalbetrieb leuchtet (auch bei
+**Klang je Szene** (nur sichtbar, wenn unter Einstellungen → Töne der Lautsprecher an ist): Aus,
+Wellen, Regen, Gewitter, Handpan oder Wind im Baum — ruhige Klänge zum Einschlafen, die sich laufend leicht verändern (nichts wiederholt sich). Der Klang spielt, solange die Szene im Normalbetrieb leuchtet (auch bei
 Systemwarnung); er blendet über 2 s ein und beim Ausschalten über 1,5 s aus. Wechselt die Szene auf einen anderen
 Klang, blendet der alte kurz aus (0,5 s), dann der neue ein. Hinweise und die Hotspot-Animation unterbrechen ihn
 nicht; im Feier-Modus gibt es keinen Klang. Wecker und Gute Nacht haben einen eigenen Klang (unten bei der Dauer). Auf schmalen Bildschirmen steht die
@@ -158,9 +161,14 @@ Bereiche der Einstellungen:
 **Speichern ohne Knopf:** Zahlen- und Textfelder (Name, Party-Tage, Hotspot-Laufzeit, Sync-Intervalle,
 LED-Anzahl) werden gespeichert, sobald man das Feld verlässt — wie die Dauer-Felder der Startseite.
 
+**Weckzeit = Beginn:** Unter der Wecker-Dauer steht der Ablauf mit den aktuellen Minuten, z. B. „Ab der Weckzeit 21 min
+lang heller, Klang ab 30 % und nach 1 min voll, Uhrzeit alle 15 min, nach 30 min aus.“ (ohne Lautsprecher nur „heller“
+und „aus“): Das Licht steigt über 70 % der Dauer, danach volle Helligkeit bis zum Ende der Dauer, dann geht die Lampe aus.
+
 **Klang für Gute Nacht und Wecker** (Startseite, unter der jeweiligen Dauer, nur bei eingeschaltetem Lautsprecher;
-Standard: Aus): Der **Wecker**-Klang blendet wie das Licht über 70 % der Weckdauer von ganz leise bis zur eingestellten
-Lautstärke ein, ein Druck beendet ihn (1,5 s aus). Der **Gute-Nacht**-Klang beginnt mit der eingestellten Lautstärke
+Standard: Aus): Der **Wecker**-Klang beginnt bei 30 % der eingestellten Lautstärke und ist nach 1 min voll; ein Druck
+beendet ihn (1,5 s aus). Solange der Wecker läuft, sagt die Lampe alle 15 min die Uhrzeit an (mit Ansage-Paket; fällt
+„Aufstehen“ auf dieselbe Viertelstunde, nur einmal). Ansagen sind so laut wie der Klang gerade ist. Der **Gute-Nacht**-Klang beginnt mit der eingestellten Lautstärke
 und wird über die Gute-Nacht-Dauer immer leiser bis zur Stille. Beide Blenden verlaufen gleichmäßig in dB (so, wie das
 Ohr Lautstärke hört).
 Schalter, Monatsauswahl sowie Party-Tag hinzufügen/entfernen speichern sofort. Ungültige Eingaben werden

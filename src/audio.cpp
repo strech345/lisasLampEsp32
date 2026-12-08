@@ -69,6 +69,7 @@ struct AudioCmd {
     uint8_t type;   // AudioCmdType
     uint8_t sound;  // PLAY: Klang; STOP: 1 = laufende Ansage auch abbrechen
     uint32_t fadeMs; // Ein-/Ausblenden (mindestens AUDIO_MIN_FADE_MS; über AUDIO_DB_FADE_MS in dB)
+    int32_t fromQ15; // PLAY: Einblenden beginnt bei diesem Anteil der Lautstärke (0 = Stille)
 };
 
 static const SystemSettings* s_settings = nullptr;
@@ -219,8 +220,9 @@ static bool takeClipBlock() {
 // Spielt einen Klang, bis STOP kommt und ausgeblendet ist (ein neues PLAY wechselt den Klang ohne Pause), und mischt
 // Ansagen dazu. sound = SOUND_OFF: nur Ansage (Stille als Hintergrund), endet mit ihr.
 // Verstärkung = Lautstärke (Verlauf `level`, gleitet bei Änderung über 300 ms) · Blende (`env`, Ein-/Ausblenden) ·
-// Absenkung während einer Ansage (`duck`). Die Ansage selbst bekommt nur die Lautstärke.
-static void playLoop(uint8_t sound, uint32_t fadeInMs) {
+// Absenkung während einer Ansage (`duck`). Die Ansage bekommt Lautstärke · Blende — so laut wie der Klang gerade ist
+// (ohne Klang nur die Lautstärke).
+static void playLoop(uint8_t sound, uint32_t fadeInMs, int32_t fromQ15) {
     uint32_t seenUnderruns = s_underruns; // Unterläufe einzeln loggen (mit Zeitpunkt, zum Eingrenzen der Ursache)
     SynthState st;
     synthInit(st, sound, esp_random()); // vor dem I²S-Start: alles, was Zeit kostet, bevor der DMA-Vorrat läuft
@@ -233,7 +235,7 @@ static void playLoop(uint8_t sound, uint32_t fadeInMs) {
     Fade level, env, duck;
     const int32_t startLevel = settingsLevel();
     fadeStart(level, startLevel, startLevel, 0);
-    startFade(env, 0, GAIN_FULL_Q15, fadeInMs);
+    startFade(env, fromQ15, GAIN_FULL_Q15, fadeInMs);
     fadeStart(duck, GAIN_FULL_Q15, GAIN_FULL_Q15, 0);
     bool stopping = sound == SOUND_OFF; // reine Ansage: kein Hintergrund, der ausgeblendet werden müsste
     bool ducked = false;
@@ -258,7 +260,7 @@ static void playLoop(uint8_t sound, uint32_t fadeInMs) {
                 synthInit(st, cmd.sound, esp_random());
                 s_sound = cmd.sound;
                 stopping = false;
-                startFade(env, 0, GAIN_FULL_Q15, cmd.fadeMs);
+                startFade(env, cmd.fromQ15, GAIN_FULL_Q15, cmd.fadeMs);
                 serialPrintf("Audio: start sound=%u", (unsigned)cmd.sound);
             }
         }
@@ -275,6 +277,7 @@ static void playLoop(uint8_t sound, uint32_t fadeInMs) {
             fadeStart(duck, fadeValue(duck), ducked ? AUDIO_DUCK_Q15 : GAIN_FULL_Q15, fadeSamples(AUDIO_DUCK_MS));
         }
         const int32_t lv = fadeValue(level);
+        const int32_t envNow = fadeValue(env); // für die Ansage: so laut wie der Klang (vor der Absenkung)
         const int32_t gStart = (((lv * fadeValue(env)) >> 15) * fadeValue(duck)) >> 15;
         const int32_t gEnd = (((fadeNext(level, AUDIO_FRAMES) * fadeNext(env, AUDIO_FRAMES)) >> 15)
                               * fadeNext(duck, AUDIO_FRAMES)) >> 15;
@@ -295,7 +298,8 @@ static void playLoop(uint8_t sound, uint32_t fadeInMs) {
         }
         const bool clip = takeClipBlock();
         const int64_t beforeWrite = esp_timer_get_time();
-        writeBlock(gStart, gEnd, clip ? s_clipBlock : nullptr, lv);
+        const int32_t clipGain = s_sound == SOUND_OFF ? lv : (lv * envNow) >> 15;
+        writeBlock(gStart, gEnd, clip ? s_clipBlock : nullptr, clipGain);
         // Normal liegen ≈ 10 ms zwischen zwei Schreibvorgängen (der Write blockiert, bis Platz ist). Viel mehr
         // heißt: Der Task kam nicht dran (andere Tasks mit höherer Priorität, Flash-Zugriff) — ab 80 ms läuft der
         // DMA-Vorrat leer. Beides loggen, damit sich Aussetzer einer Ursache zuordnen lassen.
@@ -536,9 +540,9 @@ static void audioTask(void*) {
         }
 #endif
         if(cmd.type == AUDIO_CMD_PLAY)
-            playLoop(cmd.sound, cmd.fadeMs);
+            playLoop(cmd.sound, cmd.fadeMs, cmd.fromQ15);
         else if(cmd.type == AUDIO_CMD_CLIPS && s_clipPending)
-            playLoop(SOUND_OFF, 0);
+            playLoop(SOUND_OFF, 0, 0);
         if(uxQueueMessagesWaiting(s_queue) == 0 && !s_clipPending)
             s_running = false; // sonst wartet schon der nächste Befehl (audioPlay hat s_running gesetzt)
     }
@@ -569,12 +573,12 @@ void initAudio(const SystemSettings* settings) {
         serialPrint("Audio: Task konnte nicht starten");
 }
 
-bool audioPlay(uint8_t sound, uint32_t fadeInMs) {
+bool audioPlay(uint8_t sound, uint32_t fadeInMs, int32_t fromQ15) {
     if(s_queue == nullptr || s_settings == nullptr || s_settings->rdsClockEnabled)
         return false; // RDS an: die Pins gehören dem RDS-Modul
-    if(sound == SOUND_OFF || sound >= SOUND_COUNT)
+    if(sound == SOUND_OFF || (sound >= SOUND_COUNT && sound != SOUND_CHIME))
         return false;
-    AudioCmd cmd = {AUDIO_CMD_PLAY, sound, fadeInMs};
+    AudioCmd cmd = {AUDIO_CMD_PLAY, sound, fadeInMs, fromQ15};
     s_running = true; // sofort „beschäftigt“, auch bevor der Task den Befehl abholt (kein Deep Sleep dazwischen)
     if(xQueueSend(s_queue, &cmd, 0) != pdTRUE)
         return false;
@@ -597,24 +601,6 @@ bool audioPlayClips(const AudioClipRange* ranges, uint8_t count) {
         return false;
     }
     return true;
-}
-
-static char s_melodyPreview[MELODY_TEXT_MAX]; // Probe aus dem Editor (audioPlayMelodyPreview)
-
-void audioSetCustomMelody(const char* text) {
-    synthSetMelodyTexts(text, s_melodyPreview, MELODY_TEXT_MAX);
-}
-
-bool audioPlayMelodyPreview(const char* text) {
-    if(s_queue == nullptr || s_settings == nullptr || s_settings->rdsClockEnabled)
-        return false;
-    // Läuft schon eine Probe, liest der Spieler den Text gerade: neuen Text erst nach dem Neustart (PLAY) gültig —
-    // ein kurz gemischter Text spielt höchstens eine falsche Note, der Leser bleibt im Puffer (endet mit 0)
-    strncpy(s_melodyPreview, text, MELODY_TEXT_MAX - 1);
-    s_melodyPreview[MELODY_TEXT_MAX - 1] = '\0';
-    AudioCmd cmd = {AUDIO_CMD_PLAY, SOUND_MELODY_PREVIEW, 300};
-    s_running = true;
-    return xQueueSend(s_queue, &cmd, 0) == pdTRUE;
 }
 
 bool isSpeechPlaying() {

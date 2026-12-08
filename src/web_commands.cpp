@@ -59,10 +59,10 @@ struct PendingCommands {
     bool ntpResync = false;
     bool rdsSync = false;
     bool speakerTest = false;
+    bool hasSoundPreview = false;
+    uint8_t soundPreview = 0; // Klang zum Probehören (SOUND_OFF = Probe beenden)
     bool hasSpeech = false;
     SpeechRequest speech = {};
-    bool hasMelody = false;
-    MelodyRequest melody = {};
     bool hasClientTime = false;
     ClientTime clientTime = {0, 0};
     bool restart = false;
@@ -80,10 +80,10 @@ static unsigned long s_restartAt = 0;      // ESP.restart() (ggf. mit vorherigem
 static bool s_settingsDirty = false;       // SystemSettings geändert, am Ende von processWebCommands() speichern
 static bool s_factoryResetOnRestart = false;
 static const unsigned long DEFERRED_ACTION_DELAY_MS = 500;
-static unsigned long s_speakerTestStopAt = 0; // Probeton bzw. Melodie-Probe beenden (0 = keiner läuft)
-static uint8_t s_testSound = SOUND_CHIME;      // was gerade probe-spielt (Probeton oder Melodie-Probe)
-static const unsigned long MELODY_PREVIEW_MAX_MS = 60000; // Melodie-Probe höchstens 1 min
+static unsigned long s_speakerTestStopAt = 0; // Probeton bzw. Klang-Probe beenden (0 = keiner läuft)
+static uint8_t s_testSound = SOUND_CHIME;      // was gerade probe-spielt (Probeton oder Klang-Probe)
 static const unsigned long SPEAKER_TEST_MS = 3000;  // Dauer des Probetons
+static const unsigned long SOUND_PREVIEW_MS = 20000; // Klang probehören (/play_sound): 20 s
 static const uint16_t SPEAKER_TEST_FADE_MS = 300;   // Ausklingen am Ende
 
 bool isSpeakerTestRunning() {
@@ -267,9 +267,9 @@ void queueWebCommand(StateChangeType type, void* data) {
         s_pending.speech = *static_cast<SpeechRequest*>(data);
         s_pending.hasSpeech = true;
         break;
-    case STATE_CHANGE_PLAY_MELODY:
-        s_pending.melody = *static_cast<MelodyRequest*>(data);
-        s_pending.hasMelody = true;
+    case STATE_CHANGE_PLAY_SOUND:
+        s_pending.soundPreview = *static_cast<uint8_t*>(data);
+        s_pending.hasSoundPreview = true;
         break;
     case STATE_CHANGE_SET_TIME:
         s_pending.clientTime = *static_cast<ClientTime*>(data);
@@ -307,7 +307,7 @@ void processWebCommands() {
     xSemaphoreTake(s_pendingMutex, portMAX_DELAY);
     bool any = s_pending.hasWarnings || s_pending.hasDeepSleep ||
                s_pending.hasTsf || s_pending.hasRds || s_pending.hasRtc || s_pending.hasLedCount || s_pending.hasStatusLed ||
-               s_pending.hasSerialLog || s_pending.hasEventLog || s_pending.hasLogUsb || s_pending.hasSpeaker || s_pending.ntpResync || s_pending.rdsSync || s_pending.speakerTest || s_pending.hasSpeech || s_pending.hasMelody || s_pending.hasClientTime ||
+               s_pending.hasSerialLog || s_pending.hasEventLog || s_pending.hasLogUsb || s_pending.hasSpeaker || s_pending.ntpResync || s_pending.rdsSync || s_pending.speakerTest || s_pending.hasSoundPreview || s_pending.hasSpeech || s_pending.hasClientTime ||
                s_pending.restart || s_pending.factoryReset;
     if(any) {
         cmd = s_pending;
@@ -393,19 +393,18 @@ void processWebCommands() {
             if(!speechPlay(cmd.speech.id, cmd.speech.n, err))
                 serialPrintf("Ansagen: %s", err.c_str());
         }
-        // Melodie-Probe: einmal durchspielen (+ 1 s Nachklang), dann wie der Probeton ausklingen; durationMs 0 = jetzt
-        // beenden. Währenddessen wartet die Szenen-Steuerung (isSpeakerTestRunning).
-        if(cmd.hasMelody) {
-            if(cmd.melody.durationMs == 0) {
-                if(s_speakerTestStopAt != 0 && s_testSound == SOUND_MELODY_PREVIEW)
+        // Klang probehören (Liste in Einstellungen → Töne): 20 s, dann wie der Probeton ausklingen; SOUND_OFF beendet
+        // eine laufende Probe jetzt. Währenddessen wartet die Szenen-Steuerung und setzt danach ihren Klang fort.
+        if(cmd.hasSoundPreview) {
+            if(cmd.soundPreview == SOUND_OFF) {
+                if(s_speakerTestStopAt != 0)
                     s_speakerTestStopAt = millis(); // unten bei den verzögerten Aktionen ausblenden
-            } else if(!s_systemSettings->rdsClockEnabled && audioPlayMelodyPreview(cmd.melody.text)) {
-                const unsigned long ms = cmd.melody.durationMs + 1000;
-                s_testSound = SOUND_MELODY_PREVIEW;
-                s_speakerTestStopAt = millis() + (ms < MELODY_PREVIEW_MAX_MS ? ms : MELODY_PREVIEW_MAX_MS);
+            } else if(!s_systemSettings->rdsClockEnabled && audioPlay(cmd.soundPreview, 0)) {
+                s_testSound = cmd.soundPreview;
+                s_speakerTestStopAt = millis() + SOUND_PREVIEW_MS;
                 if(s_speakerTestStopAt == 0) s_speakerTestStopAt = 1;
             } else {
-                serialPrint("Melodie: Probe nicht gestartet (RDS an oder Ton-Queue voll)");
+                serialPrint("Klang: Probe nicht gestartet (RDS an oder Ton-Queue voll)");
             }
         }
         if(cmd.speakerTest) {

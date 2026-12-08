@@ -14,7 +14,7 @@ wenn das vorige abgeschlossen ist:
 | **1** | Lautsprecher anschalten und **den einen Ton** abspielen („Ton gehört?“), Einstellungen im Abschnitt **„Töne“** (an/aus, Lautstärke, Lautsprecher) |
 | **2** | Verschiedene Geräusche (Rauschen, Wellen, Regen) und **Zuordnung zu Szenen** |
 | **3** | Klang auch für **Wecker und die anderen Modi** (Gute Nacht, …) |
-| **4** | Alles Weitere: **Ansagen bei Ereignissen** (Wecken, Aufstehen, Gute Nacht, Uhrzeit; mehrere Varianten je Ansage), Melodien, eigene Stücke |
+| **4** | Alles Weitere: **Ansagen bei Ereignissen** (Wecken, Aufstehen, Gute Nacht, Uhrzeit; mehrere Varianten je Ansage) |
 
 ---
 
@@ -110,23 +110,19 @@ Belastbarkeit in 8 Stufen (`speakerPower` 0–7): **0,25 · 0,5 · 0,75 · 1 · 
 
 ### 3.1 Klang-Nummern (`lib/lamp_logic/src/audio_sounds.h`)
 
-Wie Ereignistypen: **Nummern nie ändern, nur anhängen.** 4 Bit → höchstens 16 Klänge.
+4 Bit → höchstens 16 Klänge. **Am 04.12.2026 neu nummeriert** (Rauschen, Sanfter Ton als Klang und die Lieder entfernt).
 
 | Nr. | Konstante | Name (de) | ab Schritt |
 |---:|---|---|---|
 | 0 | `SOUND_OFF` | Aus | P1.2 |
-| 1 | `SOUND_CHIME` | Sanfter Ton (auch Probeton) | P1.2 |
-| 2 | `SOUND_PINK_NOISE` | Rauschen | P2.1 |
-| 3 | `SOUND_WAVES` | Wellen | P2.1 |
-| 4 | `SOUND_RAIN` | Regen | P2.1 |
-| 5 | `SOUND_STORM` | Gewitter | nach P2.3 (Wunsch) |
-| 6 | `SOUND_HANDPAN` | Handpan | nach P2.3 (Wunsch) |
-| 7 | `SOUND_WIND` | Wind im Baum | nach P2.3 (Wunsch) |
-| 8–11 | `SOUND_LULLABY`, `SOUND_MORNING`, `SOUND_STAR`, `SOUND_JOY` | Melodien | P4.7 |
-| 12 | `SOUND_MELODY_CUSTOM` | Eigenes Stück | P4.8 |
-| 15 | `SOUND_MELODY_PREVIEW` | nur intern: Probe aus dem Editor | P4.8 |
+| 1 | `SOUND_WAVES` | Wellen | P2.1 |
+| 2 | `SOUND_RAIN` | Regen | P2.1 |
+| 3 | `SOUND_STORM` | Gewitter | nach P2.3 (Wunsch) |
+| 4 | `SOUND_HANDPAN` | Handpan | nach P2.3 (Wunsch) |
+| 5 | `SOUND_WIND` | Wind im Baum | nach P2.3 (Wunsch) |
+| 15 | `SOUND_CHIME` | nur intern: Probeton (Sanfter Ton) | P1.2 |
 
-`SOUND_COUNT` = höchste vergebene Nr. + 1. In der UI heißen die Klänge `sound.<nr>` in `de.js`/`en.js`.
+`SOUND_COUNT` = höchste wählbare Nr. + 1. In der UI heißen die Klänge `sound.<nr>` in `de.js`/`en.js`.
 
 ### 3.2 Neue Felder (alles zusammen 1 Byte, die Szene bleibt gleich groß)
 
@@ -789,10 +785,10 @@ noch einmal in der Modellbeschreibung prüfen und in `doc/audio.md` vermerken.
 3. `audio_control.cpp` (P2.2) ruft bei den Ereignissen `audioSay()` mit der Liste aus `speech_plan` auf.
 4. Oberfläche: Minuten-Feld „Aufstehen ansagen nach“ bei den Wecker-Einstellungen (nur mit Lautsprecher und vorhandenen Ansagen).
 
-## P4.7 Melodien ✅ (01.12.2026)
+## P4.7 Melodien ❌ (01.12.2026 umgesetzt, 04.12.2026 wieder entfernt)
 
 *Umgesetzt:* `audio_melody.h/.cpp` mit Host-Tests; statt „Weißt du, wie viel Sternlein stehen“ „Kleiner Stern“
-(„Ah ! vous dirai-je, maman“) und zusätzlich „Ode an die Freude“. Format und Klang: [audio.md](audio.md) → „Melodien“.
+(„Ah ! vous dirai-je, maman“) und zusätzlich „Ode an die Freude“. *Entfernt (04.12.2026):* `audio_melody.h/.cpp`, Klänge 8–11 und ihre Tests.
 
 1. Synthesizer mit 4 Stimmen in `lib/lamp_logic/src/audio_melody.h/.cpp`: Instrumente Spieluhr (Sinus + abklingende
    2./3. Harmonische), Glocke (2-Operator-FM), Flöte (Sinus, weicher Einsatz). Hüllkurve ADSR in Q15.
@@ -802,10 +798,9 @@ noch einmal in der Modellbeschreibung prüfen und in `doc/audio.md` vermerken.
    „Weißt du, wie viel Sternlein stehen“. Klang-Nummern hinter den vorhandenen (4-Bit-Grenze: höchstens 16 Klänge
    insgesamt; werden es mehr, `sound` auf 1 Byte erweitern).
 
-## P4.8 Eigene Stücke ✅ (01.12.2026, ohne MIDI)
+## P4.8 Eigene Stücke ❌ (01.12.2026 umgesetzt, 04.12.2026 wieder entfernt)
 
-*Umgesetzt:* Feld `melody` in `FullConfig`, Editor `MelodyEditor.svelte` (Einstellungen → Töne), Probe über
-`POST /play_melody`. MIDI-Umwandlung (optional) nicht umgesetzt.
+*Entfernt:* Feld `melody`, Klang 12, Editor und `/play_melody` sind raus; probehören geht über `/play_sound`.
 
 1. Speicherort: beim Umsetzen entscheiden (z. B. eigene Kennung im Ansage-Paket, P4.3, oder Textfeld in der Konfiguration).
 2. Editor im Abschnitt „Töne“: Textfeld im Format aus P4.7, „Auf der Lampe anhören“, Speichern.

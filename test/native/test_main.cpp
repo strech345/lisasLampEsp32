@@ -9,7 +9,6 @@
 #include "alarm_calc.h"
 #include "audio_gain.h"
 #include "audio_synth.h"
-#include "audio_melody.h"
 #include "auth_logic.h"
 #include "check.h"
 #include "config_sanitize.h"
@@ -721,13 +720,13 @@ static void synth_same_seed_same_output() {
     CHECK(std::memcmp(a, b, sizeof(a)) == 0);
 }
 
-// Rauschen, Wellen, Regen, Gewitter, Handpan, Wind: 30 s in 10-ms-Blöcken → kaum begrenzte Proben (< 0,1 %), Pegel im
+// Wellen, Regen, Gewitter, Handpan, Wind: 30 s in 10-ms-Blöcken → kaum begrenzte Proben (< 0,1 %), Pegel im
 // hörbaren Bereich (RMS 500–12000). Wellen: hörbarer Puls (lautestes Sekunden-RMS mindestens 1,5 × leisestes), aber
 // nie still (leisestes mindestens ein Viertel des lautesten).
 static void synth_noise_levels() {
     static int16_t buf[30 * AUDIO_SAMPLE_RATE];
     const int n = 30 * AUDIO_SAMPLE_RATE;
-    const uint8_t sounds[] = {SOUND_PINK_NOISE, SOUND_WAVES, SOUND_RAIN, SOUND_STORM, SOUND_HANDPAN, SOUND_WIND};
+    const uint8_t sounds[] = {SOUND_WAVES, SOUND_RAIN, SOUND_STORM, SOUND_HANDPAN, SOUND_WIND};
     for(uint8_t sound : sounds) {
         SynthState st;
         synthInit(st, sound, 12345);
@@ -760,7 +759,7 @@ static void synth_noise_levels() {
 // Rauschklänge: gleicher Startwert → gleiche Ausgabe, anderer Startwert → andere
 static void synth_noise_same_seed() {
     static int16_t a[AUDIO_SAMPLE_RATE], b[AUDIO_SAMPLE_RATE], c[AUDIO_SAMPLE_RATE];
-    const uint8_t sounds[] = {SOUND_PINK_NOISE, SOUND_WAVES, SOUND_RAIN, SOUND_STORM, SOUND_HANDPAN, SOUND_WIND};
+    const uint8_t sounds[] = {SOUND_WAVES, SOUND_RAIN, SOUND_STORM, SOUND_HANDPAN, SOUND_WIND};
     for(uint8_t sound : sounds) {
         SynthState s1, s2, s3;
         synthInit(s1, sound, 7);
@@ -775,29 +774,36 @@ static void synth_noise_same_seed() {
     }
 }
 
-// Gewitter: in 2 min mindestens zwei Donner (Sekunden-RMS deutlich über dem Regen), aber nicht dauernd
+// Gewitter: gemessen über 250 Hz (was ein kleiner Lautsprecher wiedergibt). Erster Donner in den ersten 8 s (beim
+// Probehören zu hören), dort mindestens 1,6 × der Regen allein; in 2 min mindestens zwei Donner, aber nicht dauernd.
 static void synth_storm_thunder() {
     static int16_t buf[AUDIO_SAMPLE_RATE];
     SynthState s;
     synthInit(s, SOUND_STORM, 99);
-    double rms[120];
+    const double a = 1 - std::exp(-2 * M_PI * 250.0 / AUDIO_SAMPLE_RATE); // Hochpass 250 Hz (erster Ordnung)
+    double lp = 0, rms[120];
     for(int sec = 0; sec < 120; sec++) {
         for(int i = 0; i < AUDIO_SAMPLE_RATE; i += 240)
             synthRender(s, buf + i, 240);
         double q = 0;
-        for(int16_t v : buf)
-            q += (double)v * v;
+        for(int16_t v : buf) {
+            lp += a * (v - lp);
+            q += (v - lp) * (v - lp);
+        }
         rms[sec] = std::sqrt(q / AUDIO_SAMPLE_RATE);
     }
-    double base = 1e9;
+    double base = 1e9, first = 0;
     for(double r : rms)
         base = r < base ? r : base; // Regen allein
+    for(int sec = 0; sec < 8; sec++)
+        first = rms[sec] > first ? rms[sec] : first;
     int loud = 0, starts = 0;
     for(int sec = 0; sec < 120; sec++) {
         const bool l = rms[sec] > 1.3 * base;
         loud += l;
         starts += l && (sec == 0 || rms[sec - 1] <= 1.3 * base);
     }
+    CHECK(first > 1.6 * base);
     CHECK(starts >= 2);
     CHECK(loud < 60);
 }
@@ -818,7 +824,7 @@ static void synth_waves_fast() {
 static void synth_off_and_unknown_silent() {
     int16_t buf[240];
     SynthState s;
-    const uint8_t sounds[] = {SOUND_OFF, SOUND_COUNT, 15}; // SOUND_COUNT = erste nicht vergebene Nummer
+    const uint8_t sounds[] = {SOUND_OFF, SOUND_COUNT, 14}; // SOUND_COUNT = erste nicht vergebene Nummer (15 = Probeton)
     for(uint8_t sound : sounds) {
         std::memset(buf, 0x55, sizeof(buf));
         synthInit(s, sound, 1);
@@ -1092,78 +1098,6 @@ static void speech_plan_events() {
     CHECK_EQ(speechPlanFor(SPEECH_EVENT_ALARM_START, {true, 8, 30, 7}, p, 2), 2); // Platz begrenzt
 }
 
-// --- Melodien (audio_melody) ---
-
-static void melody_check_texts() {
-    MelodyCheck c = melodyCheck("t=120 i=glocke C5/4 E5 G5 [C5 E5 G5]/2", 255);
-    CHECK(c.ok);
-    CHECK_EQ(c.notes, 4);
-    CHECK_EQ(c.durationMs, 2500); // 3 Viertel (je 0,5 s) + 1 Halbe (1 s) bei Tempo 120
-    c = melodyCheck("C5/4. D5/8 Bb4 F#5/16 ./4 -/2 H4", 255);
-    CHECK(c.ok);
-    CHECK_EQ(c.notes, 5);
-    c = melodyCheck("C5/4 X5", 255);
-    CHECK(!c.ok);
-    CHECK_EQ(c.errorPos, 5);
-    CHECK(!melodyCheck("C9", 255).ok);           // Oktave
-    CHECK(!melodyCheck("C5/3", 255).ok);         // Länge
-    CHECK(!melodyCheck("t=10 C5", 255).ok);      // Tempo
-    CHECK(!melodyCheck("i=geige C5", 255).ok);   // Instrument
-    CHECK(!melodyCheck("[C5 E5 G5 B5 D6]", 255).ok); // Akkord zu groß
-    CHECK(!melodyCheck("[C5 E5", 255).ok);       // Akkord offen
-    CHECK(!melodyCheck("C5D5", 255).ok);         // Leerzeichen fehlt
-    CHECK(!melodyCheck("t=90", 255).ok);         // keine Noten
-    CHECK(melodyCheck("i=fl\xc3\xb6te C5", 255).ok); // „flöte“ in UTF-8
-    // maxLen begrenzt das Lesen: „C5 D“ ohne Endnull hinter 4 Zeichen
-    const char buf[4] = {'C', '5', ' ', 'D'};
-    CHECK(melodyCheck(buf, 4).ok);
-    for(uint8_t snd = SOUND_LULLABY; snd <= SOUND_JOY; snd++) {
-        const char* t = melodyBuiltin(snd);
-        CHECK(t != nullptr && melodyCheck(t, 0xFFFF).ok);
-    }
-    CHECK(melodyBuiltin(SOUND_MELODY_CUSTOM) == nullptr);
-}
-
-static void melody_render_levels() {
-    static int16_t buf[20 * AUDIO_SAMPLE_RATE];
-    for(uint8_t snd = SOUND_LULLABY; snd <= SOUND_JOY; snd++) {
-        SynthState st;
-        synthInit(st, snd, 1);
-        for(int i = 0; i < 20 * AUDIO_SAMPLE_RATE; i += 240)
-            synthRender(st, buf + i, 240);
-        int32_t peak = 0;
-        int64_t sq = 0;
-        for(int i = 0; i < 20 * AUDIO_SAMPLE_RATE; i++) {
-            const int32_t v = buf[i] < 0 ? -buf[i] : buf[i];
-            peak = v > peak ? v : peak;
-            sq += (int64_t)buf[i] * buf[i];
-        }
-        const double rms = std::sqrt((double)sq / (20 * AUDIO_SAMPLE_RATE));
-        CHECK(peak < 32767); // nie übersteuert
-        CHECK(peak > 3000);  // hörbar
-        CHECK(rms > 300);
-        std::printf("  Melodie %u: Spitze %d, RMS %.0f\n", (unsigned)snd, (int)peak, rms);
-    }
-    // eigenes Stück und Probe: Text über synthSetMelodyTexts
-    static char custom[MELODY_TEXT_MAX] = "t=120 i=floete A5/4 A5";
-    static char preview[MELODY_TEXT_MAX] = "";
-    synthSetMelodyTexts(custom, preview, MELODY_TEXT_MAX);
-    SynthState st;
-    synthInit(st, SOUND_MELODY_CUSTOM, 1);
-    synthRender(st, buf, AUDIO_SAMPLE_RATE);
-    int32_t peak = 0;
-    for(int i = 0; i < AUDIO_SAMPLE_RATE; i++)
-        peak = buf[i] > peak ? buf[i] : peak;
-    CHECK(peak > 3000);
-    synthInit(st, SOUND_MELODY_PREVIEW, 1); // leere Probe: Stille, hängt nicht
-    synthRender(st, buf, AUDIO_SAMPLE_RATE);
-    peak = 0;
-    for(int i = 0; i < AUDIO_SAMPLE_RATE; i++)
-        peak = buf[i] > peak ? buf[i] : peak;
-    CHECK_EQ(peak, 0);
-    synthSetMelodyTexts(nullptr, nullptr, 0);
-}
-
 int main() {
     setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1); // wie TIMEZONE in wifi_controller.cpp
     tzset();
@@ -1229,8 +1163,6 @@ int main() {
     RUN(speech_valid_pack);
     RUN(speech_rejects_broken_packs);
     RUN(speech_plan_events);
-    RUN(melody_check_texts);
-    RUN(melody_render_levels);
 
     std::printf("\n%d Prüfungen, %d Fehler\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

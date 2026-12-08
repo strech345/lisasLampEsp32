@@ -171,12 +171,6 @@ struct SpeechRequest {
     uint16_t n;
 };
 
-// Auftrag für STATE_CHANGE_PLAY_MELODY: Notentext (geprüft) und wie lange er spielen soll; durationMs 0 = beenden
-struct MelodyRequest {
-    char text[MELODY_TEXT_MAX];
-    uint32_t durationMs;
-};
-
 // Uhrzeit des Browsers für STATE_CHANGE_SET_TIME: Date.now() und Empfangszeitpunkt (esp_timer_get_time)
 struct ClientTime {
     int64_t unixMs;
@@ -207,7 +201,7 @@ enum StateChangeType {
     STATE_CHANGE_SPEAKER,       // (bool*) Lautsprecher an/aus (an nur, wenn RDS aus ist)
     STATE_CHANGE_SPEAKER_TEST,  // (nullptr) Probeton 3 s abspielen (nur, wenn RDS aus ist)
     STATE_CHANGE_PLAY_SPEECH,   // (SpeechRequest*) eine Ansage-Variante abspielen (/play_speech)
-    STATE_CHANGE_PLAY_MELODY    // (MelodyRequest*) Notentext probehören bzw. Probe beenden (/play_melody)
+    STATE_CHANGE_PLAY_SOUND     // (uint8_t*) Klang 20 s probehören; SOUND_OFF beendet die Probe (/play_sound)
 };
 
 // Aktueller Betriebszustand der Lampe — bestimmt welcher LED-Effekt aktiv ist

@@ -10,9 +10,6 @@
 #define SINE_AT(phase) SINE[(phase) >> (32 - SINE_BITS)] // Tabellenwert zur 32-Bit-Phase
 static int16_t SINE[SINE_SIZE];
 static bool s_sineReady = false;
-static const char* s_melodyCustom = nullptr;  // eigenes Stück (FullConfig.melody)
-static const char* s_melodyPreview = nullptr; // Probe aus dem Editor
-static uint16_t s_melodyMax = 0;
 
 // --- Sanfter Ton (SOUND_CHIME) ---
 // Grundton C5 und Oberton eine Oktave höher (30 %), Anschlag alle 4 s, Abklingen mit Zeitkonstante 1 s.
@@ -147,7 +144,7 @@ void synthInit(SynthState& s, uint8_t sound, uint32_t seed) {
         // Abklingen 2,5 … 5 s je Donner: einmal hier mit Gleitkomma (nur beim Start, nicht im Tonpfad)
         const double tau = 2.5 + 2.5 * (nextRandom(s) % 1000) / 1000.0;
         s.thunder.decayQ31 = (int32_t)(2147483647.0 * exp(-1.0 / (tau * AUDIO_SAMPLE_RATE)));
-        scheduleThunder(s, 6, 10); // erster Donner nach 6–16 s, damit man ihn bald hört
+        scheduleThunder(s, 2, 3); // erster Donner nach 2–5 s, damit man ihn beim Probehören (20 s) hört
     } else if(sound == SOUND_HANDPAN) {
         s.pan.beat = AUDIO_SAMPLE_RATE * 60 / randomRange(s, 60, 13); // 60–72 Schläge je Minute
         s.pan.wait = AUDIO_SAMPLE_RATE / 2;                           // erster Ton nach 0,5 s
@@ -155,24 +152,9 @@ void synthInit(SynthState& s, uint8_t sound, uint32_t seed) {
     } else if(sound == SOUND_WIND) {
         s.wind.gust = 9830; // Start mit leichtem Wind (0,3)
         s.wind.gustTarget = 9830;
-    } else if(melodyBuiltin(sound) != nullptr) {
-        melodyInit(s.melody, melodyBuiltin(sound), 0xFFFF); // eingebaut: endet mit 0
-    } else if(sound == SOUND_MELODY_CUSTOM || sound == SOUND_MELODY_PREVIEW) {
-        const char* t = sound == SOUND_MELODY_CUSTOM ? s_melodyCustom : s_melodyPreview;
-        melodyInit(s.melody, t != nullptr ? t : "", t != nullptr ? s_melodyMax : 0);
     }
 }
 
-void synthSetMelodyTexts(const char* custom, const char* preview, uint16_t maxLen) {
-    s_melodyCustom = custom;
-    s_melodyPreview = preview;
-    s_melodyMax = maxLen;
-}
-
-const int16_t* synthSineTable() {
-    synthPrepareTables();
-    return SINE;
-}
 
 // Begrenzt auf den 16-Bit-Bereich (±32767, symmetrisch)
 static int16_t clamp16(int32_t v) {
@@ -200,7 +182,7 @@ static int16_t chimeSample(SynthState& s) {
     return clamp16(out);
 }
 
-// --- Rauschen (SOUND_PINK_NOISE) ---
+// --- Rosa Rauschen (Grundlage für Regen) ---
 // Voss-McCartney: 8 Zeilen weißes Rauschen, Zeile k wird alle 2^(k+1) Proben neu ausgewürfelt (die Zeile mit der
 // Nummer der Null-Bits am Ende des Zählers); Summe + weißer Anteil fällt mit ≈ 3 dB je Oktave ab (rosa).
 // 9 Quellen à ±4096 → RMS ≈ 7000 (≈ −13 dBFS), Spitzen über ±32767 extrem selten.
@@ -300,16 +282,21 @@ static int32_t rainSample(SynthState& s) {
 }
 
 // --- Gewitter (SOUND_STORM) ---
-// Regen wie oben plus fernes Donnergrollen alle 25–70 s: tiefes, rollendes Rauschen, das über ≈ 1 s anschwillt
-// und über einige Sekunden abklingt — kein Knall, damit es zum Einschlafen taugt.
-static const int32_t THUNDER_LP = 1200;   // Tiefpass des Grollens (≈ 140 Hz, zweimal)
-static const int32_t THUNDER_GAIN = 6;    // Lautstärke des Grollens relativ zum Regen
+// Regen wie oben plus Donnergrollen alle 15–40 s: rollendes Rauschen, das über ≈ 1 s anschwillt und über einige
+// Sekunden abklingt — kein Knall, damit es zum Einschlafen taugt. Das Grollen liegt bei ≈ 150–450 Hz: ein kleiner
+// Lautsprecher gibt tiefer fast nichts wieder (mit 140 Hz Tiefpass war der Donner auf der Lampe kaum zu hören).
+static const int32_t THUNDER_LP = 3860;   // Tiefpass des Grollens (≈ 450 Hz, zweimal)
+static const int32_t THUNDER_HP = 1550;   // abgezogener Tiefpass → Hochpass ≈ 180 Hz (zweimal)
+static const int32_t THUNDER_GAIN = 48;   // Lautstärke des Grollens: über 250 Hz ≈ 2,5–3 × Regen-Pegel (+8–10 dB)
+static const int32_t RAIN_DUCK = 13107;    // Regen bei vollem Donner um 40 % leiser (Q15)
+static const int32_t STORM_KNEE = 22000;   // ab hier weich begrenzt (siehe stormSample)
 static const int32_t ROLL_LP = 40;        // sehr langsamer Tiefpass für das Rollen (≈ 5 Hz)
 
 // Eine Probe Gewitter
 static int32_t stormSample(SynthState& s) {
     SynthThunder& t = s.thunder;
     int32_t rumble = 0;
+    int32_t rain = rainSample(s);
     if(t.wait > 0) {
         if(--t.wait == 0)
             t.env = 0; // Donner beginnt
@@ -322,18 +309,28 @@ static int32_t stormSample(SynthState& s) {
             }
         } else { // abklingen
             t.env = (t.env * t.decayQ31) >> 31;
-            if(t.env < (1 << 16)) // praktisch still: nächster Donner nach 25–70 s
-                scheduleThunder(s, 25, 45);
+            if(t.env < (1 << 24)) // −37 dB, nicht mehr zu hören: nächster Donner nach 15–40 s
+                scheduleThunder(s, 15, 25);
         }
         t.brown += whiteFull(s) >> 5;
         t.brown -= t.brown >> 7;
-        const int32_t deep = lowpass(t.lp2, lowpass(t.lp1, t.brown, THUNDER_LP), THUNDER_LP);
+        const int32_t low = lowpass(t.lp2, lowpass(t.lp1, t.brown, THUNDER_LP), THUNDER_LP);
+        const int32_t mid = low - lowpass(t.hp, low, THUNDER_HP);
+        const int32_t deep = mid - lowpass(t.hp2, mid, THUNDER_HP); // zweimal: Tiefbass deutlich weg
         // Rollen: Lautstärke schwankt langsam zwischen ≈ 50 und 100 %
         const int32_t roll = 16384 + (lowpass(t.roll, whiteFull(s), ROLL_LP) >> 1) * 4;
         const int32_t r = roll < 8192 ? 8192 : (roll > 32767 ? 32767 : roll);
         rumble = (int32_t)(((((int64_t)deep * (int32_t)(t.env >> 16)) >> 15) * r) >> 15) * THUNDER_GAIN;
+        // Regen unter dem Donner leiser (bis RAIN_DUCK weniger): Platz zum Übersteuern, Donner tritt hervor
+        rain -= (int32_t)(((int64_t)rain * (int32_t)(t.env >> 16) * RAIN_DUCK) >> 30);
     }
-    return rainSample(s) + rumble;
+    // Weiche Begrenzung statt hart abschneiden: über ±STORM_KNEE nur noch ein Viertel (Donnerspitzen)
+    int32_t v = rain + rumble;
+    if(v > STORM_KNEE)
+        v = STORM_KNEE + ((v - STORM_KNEE) >> 2);
+    else if(v < -STORM_KNEE)
+        v = -STORM_KNEE + ((v + STORM_KNEE) >> 2);
+    return v;
 }
 
 // Handpan: Lautstärke eines Tons höchstens; Anteile Grundton, Oktave, Duodezime
@@ -471,17 +468,10 @@ static int32_t windSample(SynthState& s) {
 }
 
 void synthRender(SynthState& s, int16_t* out, int n) {
-    if(s.sound >= SOUND_LULLABY && s.sound <= SOUND_MELODY_PREVIEW && s.melody.text != nullptr) {
-        melodyRender(s.melody, out, n); // Melodien rechnen ihre Blöcke selbst
-        return;
-    }
     for(int i = 0; i < n; i++) {
         switch(s.sound) {
         case SOUND_CHIME:
             out[i] = chimeSample(s);
-            break;
-        case SOUND_PINK_NOISE:
-            out[i] = clamp16(pinkValue(s));
             break;
         case SOUND_WAVES: {
             // Hauptwelle 75 %, Nebenwelle 35 %
