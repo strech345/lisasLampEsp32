@@ -96,6 +96,10 @@ Timer-Wakeup für den Zeitabgleich) nicht erneut.
 | Hotspot wartet | Hotspot abbrechen → vorheriger Zustand (sonst keine Aktion) | Hotspot abbrechen + Helligkeit ändern |
 | Systemwarnung/-fehler | → Gute Nacht | → Normalbetrieb mit neuer Helligkeit |
 
+Ein Blitz (200 ms, mindestens Stufe 6) hält die laufende Animation nur an; danach läuft sie an derselben Stelle
+mit der Helligkeit der aktuellen Stufe weiter. Die Helligkeit steht allein als Stufe in `led.cpp` und wird nie
+aus der LED-Bibliothek zurückgelesen (deren `getBrightness()` liefert 1 zu wenig).
+
 Gedrückt halten + drehen wechselt in jedem Zustand das Szene (siehe [bedienung.md](bedienung.md)).
 Langer Druck (2 s, ohne Drehen) schaltet in jedem Zustand das WLAN mit Hotspot ein (ohne Blitz gleich der
 blaue Komet bis sich zum ersten Mal ein Gerät verbindet, am Hotspot oder über das Heimnetz; geht es wieder, bleibt

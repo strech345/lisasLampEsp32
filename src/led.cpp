@@ -7,18 +7,12 @@
 #include "pins.h"
 #include "led.h"
 
-// Speichert den LED-Zustand vor einem Flash-Effekt
-struct LedState {
-    uint32_t color;
-    uint8_t  brightness;
-    uint8_t  mode;
-    uint16_t speed;
-};
-
+// Flash-Effekt (kurzes Aufblitzen): Der laufende Effekt wird nur angehalten, Modus, Farbe, Tempo und
+// Effekt-Fortschritt bleiben unangetastet. Die Helligkeit steht allein in s_level (siehe unten) und wird
+// nach dem Flash daraus neu gesetzt — nie aus der Bibliothek zurückgelesen.
 static bool          s_flashActive = false;  // Flash-Effekt läuft
 static unsigned long s_flashStartMs = 0;     // Beginn des Flashs
 static unsigned long s_flashDurationMs = 0;  // Dauer des Flashs
-static LedState      s_preFlashState;  // Gespeicherter Zustand vor dem Flash
 
 // Startlänge = Maximum; die tatsächliche Anzahl setzt ledInit()/setLedCount() per setLength()
 static WS2812FX ws2812fx = WS2812FX(MAX_LED_COUNT, PIN_LED_STRIP, NEO_GRBW + NEO_KHZ800);
@@ -63,9 +57,16 @@ static uint16_t flameEffect() {
     return FLAME_FRAME_MS;
 }
 
-// Interne Hilfsfunktion — setzt den PWM-Helligkeitswert (0–255)
-static void applyBrightness(uint8_t brightness) {
-    ws2812fx.setBrightness(brightness);
+// Einzige gespeicherte Helligkeit: Stufe 0–7. Der PWM-Wert wird immer daraus berechnet.
+// (Die Bibliothek eignet sich nicht als Speicher: WS2812FX::setBrightness() schreibt den Wert roh,
+// Adafruit_NeoPixel::getBrightness() zieht aber 1 ab — Zurücklesen machte die Lampe bei jedem Flash dunkler.)
+static uint8_t s_level = 0;
+
+// Stufe → PWM-Wert, geometrisch gestuft (Faktor ~1,53 je Stufe): Das Auge empfindet Helligkeit
+// logarithmisch, so wirkt jeder Schritt gleich groß (linear wären die oberen Stufen kaum spürbar)
+static uint8_t levelToPwm(uint8_t level) {
+    static const uint8_t brightnessMap[8] = {0, 20, 31, 47, 71, 108, 166, 255};
+    return brightnessMap[level > 7 ? 7 : level];
 }
 
 // Initialisiert LEDs (ledCount Pixel) mit Startfarbe und startet den Animationsmotor
@@ -98,42 +99,39 @@ void setLedCount(uint8_t count) {
     ws2812fx.trigger(); // Effekt mit neuer Länge sofort neu zeichnen
 }
 
-// Beendet einen laufenden Flash und stellt den Zustand davor wieder her. Wird auch von allen Settern
-// aufgerufen: Eine Änderung während des Flashs (z. B. Drehen direkt nach dem Klick) setzt so auf dem
+// Beendet einen laufenden Flash und setzt den Effekt dort fort, wo er angehalten wurde. Wird auch von allen
+// Settern aufgerufen: Eine Änderung während des Flashs (z. B. Drehen direkt nach dem Klick) setzt so auf dem
 // alten Zustand auf und wird nicht vom Flash-Ende wieder überschrieben.
 static void endFlash() {
     if(!s_flashActive)
         return;
     s_flashActive = false;
-    ws2812fx.setMode(s_preFlashState.mode);
-    ws2812fx.setColor(s_preFlashState.color);
-    ws2812fx.setSpeed(s_preFlashState.speed);
-    ws2812fx.setBrightness(s_preFlashState.brightness);
-    if(s_preFlashState.brightness == 0) ws2812fx.stop();
-    else if(!ws2812fx.isRunning()) ws2812fx.start();
+    ws2812fx.setBrightness(levelToPwm(s_level));
+    if(s_level == 0) {
+        ws2812fx.strip_off(); // Lampe war aus: Flash-Pixel löschen, Effekt bleibt gestoppt
+    } else {
+        ws2812fx.resume();  // nicht start(): das würde den Effekt (z. B. Atmen) von vorn beginnen
+        ws2812fx.trigger(); // Flash-Pixel sofort mit dem Effekt überschreiben
+    }
 }
 
-// Muss in der Hauptschleife aufgerufen werden: stellt nach einem Flash den alten Zustand wieder her
+// Muss in der Hauptschleife aufgerufen werden: beendet einen abgelaufenen Flash
 void ledUpdate() {
     if(s_flashActive && millis() - s_flashStartMs >= s_flashDurationMs) // überlaufsicher
         endFlash();
     ws2812fx.service();
 }
 
-// Blendet kurz alle LEDs in einer Farbe auf und stellt danach den vorherigen Zustand wieder her
+// Blendet kurz alle LEDs in einer Farbe auf; der laufende Effekt pausiert so lange.
+// Helligkeit = aktuelle Stufe, mindestens Stufe 6, damit der Flash auch bei dunkler Lampe sichtbar ist.
 void flashLeds(uint32_t color, unsigned long durationMs) {
     endFlash(); // zweiter Flash während des ersten: vom ursprünglichen Zustand ausgehen
-    s_preFlashState.color      = ws2812fx.getColor();
-    s_preFlashState.brightness = ws2812fx.getBrightness();
-    s_preFlashState.mode       = ws2812fx.getMode();
-    s_preFlashState.speed      = ws2812fx.getSpeed();
-
-    ws2812fx.setMode(FX_MODE_STATIC);
-    ws2812fx.setColor(color);
-    // Flash auch dann sichtbar machen wenn die Lampe gerade dunkel ist
-    uint8_t b = s_preFlashState.brightness >= 64 ? s_preFlashState.brightness : 160;
-    applyBrightness(b);
-    if(!ws2812fx.isRunning()) ws2812fx.start();
+    if(ws2812fx.isRunning())
+        ws2812fx.pause(); // hält den Effekt samt Fortschritt an
+    ws2812fx.setBrightness(levelToPwm(s_level < 6 ? 6 : s_level));
+    for(uint16_t n = 0; n < ws2812fx.getLength(); n++)
+        ws2812fx.setPixelColor(n, color); // nach setBrightness(): Adafruit skaliert beim Schreiben
+    ws2812fx.show();
 
     s_flashStartMs = millis();
     s_flashDurationMs = durationMs;
@@ -143,7 +141,6 @@ void flashLeds(uint32_t color, unsigned long durationMs) {
 // Farbe für Stufe 1–6 und für Stufe 7 ("Boost": zusätzliche Farb-Chips für mehr Licht)
 static uint32_t s_baseColor = 0;
 static uint32_t s_boostColor = 0;
-static uint8_t s_level = 0; // aktuelle Helligkeitsstufe 0–7
 
 // Zeigt die zur aktuellen Stufe passende Farbe (Stufe 7 → Boost-Farbe)
 static void applyColorForLevel() {
@@ -189,23 +186,20 @@ void setAnimationSpeed(uint16_t speed) {
 // 0 = aus (Strip wird explizit mit 0 beschrieben, damit WS2812 nicht im letzten Zustand bleiben),
 // 1–7 = an (start falls nötig + trigger + service); Stufe 7 zeigt zusätzlich die Boost-Farbe.
 void setBrightnessLevel(uint8_t level) {
-    // Stufe → PWM-Wert, geometrisch gestuft (Faktor ~1,53 je Stufe): Das Auge empfindet Helligkeit
-    // logarithmisch, so wirkt jeder Schritt gleich groß (linear wären die oberen Stufen kaum spürbar)
-    static const uint8_t brightnessMap[8] = {0, 20, 31, 47, 71, 108, 166, 255};
     if(level > 7) level = 7;
-    endFlash(); // sonst schreibt das Flash-Ende die alte Helligkeit zurück
+    endFlash(); // Flash beenden, bevor die neue Stufe gilt
     s_level = level;
     applyColorForLevel();
-    uint8_t bv = brightnessMap[level];
+    uint8_t bv = levelToPwm(level);
     serialPrintf("Setting brightness level to %u (mapped to %u)", (unsigned)level, (unsigned)bv);
 
     if(level == 0) {
-        applyBrightness(0);
+        ws2812fx.setBrightness(0);
         if(ws2812fx.isRunning()) ws2812fx.stop(); // stop() löscht den Strip bereits ...
         ws2812fx.strip_off();                     // ... und hier sicherheitshalber immer: clear() + show()
     } else {
         if(!ws2812fx.isRunning()) ws2812fx.start();
-        applyBrightness(bv);
+        ws2812fx.setBrightness(bv);
         ws2812fx.trigger();
         ws2812fx.service();
     }

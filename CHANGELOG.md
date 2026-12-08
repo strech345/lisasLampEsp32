@@ -2,6 +2,11 @@
 
 ## Dezember 2026
 
+- **Lampe wurde nach einem Blitz dunkler:** Nach jedem Farb-Blitz (z. B. rot beim Beenden von Gute Nacht) stellte die
+  Lampe die Helligkeit 1 Wert zu dunkel wieder her (Stufe 1: 20 → 19) und begann das Atmen von ganz dunkel. Auf
+  Stufe 1 ging sie dadurch beim Atmen kurz aus. Jetzt pausiert der Blitz die Animation nur, und die Helligkeit kommt
+  immer aus der Stufe.
+
 - **Klänge probehören:** Einstellungen → Töne → **Klänge** listet alle Klänge mit „▶ 20 s“ zum Anhören auf der Lampe;
   danach läuft wieder der Klang der Szene. Der Knopf „Ordner wählen“ bei den Ansagen sieht jetzt aus wie die anderen.
 
