@@ -195,8 +195,9 @@ rig test -f                     # beim ersten Fehler abbrechen
   ihre Einstellungen über die Befehlszeile (`backup`), spannt das Testnetz auf (Profil `testnetz` in
   `rig.toml`, eigener Name `Lampe-Testnetz`, damit es kein echtes Netz verdeckt; Kanal `TESTNET_CHANNEL`),
   startet seinen **NTP-Server** (`rig ntp on`, Uhrzeit dieses PCs), setzt die Test-Config (Testnetz als
-  externes WLAN, NTP-Server `192.168.4.1` = Adapter, **15 dBm** — mit der angelöteten Antenne scheitert die
-  Verbindung zum nahen Test-ESP ab 18,5 dBm —, kein Deep Sleep, Hotspot bleibt an) und schaltet den Hotspot
+  externes WLAN, NTP-Server `192.168.4.1` = Adapter, **8,5 dBm** — mit der angelöteten Antenne scheitert die
+  Verbindung zum nahen Test-ESP ab 18,5 dBm, seit 11.12.2026 auch mit 15 dBm oft (Anmeldung abgelaufen, Grund 2
+  bzw. 4: die nahen Boards übersteuern sich; mit 8,5 dBm sofort verbunden) —, kein Deep Sleep, Hotspot bleibt an) und schaltet den Hotspot
   ein. Am Ende: Hotspot aus, `restore`, NTP und Testnetz aus. Hilfen: `console()`, `net()`, `home()`, `login()`.
 - **Uhrzeit ohne Internet:** Ist die Uhr der Lampe nicht synchron, stellt `HotspotTest` sie vor der Einwahl
   per NTP über das Testnetz (`ensure_clock_synced()`: backup → Testnetz + NTP → `sync` → restore). So laufen

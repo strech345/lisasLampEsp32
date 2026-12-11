@@ -1,6 +1,6 @@
 """Heimnetz-Tests: Lampe mit dem Testnetz des Adapters verbunden, Zugriff über ihre Heimnetz-Adresse.
 
-Läuft gegen das normale Image: Die Test-Config (Testnetz als externes WLAN, NTP-Server = Adapter, 15 dBm,
+Läuft gegen das normale Image: Die Test-Config (Testnetz als externes WLAN, NTP-Server = Adapter, 8,5 dBm,
 kein Deep Sleep, Hotspot bleibt an) setzt HeimnetzTest über die serielle Befehlszeile und stellt am Ende
 alles zurück. Die Uhrzeit kommt vom NTP-Server des Adapters (rig ntp) — kein Internet nötig.
 Voraussetzung: Adapter-RX der Lampe verdrahtet (C6 GPIO19 → C3 GPIO20, doc/testrig.md).

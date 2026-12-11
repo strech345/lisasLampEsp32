@@ -281,11 +281,12 @@ class LampTest(unittest.TestCase):
 
     @classmethod
     def heimnetz_settings(cls) -> dict:
-        """Lampe ins Testnetz: Testnetz als externes WLAN (ohne Fallback), NTP-Server = Adapter, 15 dBm (mit der
-        angelöteten Antenne scheitert die Verbindung zum nahen Test-ESP ab 18,5 dBm, gemessen 24.11.2026)."""
+        """Lampe ins Testnetz: Testnetz als externes WLAN (ohne Fallback), NTP-Server = Adapter, 8,5 dBm (mit der
+        angelöteten Antenne scheitert die Verbindung zum nahen Test-ESP ab 18,5 dBm, gemessen 24.11.2026; seit
+        11.12.2026 auch mit 15 dBm oft — Anmeldung abgelaufen, Grund 2 bzw. 4: die Boards übersteuern sich)."""
         ssid, pw = cls.rig.project.wifi_profile(TESTNET)
         return {"externalSSID": ssid, "externalPW": pw, "externalSSID2": "", "externalPW2": "",
-                "ntpServer": TESTNET_NTP, "txPower": 60, "staBandwidth": 0, "staRetries": 3}
+                "ntpServer": TESTNET_NTP, "txPower": 34, "staBandwidth": 0, "staRetries": 3}
 
     @classmethod
     def ensure_clock_synced(cls) -> None:
@@ -489,8 +490,9 @@ class HeimnetzTest(LampTest):
     (``backup``), am Ende werden sie zurückgeschrieben (``restore``). So muss die Einwahl des Adapters in den
     Hotspot nicht klappen, und kein echtes Netz wird gebraucht.
 
-    Die Test-Config begrenzt die Sendeleistung auf 15 dBm: Mit der angelöteten Antenne scheitert die
-    Verbindung zum nahen Test-ESP ab 18,5 dBm (gemessen 24.11.2026, doc/wlan-und-zeit.md).
+    Die Test-Config begrenzt die Sendeleistung auf 8,5 dBm (Standard der Lampe): Mit der angelöteten Antenne
+    scheitert die Verbindung zum nahen Test-ESP ab 18,5 dBm (gemessen 24.11.2026, doc/wlan-und-zeit.md), seit
+    11.12.2026 auch mit 15 dBm oft (Grund 2/4, die Boards übersteuern sich).
     """
 
     ip: str = ""     # Adresse der Lampe im Testnetz
