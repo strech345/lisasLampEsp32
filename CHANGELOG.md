@@ -2,6 +2,9 @@
 
 ## Dezember 2026
 
+- **TSF-Liste:** Router mit unplausiblem Gang (über ±200 ppm, z. B. +649 ppm ≈ 56 s/Tag) werden gelöscht — auch
+  schon gespeicherte beim Start —, damit andere Router ihren Platz bekommen. Die Beschreibung in den Einstellungen
+  erklärt jetzt, was TSF heißt (Timing Synchronization Function).
 - **Anmeldung im Heimnetz ohne Aufblitzen:** Beim Neuladen über das Heimnetz ohne bzw. mit ungültigem Token
   erscheint sofort die Anmeldung; vorher war kurz die Oberfläche zu sehen. Die Oberfläche prüft das Token jetzt
   zuerst und fragt erst danach Daten und Push-Nachrichten ab. Über den Hotspot ändert sich nichts.

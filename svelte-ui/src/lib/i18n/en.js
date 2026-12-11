@@ -568,7 +568,7 @@ export default {
   "set.clock.rtcRestart": "Change requires a restart",
   "set.clock.rtcApply": "Apply now & restart",
   "set.clock.tsf": "TSF time fallback",
-  "set.clock.tsfHint": "Estimates the time from Wi-Fi beacons when NTP fails.",
+  "set.clock.tsfHint": "TSF (Timing Synchronization Function) is the time counter every Wi-Fi router sends in its beacons. The lamp estimates the time from it when NTP fails.",
   "set.clock.tsfStored": "Stored: {n} APs ({ntp} with NTP, {drift} with rate)",
   "set.clock.tsfSnapshotAt": "Last snapshot: {at}",
   "set.clock.tsfOk": "Last calculation: ✓ {aps} APs {src}, ±{dev} ms",

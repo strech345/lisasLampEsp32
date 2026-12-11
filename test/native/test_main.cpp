@@ -393,6 +393,19 @@ static void tsf_kf_stable_converges() {
     CHECK(err > -30000 && err < 30000);
 }
 
+// Gang über 200 ppm (z. B. +649 ppm ≈ 56 s/Tag) gilt als unplausibel → Eintrag wird gelöscht; normaler Gang nicht
+static void tsf_drift_implausible() {
+    TsfEntry e;
+    tsfInitEntry(e, TSF_BSSID, 1000000, 1795000000ULL * 1000000ULL, -60, 6, 0);
+    CHECK(!tsfDriftImplausible(e));
+    e.drift_cppb = 64900000; // +649 ppm
+    CHECK(tsfDriftImplausible(e));
+    e.drift_cppb = -64900000;
+    CHECK(tsfDriftImplausible(e));
+    e.drift_cppb = -1200000; // -12 ppm
+    CHECK(!tsfDriftImplausible(e));
+}
+
 // Einzelner Ausrutscher (800 ms) wird verworfen und ändert den Gang nicht
 static void tsf_kf_rejects_glitch() {
     KfWorld w;
@@ -1204,6 +1217,7 @@ int main() {
     RUN(tsf_ref_rounding_keeps_exact_time);
     RUN(tsf_estimate_without_and_with_drift);
     RUN(tsf_kf_stable_converges);
+    RUN(tsf_drift_implausible);
     RUN(tsf_kf_rejects_glitch);
     RUN(tsf_kf_glitch_at_start_heals);
     RUN(tsf_kf_phase_jump_keeps_drift);

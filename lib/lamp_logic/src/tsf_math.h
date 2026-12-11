@@ -57,6 +57,9 @@ bool tsfDriftKnown(const TsfEntry& e);
 int32_t tsfDriftPpb(const TsfEntry& e);
 // Unsicherheit des Gangs (1 σ) in ppb
 uint32_t tsfDriftSdPpb(const TsfEntry& e);
+// Gang über TSF_KF_MAX_PPM: kein brauchbarer Quarz-Zähler (z. B. Gerät, das seinen Zähler nachstellt) →
+// Eintrag löschen, damit der Platz für einen anderen Router frei wird
+bool tsfDriftImplausible(const TsfEntry& e);
 
 // Uhrzeit (µs) beim Empfang eines Beacons mit Zählerstand tsfNow, gerechnet aus dem Bezugspunkt e mit dem
 // geschätzten Gang (Gangkorrektur). Voraussetzung: tsfNow >= e.tsf_us (sonst wurde der Router neu gestartet).

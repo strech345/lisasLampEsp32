@@ -1,6 +1,9 @@
 # TSF-Uhrzeit: Uhr stellen ohne Internet
 
-_Stand: November 2026_ · Code: `src/tsf_clock.cpp`, Auslöser in `src/wifi_controller.cpp`
+_Stand: Dezember 2026_ · Code: `src/tsf_clock.cpp`, Auslöser in `src/wifi_controller.cpp`
+
+**TSF** steht für *Timing Synchronization Function*: Jeder WLAN-Router zählt die Mikrosekunden seit
+seinem Start und sendet diesen Zählerstand in jedem Beacon (ca. 10-mal pro Sekunde) mit.
 
 Fällt das Internet aus, kann die Lampe die Uhrzeit nicht per NTP holen. Die eigene Uhr (RTC) läuft
 weiter, driftet aber — ohne Quarz etwa 1,5 % (≈ 11 min in 12 h). Der **TSF-Fallback** stellt die Uhr
@@ -171,7 +174,13 @@ entfernt. Für jeden gehörten Router, in dieser Reihenfolge:
    die Annahmen stimmen; darüber wird die Unsicherheit entsprechend hochskaliert) und **Reichweite** = Median
    über die Router mit bekanntem Gang, wann deren vorhergesagte Unsicherheit (2 σ, mit Prozessrauschen) 15 s
    erreicht (`tsfReachS()`). Mindestens 3 Router, sonst bleibt die vorige Zusammenfassung.
-3. **Neue Router aufnehmen** — Zählerstand + NTP-Zeit, Generation 0, Gang unbekannt. Ist
+3. **Unplausible Router löschen** — Liegt der Gang eines Eintrags über **±200 ppm** (≈ 17 s/Tag; gesehen
+   z. B. +649 ppm ≈ 56 s/Tag), ist sein Zähler keine brauchbare Uhr (kein Quarz läuft so falsch, das Gerät
+   stellt den Zähler vermutlich nach). Der Eintrag wird gelöscht (`tsfDriftImplausible()`, auch beim Start
+   für schon gespeicherte), damit ein anderer Router den Platz bekommt. Im selben Snapshot wird er nicht
+   gleich wieder aufgenommen; später kann er als neuer Router zurückkommen und fliegt wieder raus, sobald
+   sein Gang erneut über die Grenze läuft.
+4. **Neue Router aufnehmen** — Zählerstand + NTP-Zeit, Generation 0, Gang unbekannt. Ist
    die Liste voll (24), verdrängen sie den schwächsten Eintrag (Signalstärke + Laufzeit des Routers, ein
    bekannter Gang zählt mehr als jede Laufzeit). Verdrängt werden nur Einträge, die diesmal **nicht gehört**
    wurden, obwohl auf ihrem Kanal gelauscht wurde: gerade bezogene Router und Router auf nicht abgehörten

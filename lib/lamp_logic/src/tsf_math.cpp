@@ -87,6 +87,10 @@ bool tsfDriftKnown(const TsfEntry& e) {
     return decSd(e.sd_drift, SD_DRIFT_MIN) < TSF_DRIFT_KNOWN_SD_PPM * 1e-6;
 }
 
+bool tsfDriftImplausible(const TsfEntry& e) {
+    return fabs(driftOf(e)) > TSF_KF_MAX_PPM * 1e-6;
+}
+
 int32_t tsfDriftPpb(const TsfEntry& e) {
     return tsfDriftKnown(e) ? (int32_t)lround(e.drift_cppb / 100.0) : TSF_DRIFT_UNKNOWN;
 }

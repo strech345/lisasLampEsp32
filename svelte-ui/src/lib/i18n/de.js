@@ -568,7 +568,7 @@ export default {
   "set.clock.rtcRestart": "Änderung erfordert Neustart",
   "set.clock.rtcApply": "Jetzt anwenden & Neustart",
   "set.clock.tsf": "TSF-Zeitfallback",
-  "set.clock.tsfHint": "Schätzt die Zeit aus WLAN-Beacons, wenn NTP fehlt.",
+  "set.clock.tsfHint": "TSF (Timing Synchronization Function) ist der Zeitzähler, den jeder WLAN-Router in seinen Beacons sendet. Daraus schätzt die Lampe die Uhrzeit, wenn NTP fehlt.",
   "set.clock.tsfStored": "Gespeichert: {n} APs ({ntp} mit NTP, {drift} mit Gang)",
   "set.clock.tsfSnapshotAt": "Letzter Snapshot: {at}",
   "set.clock.tsfOk": "Letzte Berechnung: ✓ {aps} APs {src}, ±{dev} ms",

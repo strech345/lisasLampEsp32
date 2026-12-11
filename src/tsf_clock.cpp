@@ -9,7 +9,8 @@
 // Jeder Beacon bekommt beim Empfang einen monotonen esp_timer-Zeitstempel, damit die Unix-Zeit
 // exakt zum Empfangszeitpunkt (und nicht zum Scan-Start oder -Ende) berechnet wird.
 // Gang je Router: Kalman-Filter mit Prüfungen auf Ausrutscher, Zählersprünge und Gangänderungen (tsfKalmanStep,
-// doc/plan-gangmessung.md); jeder NTP-Snapshot ist ein Messpunkt.
+// doc/plan-gangmessung.md); jeder NTP-Snapshot ist ein Messpunkt. Einträge mit unplausiblem Gang (> 200 ppm)
+// werden gelöscht, damit andere Router ihren Platz bekommen.
 #include "tsf_clock.h"
 #include "wifi_controller.h" // wifiSessionActive: während der Bediensitzung nicht erfassen
 #include "store.h"
@@ -518,6 +519,20 @@ static void processSnapshot() {
         handled[g] = matched;
     }
 
+    // Einträge mit unplausiblem Gang (> TSF_KF_MAX_PPM, z. B. +649 ppm) sind keine brauchbare Uhr: löschen, damit
+    // ein anderer Router den Platz bekommt. Gehört ein solcher Router zu dieser Erfassung, wird er hier nicht
+    // gleich wieder als neu aufgenommen (handled).
+    uint8_t implausible = 0;
+    for(uint8_t s = 0; s < g_storedCount; s++) {
+        if(!drop[s] && tsfDriftImplausible(g_storedEntries[s])) {
+            drop[s] = true;
+            implausible++;
+            const uint32_t id = g_storedEntries[s].bssid_id;
+            serialPrintf("TSF: %02x:%02x:%02x geloescht, Gang %+.0fppm unplausibel", (unsigned)(id >> 16) & 0xff,
+                         (unsigned)(id >> 8) & 0xff, (unsigned)id & 0xff, g_storedEntries[s].drift_cppb * 1e-5);
+        }
+    }
+
     // Vorgemerkte Doppel entfernen (Liste zusammenschieben)
     uint8_t w = 0;
     for(uint8_t s = 0; s < g_storedCount; s++) {
@@ -581,8 +596,9 @@ static void processSnapshot() {
     snprintf(msg, sizeof(msg), "TSF: snapshot %d new, %d replaced, %d total", newAdded, updated, g_storedCount);
     logEvent(Ev::TSF_SNAPSHOT); // Werte nur seriell
     serialPrint(msg);
-    serialPrintf("TSF: %u Beacons, %u Router auf %u Kanaelen, %u Doppel entfernt", (unsigned)count,
-                 (unsigned)routers, (unsigned)g_lastPlanCount, (unsigned)removed);
+    serialPrintf("TSF: %u Beacons, %u Router auf %u Kanaelen, %u Doppel, %u unplausibel entfernt", (unsigned)count,
+                 (unsigned)routers, (unsigned)g_lastPlanCount, (unsigned)(removed - implausible),
+                 (unsigned)implausible);
 }
 
 // Eintrag für "zu wenig brauchbare APs" ins Ergebnis und ins Event-Log
@@ -769,9 +785,17 @@ void initTsfClock(const SystemSettings* settings, WiFiTestTracker* tracker) {
     // Doppel desselben Routers (mehrere WLANs, z. B. aus einem Stand mit zu enger Erkennung) gleich entfernen
     const uint8_t before = g_storedCount;
     g_storedCount = tsfRemoveDuplicates(g_storedEntries, g_storedCount);
+    // Einträge mit unplausiblem Gang (siehe processSnapshot) gleich beim Start löschen
+    const uint8_t dupFree = g_storedCount;
+    uint8_t w = 0;
+    for(uint8_t s = 0; s < g_storedCount; s++)
+        if(!tsfDriftImplausible(g_storedEntries[s]))
+            g_storedEntries[w++] = g_storedEntries[s];
+    g_storedCount = w;
     if(g_storedCount != before) {
         saveTsfEntries(g_storedEntries, g_storedCount, g_check);
-        serialPrintf("TSF: %u Doppel entfernt", (unsigned)(before - g_storedCount));
+        serialPrintf("TSF: %u Doppel, %u mit unplausiblem Gang entfernt", (unsigned)(before - dupFree),
+                     (unsigned)(dupFree - g_storedCount));
     }
     publishEntries();
 
