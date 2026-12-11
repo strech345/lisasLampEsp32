@@ -15,6 +15,10 @@
   Einstellungen, Update-Auswahl, beide Firmware-Plätze, Ansagen, Oberfläche und Absturzbericht. Fast volle Bereiche
   werden orange bzw. rot.
 
+- **Kein lautes Ende mehr:** Endete Wecker oder Gute Nacht (auch beim Abbrechen des Testlaufs), sprang die
+  Lautstärke auf die der Szenen, während der Klang noch 1,5 s ausblendete — er wurde zum Schluss laut. Jetzt bleibt
+  sie beim Ausblenden auf dem letzten Wert. Gute Nacht klingt außerdem in den letzten 5 s immer auf Stille aus.
+
 - **Wecker und Schlafen ohne Helligkeitssprünge:** Die Helligkeit folgt der Kurve jetzt alle 100 ms in 1/256-Stufen
   statt alle 5 s in ganzen Stufen; zwischen Stufe 6 und 7 wird die hellere Farbe eingeblendet statt umgeschaltet.
   Eine laufende Animation (Atmen, Flamme) beginnt beim erneuten Anwenden derselben Szene nicht mehr von vorn.

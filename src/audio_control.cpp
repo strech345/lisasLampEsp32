@@ -32,6 +32,7 @@
 #define STOP_FADE_MS 1500        // kein Klang mehr (Licht aus, Wecker gestoppt): ausblenden
 #define SWITCH_FADE_MS 500       // anderer Klang: alten kurz ausblenden
 #define ALARM_TIME_EVERY_MS (15u * 60000u) // Wecker: Uhrzeit-Ansage alle 15 min
+#define GOOD_NIGHT_END_FADE_MS 5000u      // Gute Nacht: in den letzten 5 s auf Stille, unabhängig von der Kurve
 
 enum AudioCtx : uint8_t { CTX_NONE, CTX_SCENE, CTX_ALARM, CTX_GOOD_NIGHT };
 
@@ -46,6 +47,9 @@ static LampState s_lastBase = LAMP_STATE_DEFAULT; // Grundzustand im letzten Dur
 static uint8_t s_speechPending = SPEECH_NONE;     // wartende Ansage (SpeechEvent)
 static uint8_t s_getupSaid = 0;                   // höchste in diesem Wecker angesagte Aufsteh-Stufe (0 = keine)
 static uint32_t s_timeSaidQuarter = 0;            // Wecker: zuletzt angesagte Viertelstunde (0 = Beginn)
+static LampState s_levelBase = LAMP_STATE_DEFAULT; // Grundzustand beim letzten updateLevels()
+static bool s_holdLevel = false;  // Wecker/Gute Nacht vorbei, ihr Klang blendet noch aus: Lautstärke festhalten
+static int32_t s_heldSound = 0, s_heldVoice = 0; // zuletzt gesetzte Lautstärke (Q15, mit Grenze)
 static bool s_feedbackSpeech = false;             // laufende Ansage ist Rückmeldung (Gute-Nacht-Gruß): feste
                                                   // Lautstärke statt Kurve und Einblenden
 
@@ -89,6 +93,11 @@ static AudioCtx wantedContext(const LightConfig& c, const SystemSettings& s, uin
 // Kurve (Zeit seit Beginn / Dauer), sonst
 // die der Szenen; Ansagen um voiceBoost angehoben; beides mal Grenze des Lautsprechers. Eine Rückmelde-Ansage
 // (s_feedbackSpeech) bekommt die Lautstärke der Szenen, unabhängig von Kurve und Einblenden.
+// Gute Nacht klingt in den letzten GOOD_NIGHT_END_FADE_MS auf Stille aus (auch wenn die Kurve nicht bei 0 endet):
+// Wenn die Lampe schläft, ist der Ton sicher aus.
+// Endet Wecker oder Gute Nacht (Zeit um, Stopp, Testlauf abgebrochen), bleibt die Lautstärke auf dem letzten Wert,
+// bis ihr Klang ausgeblendet ist oder der nächste Klang startet — sonst sprang sie auf die Szenen-Lautstärke, und
+// der ausblendende Klang wurde zum Schluss laut. Danach (z. B. nach dem Aufwachen) gilt wieder volume.
 static int8_t s_previewLevel = -1; // Vorschau-Stufe beim Ziehen im Diagramm (-1 = keine)
 
 void audioControlPreviewLevel(int8_t level) {
@@ -97,6 +106,20 @@ void audioControlPreviewLevel(int8_t level) {
 
 static void updateLevels(const LightConfig& c, const SystemSettings& s) {
     const LampState base = getBaseLampState();
+    if(base != s_levelBase) {
+        // Wecker/Gute Nacht vorbei: Lautstärke festhalten, solange ihr Klang ausblendet
+        if(s_levelBase == LAMP_STATE_ALARM || s_levelBase == LAMP_STATE_GOOD_NIGHT)
+            s_holdLevel = base != LAMP_STATE_ALARM && base != LAMP_STATE_GOOD_NIGHT;
+        else
+            s_holdLevel = false;
+        s_levelBase = base;
+    }
+    if(s_holdLevel && !isAudioBusy())
+        s_holdLevel = false; // ausgeblendet: wieder die Lautstärke des Zustands
+    if(s_holdLevel && s_previewLevel < 0) {
+        audioSetLevel(s_heldSound, s_heldVoice);
+        return;
+    }
     int32_t g;
     if(s_previewLevel >= 0) {
         g = curveStepGainQ15((uint8_t)s_previewLevel); // Vorschau hat Vorrang
@@ -105,15 +128,21 @@ static void updateLevels(const LightConfig& c, const SystemSettings& s) {
         g = curveGainQ15(curve, alarmElapsedMs(), (uint32_t)alarmDurationMin(s.alarmDuration) * 60000u);
     } else if(base == LAMP_STATE_GOOD_NIGHT) {
         const LevelCurve curve = s.goodNightCurve;
-        g = curveGainQ15(curve, goodNightElapsedMs(), (uint32_t)goodNightDurationMin(s.goodNightDuration) * 60000u);
+        const uint32_t total = (uint32_t)goodNightDurationMin(s.goodNightDuration) * 60000u;
+        const uint32_t el = goodNightElapsedMs();
+        g = curveGainQ15(curve, el, total);
+        const uint32_t left = el < total ? total - el : 0;
+        if(left < GOOD_NIGHT_END_FADE_MS) // zum Schluss linear auf Stille
+            g = (int32_t)((int64_t)g * left / GOOD_NIGHT_END_FADE_MS);
     } else {
         g = volumeQ15(s.volume);
     }
     if(s_feedbackSpeech && !isSpeechPlaying())
         s_feedbackSpeech = false; // Gruß ist zu Ende: Ansagen folgen wieder der Kurve
     const int32_t v = s_feedbackSpeech ? volumeQ15(s.volume) : g;
-    audioSetLevel(limitQ15(g, s.speaker4Ohm, s.speakerPower),
-                  limitQ15(voiceGainQ15(v, s.voiceBoost), s.speaker4Ohm, s.speakerPower), s_feedbackSpeech);
+    s_heldSound = limitQ15(g, s.speaker4Ohm, s.speakerPower);
+    s_heldVoice = limitQ15(voiceGainQ15(v, s.voiceBoost), s.speaker4Ohm, s.speakerPower);
+    audioSetLevel(s_heldSound, s_heldVoice, s_feedbackSpeech);
 }
 
 // Ansagen bei Ereignissen: erkennt Wecker-Beginn (setzt nur die Zähler zurück, keine Ansage), „Aufstehen“-Zeitpunkt
@@ -195,6 +224,8 @@ void audioControlLoop(const LightConfig& config, const SystemSettings& settings)
     if(s_needStart) {
         if(isAudioBusy() && audioCurrentSound() != SOUND_OFF)
             return; // alter Ton blendet noch aus oder läuft von Hand (Befehlszeile): warten (reine Ansage: nicht)
+        s_holdLevel = false; // neuer Klang blendet von Stille ein: ab jetzt seine Lautstärke
+        updateLevels(config, settings);
         if(audioPlay(s_wanted, FADE_IN_MS, 0)) {
             serialPrintf("Audio: %s einblenden %lu ms", ctxName(s_ctx), (unsigned long)FADE_IN_MS);
             s_started = s_wanted;

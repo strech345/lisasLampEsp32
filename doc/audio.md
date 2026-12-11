@@ -112,6 +112,11 @@ Verstärkung je Probe = **Lautstärke** · **Blende** (beides Q15, 32767 = 1,0):
   `audioSetLevel(klang, ansage)`; der Audio-Task gleitet bei jeder Änderung über **300 ms** auf den neuen Wert:
   - **Szene** (auch Probeton, Klang-Probe): Stufe `volume` 0–7 = −56 … 0 dB in 8-dB-Schritten (vorher −28 … 0 dB,
     die leiseste Stufe war zu laut).
+  - **Ende von Wecker / Gute Nacht** (Zeit um, Stopp, Testlauf abgebrochen): Die Lautstärke bleibt auf dem letzten
+    Wert, bis ihr Klang ausgeblendet ist oder der nächste Klang startet — sonst würde der ausblendende Klang auf die
+    Szenen-Lautstärke hochgleiten und zum Schluss laut. Danach (z. B. nach dem Aufwachen) gilt wieder `volume`.
+  - **Gute Nacht** klingt in den letzten 5 s (`GOOD_NIGHT_END_FADE_MS`) auf Stille aus, auch wenn die Kurve nicht bei
+    0 endet: Schläft die Lampe, ist der Ton sicher aus (Deep Sleep wartet ohnehin, bis der Audio-Task fertig ist).
   - **Wecker / Gute Nacht**: Kurve `alarmCurve` bzw. `goodNightCurve` (`LevelCurve`, 2 Byte in `SystemSettings`):
     Anfang, Mitte und Ende als Stufe 0–7 — **0 = still**, 1 … 7 = −56 … 0 dB in gleichen Abständen (≈ 9,3 dB) — und
     die Lage der Mitte `midPos` 0–7 = 1/9 … 8/9 der Dauer (Abstand zum Rand = ein Schritt; ganz am Rand bräuchte es

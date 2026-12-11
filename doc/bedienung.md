@@ -176,7 +176,9 @@ danach geht die Lampe aus.
 aktiven Szene, Klang nur bei eingeschaltetem Lautsprecher, Standard: Aus): Der **Wecker**-Klang folgt der Wecker-Kurve; ein Druck
 beendet ihn (1,5 s aus). Solange der Wecker läuft, sagt die Lampe alle 15 min die Uhrzeit an (mit Ansage-Paket; fällt
 „Aufstehen“ auf dieselbe Viertelstunde, nur einmal). Ansagen folgen derselben Kurve, verschoben um „Ansagen“. Der **Gute-Nacht**-Klang folgt der
-Gute-Nacht-Kurve (Standard: leiser werdend bis zur Stille). Die Kurven verlaufen zwischen den Punkten gleichmäßig in
+Gute-Nacht-Kurve (Standard: leiser werdend bis zur Stille) und ist in den letzten 5 s immer auf Stille ausgeblendet,
+bevor die Lampe schläft. Endet Wecker oder Gute Nacht (auch beim Abbrechen des Tests), wird der Klang beim
+Ausblenden nicht mehr lauter; beim nächsten Einschalten gilt wieder die normale Lautstärke. Die Kurven verlaufen zwischen den Punkten gleichmäßig in
 dB (so, wie das Ohr Lautstärke hört).
 Schalter, Monatsauswahl sowie Party-Tag hinzufügen/entfernen speichern sofort. Ungültige Eingaben werden
 gemeldet und auf den gespeicherten Wert zurückgesetzt. Nur die WLAN-Zugangsdaten haben Haken (siehe unten).
