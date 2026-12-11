@@ -16,6 +16,13 @@
 #include "crash_info.h"
 #include "wifi_controller.h" // wifiMsgDropped
 #include "system_utils.h"
+#include "speech_store.h" // speechPackBytes (Belegung der Partition „audio“)
+#include <esp_partition.h>
+#include <esp_ota_ops.h>
+#include <esp_image_format.h> // esp_image_get_metadata: Größe von Bootloader und Firmware im Flash
+#include <esp_core_dump.h>
+#include <nvs.h>
+#include <sdkconfig.h>
 
 // Wandelt den Reset-Grund in den von der UI erwarteten Text um
 static const char* resetReasonToString(esp_reset_reason_t reason) {
@@ -188,6 +195,131 @@ Ev resetReasonEvent() {
     }
 }
 
+// --- Speicher: RAM-Arten und Flash-Partitionen ---
+
+// Grenzen der Speicherbereiche aus dem Linker-Skript (sections.ld des Frameworks); nur die Adressen zählen
+extern "C" {
+extern int _iram_start, _iram_end;          // Programmcode im RAM (IRAM, Interrupt- und Flash-unabhängige Funktionen)
+extern int _data_start, _bss_end;           // statische Variablen im RAM (.data, .noinit, .bss)
+extern int _rtc_fast_start, _rtc_force_slow_end; // statische Variablen im RTC-RAM (bleiben im Deep Sleep)
+extern int _rtc_reserved_start, _rtc_reserved_end; // fest reservierter RTC-Bereich (Systemuhr, Bootloader)
+}
+
+// Größe des RTC-RAMs (ESP32-C3: 8 KB RTC-Fast-Memory, der Rest hinter den Variablen gehört dem Heap)
+#define RTC_RAM_SIZE 0x2000
+// Platz, den der Bootloader belegen darf (vom Anfang des Flashs bis zur Partitionstabelle)
+#define BOOTLOADER_AREA_SIZE (CONFIG_PARTITION_TABLE_OFFSET - CONFIG_BOOTLOADER_OFFSET_IN_FLASH)
+// Die Partitionstabelle belegt einen Flash-Sektor; jeder Eintrag (plus MD5-Prüfeintrag) hat 32 Byte
+#define PARTITION_TABLE_AREA_SIZE 0x1000
+#define PARTITION_ENTRY_SIZE 32
+
+// Länge des Programm-Abbilds (Bootloader oder Firmware) ab offset; 0 = kein gültiges Abbild.
+// Liest nur die Segment-Köpfe, nicht das ganze Abbild.
+static uint32_t imageLength(uint32_t offset, uint32_t size) {
+    const esp_partition_pos_t pos = {offset, size};
+    esp_image_metadata_t meta = {};
+    return esp_image_get_metadata(&pos, &meta) == ESP_OK ? meta.image_len : 0;
+}
+
+// Belegte Bytes in "otadata": gültige Einträge (je 32 Byte, einer pro Sektor; ein leerer Sektor beginnt mit 0xFFFFFFFF)
+static uint32_t otadataUsed(const esp_partition_t* p) {
+    uint32_t used = 0;
+    for(uint32_t off = 0; off + 4 <= p->size; off += 0x1000) {
+        uint32_t seq = 0xFFFFFFFF;
+        if(esp_partition_read(p, off, &seq, sizeof(seq)) == ESP_OK && seq != 0xFFFFFFFF)
+            used += 32;
+    }
+    return used;
+}
+
+// Schreibt die Belegung von RAM und Flash als "mem":
+//   ram: iram, static (Bytes, fest seit dem Start), rtcUsed/rtcTotal (RTC-RAM-Variablen),
+//   flash: [{n: Name, k: Art, off, size, used, cap?, unit?, run?}] in Flash-Reihenfolge, inkl. Bootloader und
+//   Partitionstabelle. Art k: boot|ptable|nvs|otadata|app|audio|fs|coredump|data. Für nvs zählen used/cap Einträge
+//   (unit "e", je 32 Byte), sonst Bytes. run = Firmware-Platz, von dem die Lampe gerade läuft.
+// Was sich bis zum nächsten Neustart nicht ändert (Bootloader, Firmware-Größen), wird einmal ermittelt.
+static void fillMemoryJson(JsonObject mem, uint32_t runningAppSize) {
+    JsonObject ram = mem["ram"].to<JsonObject>();
+    ram["iram"] = (uint32_t)((uintptr_t)&_iram_end - (uintptr_t)&_iram_start);
+    ram["static"] = (uint32_t)((uintptr_t)&_bss_end - (uintptr_t)&_data_start);
+    ram["rtcUsed"] = (uint32_t)(((uintptr_t)&_rtc_force_slow_end - (uintptr_t)&_rtc_fast_start) +
+                                ((uintptr_t)&_rtc_reserved_end - (uintptr_t)&_rtc_reserved_start));
+    ram["rtcTotal"] = RTC_RAM_SIZE;
+
+    // Einmalig: Bootloader-Größe, Anzahl Partitionen, Größe der Firmware auf dem anderen Platz
+    static bool ready = false;
+    static uint32_t bootLen = 0, partCount = 0, otherAppLen = 0;
+    static const esp_partition_t* running = nullptr;
+    if(!ready) {
+        bootLen = imageLength(CONFIG_BOOTLOADER_OFFSET_IN_FLASH, BOOTLOADER_AREA_SIZE);
+        running = esp_ota_get_running_partition();
+        esp_partition_iterator_t it = esp_partition_find(ESP_PARTITION_TYPE_ANY, ESP_PARTITION_SUBTYPE_ANY, nullptr);
+        for(; it != nullptr; it = esp_partition_next(it)) {
+            const esp_partition_t* p = esp_partition_get(it);
+            partCount++;
+            if(p->type == ESP_PARTITION_TYPE_APP && p != running)
+                otherAppLen = imageLength(p->address, p->size); // nur ein zweiter Platz (ota_0/ota_1)
+        }
+        esp_partition_iterator_release(it);
+        ready = true;
+    }
+
+    JsonArray flash = mem["flash"].to<JsonArray>();
+    JsonObject b = flash.add<JsonObject>();
+    b["n"] = "bootloader";
+    b["k"] = "boot";
+    b["off"] = CONFIG_BOOTLOADER_OFFSET_IN_FLASH;
+    b["size"] = BOOTLOADER_AREA_SIZE;
+    b["used"] = bootLen;
+    JsonObject pt = flash.add<JsonObject>();
+    pt["n"] = "partitions";
+    pt["k"] = "ptable";
+    pt["off"] = CONFIG_PARTITION_TABLE_OFFSET;
+    pt["size"] = PARTITION_TABLE_AREA_SIZE;
+    pt["used"] = (partCount + 1) * PARTITION_ENTRY_SIZE; // + MD5-Prüfeintrag
+
+    const bool fs = fsAvailable(); // während eines Oberflächen-Updates ausgehängt (ota.cpp)
+    // Partitionen kommen in der Reihenfolge der Tabelle (= aufsteigende Adresse)
+    esp_partition_iterator_t it = esp_partition_find(ESP_PARTITION_TYPE_ANY, ESP_PARTITION_SUBTYPE_ANY, nullptr);
+    for(; it != nullptr; it = esp_partition_next(it)) {
+        const esp_partition_t* p = esp_partition_get(it);
+        JsonObject o = flash.add<JsonObject>();
+        o["n"] = p->label;
+        o["off"] = p->address;
+        o["size"] = p->size;
+        if(p->type == ESP_PARTITION_TYPE_APP) {
+            o["k"] = "app";
+            const bool run = p == running;
+            o["used"] = run ? runningAppSize : otherAppLen;
+            if(run) o["run"] = true;
+        } else if(p->subtype == ESP_PARTITION_SUBTYPE_DATA_NVS) {
+            o["k"] = "nvs";
+            nvs_stats_t st = {};
+            const bool ok = nvs_get_stats(p->label, &st) == ESP_OK;
+            o["used"] = ok ? st.used_entries : 0;
+            o["cap"] = ok ? st.total_entries : 0; // eine Seite hält NVS immer frei (zum Umkopieren)
+            o["unit"] = "e";
+        } else if(p->subtype == ESP_PARTITION_SUBTYPE_DATA_OTA) {
+            o["k"] = "otadata";
+            o["used"] = otadataUsed(p);
+        } else if(p->subtype == ESP_PARTITION_SUBTYPE_DATA_COREDUMP) {
+            o["k"] = "coredump";
+            size_t addr = 0, len = 0;
+            o["used"] = esp_core_dump_image_get(&addr, &len) == ESP_OK ? len : 0; // nach dem Auswerten gelöscht
+        } else if(p->subtype == ESP_PARTITION_SUBTYPE_DATA_SPIFFS || p->subtype == ESP_PARTITION_SUBTYPE_DATA_LITTLEFS) {
+            o["k"] = "fs";
+            o["used"] = fs ? LittleFS.usedBytes() : 0;
+        } else if(strcmp(p->label, "audio") == 0) {
+            o["k"] = "audio";
+            o["used"] = speechPackBytes();
+        } else {
+            o["k"] = "data";
+            o["used"] = 0;
+        }
+    }
+    esp_partition_iterator_release(it);
+}
+
 String getSystemInfoJson(IPAddress requesterIp) {
     // Ändert sich zur Laufzeit nicht: einmal ermitteln (getSketchSize liest sonst den Flash)
     static bool staticReady = false;
@@ -242,6 +374,7 @@ String getSystemInfoJson(IPAddress requesterIp) {
     if(lastCrashText()[0] != '\0')
         doc["lastCrash"] = lastCrashText();
     fillClockSyncJson(doc["clock"].to<JsonObject>()); // Systemzeit und Uhr-Abgleiche
+    fillMemoryJson(doc["mem"].to<JsonObject>(), sketchSize); // RAM-Arten und Flash-Partitionen
 
     String out;
     serializeJson(doc, out);

@@ -75,6 +75,13 @@ bool speechPackValid() {
     return v;
 }
 
+uint32_t speechPackBytes() {
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    const uint32_t n = s_valid ? s_header.total : 0;
+    xSemaphoreGive(s_mutex);
+    return speechUploadRunning() ? 0 : n;
+}
+
 String speechStatusJson() {
     JsonDocument doc;
     doc["total"] = s_part ? s_part->size : 0;

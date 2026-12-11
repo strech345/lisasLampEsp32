@@ -19,6 +19,9 @@ bool speechUploadRunning();
 // true, wenn ein gültiges Paket vorliegt
 bool speechPackValid();
 
+// Belegte Bytes des gültigen Pakets in der Partition (0 = kein gültiges Paket oder Hochladen läuft); für den Systemmonitor
+uint32_t speechPackBytes();
+
 // Anzahl der Varianten einer Kennung im Paket (0 = keine oder kein gültiges Paket)
 uint16_t speechVariantCount(const char* id);
 

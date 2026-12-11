@@ -1,6 +1,6 @@
 #ifndef SYSTEM_INFO_H
 #define SYSTEM_INFO_H
-// Live-Systemdaten (Uptime, CPU-Last, Heap, Dateisystem, Flash, WLAN-Signal, Hotspot-Geräte, Temperatur, Reset-Grund,
+// Live-Systemdaten (Uptime, CPU-Last, Heap, Dateisystem, Flash, Speicherbelegung je RAM-Art und Flash-Partition, WLAN-Signal, Hotspot-Geräte, Temperatur, Reset-Grund,
 // Systemzeit und Uhr-Abgleiche als Objekt "clock", siehe clock_sync.h)
 // als JSON für den Endpunkt /get_system_info.
 
@@ -11,6 +11,8 @@
 // Der CPU-Wert ist der Mittelwert seit dem vorigen Aufruf (erster Aufruf: seit Start), -1 wenn nicht messbar.
 // "fresh" = false, wenn die Treiberwerte veraltet sind (erste Abfrage nach einer Pause).
 // "rtcSrc" (xtal|rc), "rtcNomHz", "rtcHz": Quelle, Nenn- und gemessene Frequenz des RTC-Takts.
+// "mem": RAM-Arten (IRAM-Code, statische Variablen, RTC-RAM) und jede Flash-Partition inkl. Bootloader und
+// Partitionstabelle mit Größe und Belegung (doc/architektur.md → /get_system_info).
 // "apClients" listet die Geräte am Hotspot (IP, RSSI, "you" = IP gleich requesterIp; keine MAC-Adressen).
 // requesterIp: IP des Anfragenden (zum Markieren des eigenen Geräts); 0.0.0.0 wenn unbekannt.
 String getSystemInfoJson(IPAddress requesterIp);

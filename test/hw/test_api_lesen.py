@@ -56,6 +56,23 @@ class ApiLesenTest(HotspotTest):
         self.assertEqual(len(me), 1, i["apClients"])
         self.assertEqual(me[0]["ip"], self.rig.client.status() and me[0]["ip"])  # IP vorhanden
         self.assertTrue(me[0]["ip"].startswith("4.3.2."))
+        # Speicher: RAM-Arten und Flash lückenlos von 0 bis zum Chip-Ende (Bootloader, Tabelle, Partitionen)
+        ram, flash = i["mem"]["ram"], i["mem"]["flash"]
+        self.assertGreater(ram["iram"], 0)
+        self.assertGreater(ram["static"], 0)
+        self.assertTrue(0 < ram["rtcUsed"] <= ram["rtcTotal"])
+        self.assertEqual([p["k"] for p in flash[:2]], ["boot", "ptable"])
+        end = 0
+        for p in flash:
+            self.assertEqual(p["off"], end, p)  # keine Lücke, keine Überlappung
+            end = p["off"] + p["size"]
+            self.assertLessEqual(p["used"], p.get("cap", p["size"]), p)
+        self.assertEqual(end, i["flashSize"])
+        run = [p for p in flash if p.get("run")]
+        self.assertEqual(len(run), 1)
+        self.assertEqual(run[0]["used"], i["sketchSize"])
+        self.assertGreater(flash[0]["used"], 0)  # Bootloader gefunden
+        print("\n  " + "\n  ".join(f'{p["n"]:10} {p["used"]:>8} / {p.get("cap", p["size"])}' for p in flash), ram)
 
     def test_ereignisprotokoll(self):
         # Format: {"next", "lastSeq", "entries": [{"seq", "ago" (Minuten vor jetzt oder null), "ev" (Typ), "gap"?}]}
