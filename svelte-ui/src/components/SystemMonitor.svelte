@@ -2,7 +2,8 @@
      misst nur, solange abgefragt wird; eine veraltete erste Antwort mit fresh=false wird verworfen), zeichnet CPU-Last, RAM und WLAN-Signal zum Router als SVG-Liniendiagramm
      und zeigt darunter die Kennzahlen der letzten Abfrage in Gruppen: Uhr (Systemzeit zum Abfragezeitpunkt, Bezug der
      Uhrzeit mit geschätzter Abweichung, letzte und nächste NTP-/RDS-Abgleiche),
-     WLAN, Speicher, System. Der Verlauf liegt im systemInfoStore. -->
+     WLAN, RAM (gesamt, Heap mit Höchststand, IRAM-Code, feste Variablen, RTC-RAM), Flash (Chip gesamt und jede
+     Partition inkl. Bootloader und Partitionstabelle; je Zeile Zahl und Balken), System. Der Verlauf liegt im systemInfoStore. -->
 <script>
   import { onMount, onDestroy } from "svelte";
   import { getJson } from "../lib/api.js";
@@ -153,9 +154,80 @@
   $: paths = series.map((s) => pathFor(hist, s.key, span + tFirst));
   $: last = hist.length ? hist[hist.length - 1] : null;
 
-  // Zahlenformat: ein Punkt für Dezimalstellen, KB/MB gerundet
-  const kb = (b) => Math.round(b / 1024);
-  const mb = (b) => (b / 1048576).toFixed(b % 1048576 ? 1 : 0);
+  // --- Speicher-Gruppen ---
+  // Prozent (0..100) aus belegt/gesamt; 0 ohne Gesamtgröße
+  const share = (used, total) => (total > 0 ? Math.min(100, Math.max(0, (100 * used) / total)) : 0);
+
+  // Bytes lesbar: unter 1 KB in Byte, unter 10 KB mit einer Nachkommastelle, sonst ganze KB
+  function fmtBytes(b) {
+    const loc = localeFor($lang);
+    if (b < 1024) return `${b} B`;
+    if (b < 10240) return (b / 1024).toLocaleString(loc, { maximumFractionDigits: 1 }) + " KB";
+    return Math.round(b / 1024).toLocaleString(loc) + " KB";
+  }
+  // "belegt / gesamt (p %)"
+  const usedText = (used, total) => `${fmtBytes(used)} / ${fmtBytes(total)} (${Math.round(share(used, total))} %)`;
+
+  // Farbe des Balkens nach Füllstand: ab 85 % Warnung, ab 95 % kritisch
+  const barLevel = (pct) => (pct >= 95 ? "sm-crit" : pct >= 85 ? "sm-warn" : "");
+
+  // RAM-Zeilen: gesamt (Code + feste Variablen + Heap), darunter eingerückt dessen Teile Heap (mit Höchststand),
+  // IRAM-Code und feste Variablen; dann das RTC-RAM (eigener Speicher, nicht in „gesamt“).
+  // Ältere Firmware ohne "mem": nur der Heap.
+  function ramRows(i, _t) {
+    const heapUsed = i.heapTotal - i.heapFree;
+    const peak = i.heapTotal - i.heapMinFree; // Höchststand seit dem Start
+    const heap = {
+      label: $t("set.sysmon.heap"),
+      text: usedText(heapUsed, i.heapTotal),
+      pct: share(heapUsed, i.heapTotal),
+      mark: share(peak, i.heapTotal),
+      note: $t("set.sysmon.heapNote", { peak: fmtBytes(peak), block: fmtBytes(i.heapMaxAlloc) }),
+    };
+    const m = i.mem && i.mem.ram;
+    if (!m) return [heap];
+    const total = m.iram + m.static + i.heapTotal; // für Programme nutzbarer RAM
+    const part = (key, v) => ({ sub: true, label: $t(key), text: $t("set.sysmon.ofRam", { v: fmtBytes(v), p: Math.round(share(v, total)) }), pct: share(v, total) });
+    return [
+      { label: $t("set.sysmon.ramTotal"), text: usedText(m.iram + m.static + heapUsed, total), pct: share(m.iram + m.static + heapUsed, total) },
+      { ...heap, sub: true },
+      part("set.sysmon.iram", m.iram),
+      part("set.sysmon.staticRam", m.static),
+      { label: $t("set.sysmon.rtcRam"), text: usedText(m.rtcUsed, m.rtcTotal), pct: share(m.rtcUsed, m.rtcTotal) },
+    ];
+  }
+
+  // Bezeichnung einer Partition nach ihrer Art (k); run = Firmware-Platz, von dem die Lampe läuft
+  function partLabel(p, _t) {
+    if (p.k === "app") return $t(p.run ? "set.sysmon.part.appRun" : "set.sysmon.part.appOther");
+    return $t("set.sysmon.part." + p.k);
+  }
+
+  // Flash-Zeilen: Chip gesamt (Summe der belegten Bytes), darunter jede Partition in Flash-Reihenfolge.
+  // NVS zählt Einträge (je 32 Byte); für die Summe werden sie in Bytes umgerechnet.
+  // Ältere Firmware ohne "mem": Dateisystem und Firmware aus den Einzelwerten.
+  function flashRows(i, _t) {
+    const parts = (i.mem && i.mem.flash) || [
+      { n: "app", k: "app", run: true, size: i.sketchSize + i.sketchFree, used: i.sketchSize },
+      { n: "spiffs", k: "fs", size: i.fsTotal, used: i.fsUsed },
+    ];
+    const bytes = (p) => (p.unit === "e" ? p.used * 32 : p.used);
+    const sum = parts.reduce((a, p) => a + bytes(p), 0);
+    const rows = [{ label: $t("set.sysmon.flashTotal"), text: usedText(sum, i.flashSize), pct: share(sum, i.flashSize) }];
+    for (const p of parts) {
+      const entries = p.unit === "e";
+      rows.push({
+        sub: true,
+        label: partLabel(p, $t),
+        name: p.n,
+        pct: entries ? share(p.used, p.cap) : share(p.used, p.size),
+        text: entries
+          ? $t("set.sysmon.entries", { u: p.used, c: p.cap, p: Math.round(share(p.used, p.cap)), size: fmtBytes(p.size) })
+          : usedText(p.used, p.size),
+      });
+    }
+    return rows;
+  }
 
   // Laufzeit als "d h min"
   function fmtUptime(ms) {
@@ -262,15 +334,30 @@
       </dd>
     </dl>
 
-    <h4 class="sm-group">{$t("set.sysmon.grpMemory")}</h4>
-    <dl class="sm-list">
-      <dt>{$t("set.sysmon.ramFree")}</dt><dd>{kb(info.heapFree)} / {kb(info.heapTotal)} KB</dd>
-      <dt>{$t("set.sysmon.ramMin")}</dt><dd>{kb(info.heapMinFree)} KB</dd>
-      <dt>{$t("set.sysmon.ramBlock")}</dt><dd>{kb(info.heapMaxAlloc)} KB</dd>
-      <dt>{$t("set.sysmon.fs")}</dt><dd>{kb(info.fsUsed)} / {kb(info.fsTotal)} KB ({info.fsTotal > 0 ? Math.round((100 * info.fsUsed) / info.fsTotal) : 0} %)</dd>
-      <dt>{$t("set.sysmon.firmware")}</dt><dd>{kb(info.sketchSize)} / {kb(info.sketchSize + info.sketchFree)} KB</dd>
-      <dt>{$t("set.sysmon.flash")}</dt><dd>{mb(info.flashSize)} MB</dd>
-    </dl>
+    <!-- Speicher: jede Zeile mit Zahl und Balken (Belegung); Markierung im Heap-Balken = Höchststand seit dem Start -->
+    <h4 class="sm-group">{$t("set.sysmon.grpRam")}</h4>
+    <div class="sm-mem">
+      {#each ramRows(info, $t) as r}
+        <div class="sm-row" class:sm-sub={r.sub}>
+          <span class="sm-lbl">{r.label}</span><span class="sm-num">{r.text}</span>
+          <div class="sm-bar" title={r.text}>
+            <i class={barLevel(r.pct)} style="width:{r.pct}%"></i>
+            {#if r.mark != null}<b style="left:{r.mark}%"></b>{/if}
+          </div>
+          {#if r.note}<small class="sm-note">{r.note}</small>{/if}
+        </div>
+      {/each}
+    </div>
+
+    <h4 class="sm-group">{$t("set.sysmon.grpFlash")}</h4>
+    <div class="sm-mem">
+      {#each flashRows(info, $t) as r}
+        <div class="sm-row" class:sm-sub={r.sub}>
+          <span class="sm-lbl">{r.label}{#if r.name}<small class="mono">{r.name}</small>{/if}</span><span class="sm-num">{r.text}</span>
+          <div class="sm-bar" title={r.text}><i class={barLevel(r.pct)} style="width:{r.pct}%"></i></div>
+        </div>
+      {/each}
+    </div>
 
     <h4 class="sm-group">{$t("set.sysmon.grpSystem")}</h4>
     <dl class="sm-list">
@@ -337,6 +424,24 @@
     color: var(--pico-muted-color); margin: 0.9rem 0 0.35rem; padding-bottom: 0.2rem;
     border-bottom: 1px solid var(--pico-muted-border-color, rgba(127, 127, 127, 0.25));
   }
+  /* Speicherzeilen: Bezeichnung links, Zahl rechts, Balken darunter über die ganze Breite */
+  .sm-mem { display: flex; flex-direction: column; gap: 0.45rem; font-size: 0.9rem; }
+  .sm-row { display: grid; grid-template-columns: 1fr auto; gap: 0.1rem 1rem; align-items: baseline; }
+  .sm-lbl { color: var(--pico-muted-color); }
+  .sm-num { text-align: right; font-variant-numeric: tabular-nums; }
+  .sm-note { grid-column: 1 / -1; color: var(--pico-muted-color); font-size: 0.78rem; }
+  /* Teile eingerückt unter „RAM gesamt“ bzw. „Flash-Chip gesamt“ */
+  .sm-sub { padding-left: 0.75rem; }
+  .sm-lbl small.mono { font-family: monospace; font-size: 0.8em; opacity: 0.8; margin-left: 0.4em; }
+  .sm-bar {
+    grid-column: 1 / -1; position: relative; height: 0.45rem; border-radius: 3px; overflow: hidden;
+    background: var(--pico-muted-border-color, rgba(127, 127, 127, 0.25));
+  }
+  .sm-bar i { display: block; height: 100%; background: var(--sm-ram); border-radius: 3px; }
+  .sm-bar i.sm-warn { background: var(--sm-cpu); }
+  .sm-bar i.sm-crit { background: var(--pico-del-color, #c62828); }
+  /* Höchststand: dünner Strich im Balken */
+  .sm-bar b { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: currentColor; opacity: 0.7; }
   .sm-ok { color: #16a34a; }
   .sm-bad { color: var(--pico-del-color, #c62828); }
   .sm-list dt { color: var(--pico-muted-color); margin: 0; }

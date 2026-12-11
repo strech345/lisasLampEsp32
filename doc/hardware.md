@@ -216,8 +216,10 @@ nicht geändert. Der Systemmonitor zeigt ihn unter **System → CPU-Takt** (`cpu
 
 ## RAM
 
-Der Systemmonitor zeigt unter **RAM** den belegten Anteil des Heaps (`heapTotal − heapFree`, ≈ 276 KB
-gesamt). Statischer RAM (globale Variablen) liegt bei ≈ 52 KB und ist schon abgezogen.
+Der Systemmonitor zeigt unter **Arbeitsspeicher → Heap** den belegten Anteil des Heaps (`heapTotal − heapFree`,
+≈ 276 KB gesamt). Statischer RAM (globale Variablen) liegt bei ≈ 52 KB und ist schon abgezogen; er steht dort
+als eigene Zeile „Feste Variablen“, ebenso der Programmcode im RAM (IRAM) und das RTC-RAM. Die Belegung jeder
+Flash-Partition zeigt die Gruppe **Flash-Speicher** (Aufteilung siehe unten).
 
 **Messung (27.11.2026, temporärer Diagnose-Build, Hotspot an, ein Gerät verbunden):**
 

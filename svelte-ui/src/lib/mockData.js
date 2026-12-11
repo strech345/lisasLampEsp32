@@ -183,6 +183,21 @@ export const mockFetch = (url, options) => {
           heapTotal: 320000, heapFree: Math.floor(r(150000, 190000)), heapMinFree: 120000, heapMaxAlloc: 110000,
           fsTotal: 1441792, fsUsed: Math.floor(r(400000, 420000)),
           sketchSize: 1100000, sketchFree: 900000, flashSize: 4194304,
+          // Speicher wie auf der Lampe (partitions.csv)
+          mem: {
+            ram: { iram: 78000, static: 41000, rtcUsed: 1400, rtcTotal: 8192 },
+            flash: [
+              { n: "bootloader", k: "boot", off: 0, size: 32768, used: 20800 },
+              { n: "partitions", k: "ptable", off: 32768, size: 4096, used: 256 },
+              { n: "nvs", k: "nvs", off: 36864, size: 20480, used: 212, cap: 504, unit: "e" },
+              { n: "otadata", k: "otadata", off: 57344, size: 8192, used: 32 },
+              { n: "app0", k: "app", off: 65536, size: 1835008, used: 1100000, run: true },
+              { n: "app1", k: "app", off: 1900544, size: 1835008, used: 1650000 },
+              { n: "audio", k: "audio", off: 3735552, size: 262144, used: 231000 },
+              { n: "spiffs", k: "fs", off: 3997696, size: 131072, used: 118000 },
+              { n: "coredump", k: "coredump", off: 4128768, size: 65536, used: 0 },
+            ],
+          },
           rssi: Math.floor(r(-70, -55)),
           apClients: [
             { ip: "192.168.4.2", rssi: Math.floor(r(-60, -50)), you: true },

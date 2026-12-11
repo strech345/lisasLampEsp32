@@ -2,6 +2,12 @@
 
 ## Dezember 2026
 
+- **Systemmonitor zeigt den Speicher mit Balken:** Jede Speicherzeile hat jetzt Zahl und Balken. Unter
+  „Arbeitsspeicher“ stehen RAM gesamt, Heap (mit Höchststand seit dem Start), Programmcode IRAM, feste Variablen und
+  RTC-RAM; unter „Flash-Speicher“ der ganze Chip und jeder Bereich einzeln — Bootloader, Partitionstabelle,
+  Einstellungen, Update-Auswahl, beide Firmware-Plätze, Ansagen, Oberfläche und Absturzbericht. Fast volle Bereiche
+  werden orange bzw. rot.
+
 - **Hotspot zu, wenn man übers Heimnetz angemeldet ist:** Bedient man die Lampe angemeldet über die Heimnetz-Adresse
   und hängt niemand am Hotspot, geht der Hotspot zu — er wird dann nicht gebraucht. Fällt das Heimnetz weg, geht er
   von selbst wieder an; ein langer Druck öffnet ihn ebenfalls (dann bleibt er offen). Neue Protokoll-Ereignisse
