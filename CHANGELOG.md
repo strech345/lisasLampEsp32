@@ -15,6 +15,37 @@
   Einstellungen, Update-Auswahl, beide Firmware-Plätze, Ansagen, Oberfläche und Absturzbericht. Fast volle Bereiche
   werden orange bzw. rot.
 
+- **Vorschau im Diagramm:** Solange man in „Zeitlicher Verlauf“ einen Punkt hält, zeigt die Lampe diese Helligkeit
+  bzw. spielt den Klang in dieser Lautstärke; beim Loslassen ist alles wieder wie vorher.
+
+- **Aufstehen-Ansagen im Diagramm, ohne „Guten Morgen“:** Die drei Aufsteh-Stufen stellt man im Wecker-Diagramm als
+  Marker 1–3 am unteren Rand ein (nur waagerecht, 0–100 % der Weckdauer, Standard 25/50/75 %); das Feld „Aufstehen
+  ansagen nach“ entfällt. Neues Häkchen **Uhrzeit nach Aufstehen-Ansage** (Standard an). Die Ansage `morgen` gibt es nicht mehr — zu Beginn des
+  Weckers sagt die Lampe nur Uhrzeit und Wochentag. Alte Pakete mit `morgen` bleiben gültig (der Eintrag wird
+  ignoriert und fällt beim nächsten Hochladen weg). Unter Töne → Ansagen stehen die drei Aufsteh-Stufen
+  untereinander. Die Dauer-Felder zeigen kein „min“ mehr dahinter, die Diagramme haben die Überschrift „Zeitlicher
+  Verlauf“ und unten eine Zeitleiste passend zur Dauer (statt „Anfang“/„Ende“).
+
+- **Helligkeit nach Kurve:** Wecker und Schlafen zeigen Helligkeit (orange) und Lautstärke (blau) in einem Diagramm
+  mit Legende (gleicher Aufbau: Anfang, Mitte an 8 Positionen, Ende; Stufe 0 = aus … 7). Standard wie bisher: Wecker 1 → voll
+  nach ≈ 2/3 der Dauer, Gute Nacht von voll bis aus. Gute Nacht wird nie heller als die eingestellte Helligkeit. Die
+  Abschnitte Wecker und Schlafen stehen jetzt direkt unter „Persönlich“.
+
+- **Neue Einstellungs-Abschnitte Wecker und Schlafen:** Weckdauer, Klang, Lautstärke-Kurve
+  und „Testen (1 min)“ stehen jetzt unter Einstellungen → **Wecker**, Gute-Nacht-Dauer, Klang, Kurve und Test unter
+  **Schlafen** — je ein eigenes Diagramm. Die Startseite zeigt nur noch Weckzeiten und Szenen. Das Animationstempo
+  ist unter **LEDs** einstellbar (vorher gar nicht). Diese Werte liegen jetzt in den Systemeinstellungen. Szenen und
+  Weckzeiten werden getrennt gespeichert (`lightConfig`, `alarmConfig` statt `fullConfig`); **beim Update werden
+  Einstellungen, Szenen und Weckzeiten einmal auf Standard gesetzt**.
+
+- **Lautstärke-Kurven für Wecker und Gute Nacht:** Einstellungen → Töne zeigt ein Diagramm mit zwei Linien (Wecker,
+  Gute Nacht). Je Linie Anfang, Mitte und Ende in 8 Stufen (0 = still); die Mitte lässt sich auch zeitlich an
+  8 Positionen verschieben. Klang und Ansagen folgen der Kurve. Bisher: Wecker ab 30 % und nach 1 min voll, Gute Nacht immer bis
+  zur Stille. Knöpfe **Wecker testen (1 min)** / **Gute Nacht testen (1 min)** spielen beides sofort verkürzt ab
+  (Knopf wird zum Stopp; danach ist die Lampe wieder wie vorher). Die bisherige Lautstärke gilt jetzt nur für die Szenen; neu **Ansagen**
+  (−12 … +12 dB gegenüber dem Klang, Standard +6 dB), weil die Stimmen neben den Klängen zu leise waren. **Die Systemeinstellungen werden
+  beim Update einmal auf Standard gesetzt** (neue Felder).
+
 - **Hotspot zu, wenn man übers Heimnetz angemeldet ist:** Bedient man die Lampe angemeldet über die Heimnetz-Adresse
   und hängt niemand am Hotspot, geht der Hotspot zu — er wird dann nicht gebraucht. Fällt das Heimnetz weg, geht er
   von selbst wieder an; ein langer Druck öffnet ihn ebenfalls (dann bleibt er offen). Neue Protokoll-Ereignisse
@@ -28,6 +59,10 @@
   Lampe die Helligkeit 1 Wert zu dunkel wieder her (Stufe 1: 20 → 19) und begann das Atmen von ganz dunkel. Auf
   Stufe 1 ging sie dadurch beim Atmen kurz aus. Jetzt pausiert der Blitz die Animation nur, und die Helligkeit kommt
   immer aus der Stufe.
+
+- **Drei Aufsteh-Stufen:** Neben `aufstehen` gibt es die Ansagen `aufstehen2` und `aufstehen3`. Stufe 1 kommt nach
+  „Aufstehen ansagen nach … min“, Stufe 3 in der letzten Weckminute, Stufe 2 genau dazwischen — jeweils mit Uhrzeit.
+  Je Stufe wählt die Lampe zufällig eine Variante; fehlt eine Stufe im Paket, kommt die niedrigere.
 
 - **Klänge probehören:** Einstellungen → Töne → **Klänge** listet alle Klänge mit „▶ 20 s“ zum Anhören auf der Lampe;
   danach läuft wieder der Klang der Szene. Der Knopf „Ordner wählen“ bei den Ansagen sieht jetzt aus wie die anderen.

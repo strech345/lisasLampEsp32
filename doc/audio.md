@@ -13,7 +13,7 @@ einschalten. Verdrahtung und Messwerte: [hardware.md](hardware.md) → „Lautsp
 | `lib/lamp_logic/src/audio_sounds.h` | Klang-Nummern (0 Aus, 1 Wellen … 5 Wind, 6 Klangschale, 7 Kalimba, 8 Windspiel; 15 nur intern: Probeton), Abtastrate 24 kHz (Klänge; Ausgabe 48 kHz) |
 | `lib/lamp_logic/src/audio_synth.h/.cpp` | Klangerzeuger in Ganzzahl-Rechnung (der ESP32-C3 hat keine FPU) |
 | `lib/lamp_logic/src/audio_upsample.h/.cpp` | Abtastrate 24 → 48 kHz verdoppeln (Halbband-Filter) für den Verstärker |
-| `lib/lamp_logic/src/audio_gain.h/.cpp` | Lautstärke-Stufen, Grenze aus Ohm/Belastbarkeit, lineare Blenden (`Fade`) |
+| `lib/lamp_logic/src/audio_gain.h/.cpp` | Lautstärke-Stufen, Grenze aus Ohm/Belastbarkeit, Lautstärke-Kurven (`curveGainQ15`), Ansage-Anhebung (`voiceGainQ15`), Blenden (`Fade`) |
 | `include/audio.h`, `src/audio.cpp` | Audio-Task, Befehls-Queue, I²S-Treiber, Zustand |
 | `src/web_commands.cpp` | Probeton (`/speaker_test`) und Klang-Probe (`/play_sound`): Start in `loop()`, nach 3 s bzw. 20 s ausblenden |
 | `src/route_handlers.cpp` | `/get_speaker`, `/speaker_test`, `/play_sound`, Ausschluss RDS ↔ Lautsprecher bei `/set_option` |
@@ -80,39 +80,59 @@ Szenen-Steuerung und setzt danach ihren Klang fort.
 
 ## Klang je Modus (Szene, Wecker, Gute Nacht)
 
-Jede Szene hat ein 4-Bit-Feld `sound` (im selben Byte wie `animationMode`, die Szene bleibt 5 Byte), dazu `FullConfig`
-die Felder `alarmSound` und `goodNightSound` (zusammen ein Byte). `audio_control.cpp` bestimmt in jedem
+Jede Szene hat ein 4-Bit-Feld `sound` (im selben Byte wie `animationMode`, die Szene bleibt 5 Byte), dazu
+`SystemSettings` die Felder `alarmSound` und `goodNightSound` (zusammen ein Byte; Einstellungen → Wecker / Schlafen). `audio_control.cpp` bestimmt in jedem
 `loop()`-Durchlauf (nach `updateLed()`) Kontext und Klang — Vorrang **Wecker > Gute Nacht > Szene**, jeweils nach dem
 Grundzustand (während eines Hinweises oder der Hotspot-Animation zählt der Zustand davor) — und schickt nur bei einer
 Änderung Befehle:
 
 | Lage | Befehl |
 |---|---|
-| Wecker beginnt | `audioPlay(alarmSound, Rest von 1 min, 30 %)` — Blende in dB von 30 % bis zur Lautstärke (mindestens 3 s) |
-| Gute Nacht beginnt | `audioPlay(goodNightSound, 2000)`, 2,2 s später `audioStop(Rest der Gute-Nacht-Dauer)` in dB bis Stille |
-| Szene | `audioPlay(Klang, 2000)` |
+| Wecker beginnt | `audioPlay(alarmSound, 2000)` — die Lautstärke selbst kommt aus `alarmCurve` (siehe unten) |
+| Gute Nacht beginnt | `audioPlay(goodNightSound, 2000)` — Lautstärke aus `goodNightCurve` |
+| Szene | `audioPlay(Klang, 2000)` — Lautstärke `volume` |
 | kein Klang mehr (Licht aus, Wecker gestoppt, Sleep, Party, Lautsprecher aus) | `audioStop(1500)` — ein kürzeres Stopp übernimmt auch ein laufendes langes Ausblenden |
 | anderer Klang / anderer Kontext | `audioStop(500)`, sobald der Task frei ist der neue |
-| Ton von außen beendet (Probeton, `audio stop`, OTA) | Wecker und Szene starten neu, Gute Nacht nicht |
+| Ton von außen beendet (Probeton, `audio stop`, OTA) | neu starten |
 | Probeton läuft | warten |
 
 Blenden über 2 s verlaufen gleichmäßig in dB (`fadeStartDb`, Tabelle −45 … 0 dB in 0,5-dB-Schritten, darunter Stille),
 kürzere linear. Log je Änderung: `Audio: Kontext <alarm|goodnight|scene|none> Klang <nr>` (bei Szenen zusätzlich
-`Audio: Szene <nr> Klang <nr>`), beim Start `Audio: <kontext> einblenden <ms> ms`, bei Gute Nacht
-`Audio: goodnight ausblenden <ms> ms`.
+`Audio: Szene <nr> Klang <nr>`), beim Start `Audio: <kontext> einblenden <ms> ms`, bei einer Änderung der
+Lautstärke um mehr als ≈ 1 dB (oder nach/von still) `Audio: level <q15>`.
 
 ## Lautstärke und Blenden
 
 Verstärkung je Probe = **Lautstärke** · **Blende** (beides Q15, 32767 = 1,0):
 
-- **Lautstärke** = Stufe (`volume` 0–7: −56 … 0 dB in 8-dB-Schritten; vorher −28 … 0 dB, die leiseste Stufe war zu laut) · Grenze aus `speaker4Ohm`/`speakerPower`
-  (`min(1, sqrt(W / P_max))`, P_max = 3,0 W an 4 Ω bzw. 1,6 W an 8 Ω). Beides feste Tabellen in `audio_gain.cpp`.
-  Der Task liest die drei Felder je Block aus `SystemSettings`; eine Änderung gleitet über **300 ms** auf den neuen Wert.
+- **Lautstärke** = Soll-Wert je Lage · Grenze aus `speaker4Ohm`/`speakerPower` (`min(1, sqrt(W / P_max))`,
+  P_max = 3,0 W an 4 Ω bzw. 1,6 W an 8 Ω, feste Tabelle in `audio_gain.cpp`). Den Soll-Wert rechnet
+  `audio_control.cpp` (`updateLevels`) in jedem `loop()`-Durchlauf nach dem Grundzustand und übergibt ihn mit
+  `audioSetLevel(klang, ansage)`; der Audio-Task gleitet bei jeder Änderung über **300 ms** auf den neuen Wert:
+  - **Szene** (auch Probeton, Klang-Probe): Stufe `volume` 0–7 = −56 … 0 dB in 8-dB-Schritten (vorher −28 … 0 dB,
+    die leiseste Stufe war zu laut).
+  - **Wecker / Gute Nacht**: Kurve `alarmCurve` bzw. `goodNightCurve` (`LevelCurve`, 2 Byte in `SystemSettings`):
+    Anfang, Mitte und Ende als Stufe 0–7 — **0 = still**, 1 … 7 = −56 … 0 dB in gleichen Abständen (≈ 9,3 dB) — und
+    die Lage der Mitte `midPos` 0–7 = 1/9 … 8/9 der Dauer (Abstand zum Rand = ein Schritt; ganz am Rand bräuchte es
+    Anfang bzw. Ende nicht). Dazwischen gleichmäßig in dB (`curveGainQ15`, mit `float`, einmal je Durchlauf;
+    „still“ wird als −90 dB gerechnet, am Ziel genau 0). Nach der Dauer gilt das Ende. Standard: Wecker 2 → 4 (Position 2 ≈ 33 %)
+    → 5, Gute Nacht 3 → 2 (Position 3 ≈ 44 %) → still.
+  - **Ansagen**: dieselbe Lautstärke mit `voiceBoost` verschoben (Stufe 0–8 = −12 … +12 dB in 3-dB-Schritten,
+    4 = gleich laut, Standard +6 dB; höchstens 1,0 vor der Grenze, `voiceGainQ15`) — die Stimmen waren neben den
+    Klängen zu leise; zu laute Aufnahmen lassen sich so auch leiser stellen.
 - **Blende**: `audioPlay` blendet über `fadeInMs` ein, `audioStop` über `fadeOutMs` aus — **mindestens 10 ms**, damit
   Start und Ende nie knacken.
 - Innerhalb eines Blocks wird linear vom Wert am Anfang zum Wert am Ende interpoliert (kein „Zippern“).
 
 Standard: 4 Ω, 1 W, Stufe 4 von 8. 4 Ω ist die strengere Grenze und damit auch an einem 8-Ω-Lautsprecher sicher.
+
+**Testlauf** (Einstellungen → Töne, unter dem Kurven-Diagramm): `POST /test_run {"mode": "alarm" | "goodnight" |
+"stop"}` startet Wecker bzw. Gute Nacht sofort mit **1 min** Dauer (`TEST_RUN_MINUTES`; Licht, Klang, Ansagen und
+Kurve wie echt, `alarmDurationMin` / `goodNightDurationMin`) oder bricht ab. Am Ende (Zeit um oder Stopp) kehrt
+die Lampe in den Zustand von vor dem Lauf zurück (`s_stateBeforeTest` in `lamp_state.cpp`, Licht an bzw. aus wie
+vorher). Ein laufender Wecker oder Gute-Nacht-Modus endet dafür (danach: Licht an); ein Knopfdruck während des
+Laufs wirkt wie beim echten. `GET /test_run` → `{"mode", "leftMs"}`; die
+Oberfläche fragt jede Sekunde nach, solange ein Lauf läuft, und zeigt den Knopf als „Stopp · m:ss“.
 
 ## Ansagen (eigene Clips, Paket in der Partition „audio“)
 
@@ -122,7 +142,7 @@ baut das Paket und lädt es komplett hoch. Die Lampe bearbeitet das Paket nie, s
 
 | Datei | Aufgabe |
 |---|---|
-| `lib/lamp_logic/src/speech_ids.h/.cpp` | feste Kennungen (`morgen`, `aufstehen`, `nacht`, `uhrzeit` mit 91 Teilen) — nur anhängen |
+| `lib/lamp_logic/src/speech_ids.h/.cpp` | feste Kennungen (`aufstehen`, `aufstehen2`, `aufstehen3`, `nacht`, `uhrzeit` mit 91 Teilen) in der Reihenfolge der Anzeige — nicht umbenennen; entfernte (z. B. `morgen`, 12.2026) bleiben in alten Paketen gültig, werden aber ignoriert |
 | `lib/lamp_logic/src/speech_pack.h/.cpp` | Format lesen und prüfen (Kopf, CRC-32, Einträge, jede Paketfolge), stückweise über eine Lese-Funktion |
 | `lib/lamp_logic/src/speech_plan.h/.cpp` | welche Bausteine bei welchem Ereignis (Wecker, Aufstehen, Gute Nacht, Uhrzeit) |
 | `src/speech_store.cpp` | Prüfen beim Start, `GET /get_speech`, `POST /upload_speech_pack`, `POST /play_speech`, Variante wählen (`speechSay`) |
@@ -131,7 +151,7 @@ baut das Paket und lädt es komplett hoch. Die Lampe bearbeitet das Paket nie, s
 | `svelte-ui/src/lib/speechPack.js` | Ogg zerlegen, Dateien zuordnen, Paket bauen (gleiches Format, Tests in `speechPack.test.js`) |
 | `svelte-ui/src/components/SpeechAnnouncements.svelte` | Liste mit ▶, Ordner wählen, Vorschau, Größe, Hochladen |
 
-**Ordner** (Groß-/Kleinschreibung egal): `<kennung>.<beliebig>.opus` oder `.ogg` je Variante (z. B. `morgen.1.opus`,
+**Ordner** (Groß-/Kleinschreibung egal): `<kennung>.<beliebig>.opus` oder `.ogg` je Variante (z. B. `aufstehen.1.opus`,
 `nacht.mama.ogg`); Uhrzeit-Stimme als Unterordner `uhrzeit.<name>/` mit allen 91 Teilen (`es_ist`, `h00`–`h23`,
 `m01`–`m59`, `wd1`–`wd7`); `ansagen.txt` wird ignoriert; MP3/M4A/WAV … werden übersprungen („mit dem Skript
 umwandeln“, P4.4), es sei denn, die umgewandelte `.opus` liegt daneben. Opus-Pakete höchstens 60 ms.
@@ -159,7 +179,8 @@ Stunde ohne Minute). 404 ohne diese Variante, 409 ohne gültiges Paket oder bei 
 **Abspielen** (`speechSay` / `audioPlayClips`): je Kennung wird **eine Variante zufällig** gewählt (`esp_random`,
 nichts gespeichert); alle Uhrzeit-Teile einer Ansage kommen aus derselben Stimme. Fehlt eine Kennung im Paket, wird
 der Baustein übersprungen (Log), der Rest läuft. Der Clip-Task dekodiert in einen Stream-Puffer; der Audio-Task mischt
-die Ansage so laut wie der Klang gerade ist (eingestellte Lautstärke · Einblenden, ohne Klang nur die Lautstärke)
+die Ansage mit der Ansage-Lautstärke (Lautstärke der Lage + `voiceBoost`) · Einblenden des Klangs (ohne Klang nur
+die Ansage-Lautstärke)
 · Faktor des Eintrags in seine Blöcke. Ein **laufender Klang spielt weiter,
 um 12 dB abgesenkt** (über 300 ms), und kommt danach zurück. Ohne Klang spielt der Audio-Task Stille als Hintergrund
 und hört mit der Ansage auf. `audioStop(ms, false)` (Szenen-Steuerung) lässt eine Ansage zu Ende sprechen,
@@ -170,9 +191,18 @@ eingeschaltetem Lautsprecher und gültigem Paket):
 
 | Ereignis | Bausteine |
 |---|---|
-| Wecker beginnt (auch beim Wecken aus dem Deep Sleep) | `morgen`, „Es ist“, Stunde, Minute (volle Stunde ohne), Wochentag |
-| Wecker läuft seit `alarmAnnounceMin` Minuten (0 = aus, 1–60; Hauptseite → Wecker → „Aufstehen ansagen nach“) | `aufstehen`, „Es ist“, Stunde, Minute |
+| Wecker beginnt (auch beim Wecken aus dem Deep Sleep) | „Es ist“, Stunde, Minute (volle Stunde ohne), Wochentag (ohne bekannte Uhrzeit: nichts) |
+| Aufsteh-Stufe 1 bei `getupPct[0]` % der Weckdauer (Standard 25) | `aufstehen`, „Es ist“, Stunde, Minute (Uhrzeit nur mit `getupSayTime`, Standard an) |
+| Aufsteh-Stufe 2 bei `getupPct[1]` % (Standard 50) | `aufstehen2`, „Es ist“, Stunde, Minute |
+| Aufsteh-Stufe 3 bei `getupPct[2]` % (Standard 75) | `aufstehen3`, „Es ist“, Stunde, Minute |
 | Gute Nacht beginnt | `nacht` |
+
+Die Stufen berechnet `speechGetupLevel()` (`speech_plan.cpp`, Host-Test `speech_getup_levels`). Je Stufe wird wie
+sonst eine Variante zufällig gewählt; hat eine Stufe 2/3 keine Clips im Paket, spricht die nächstniedrigere
+(`speechSay`). Die Zeitpunkte stellt man im Wecker-Diagramm mit den Markern 1–3 am unteren Rand ein (0–100 % in
+5-%-Schritten, aufsteigend). Gerechnet wird über die Weckdauer minus 5 s (`SPEECH_GETUP_END_MS`), damit auch 100 %
+noch vor dem Ende kommt. Liegen zwei Stufen gleich, kommt nur die höhere. Beispiel Wecker 30 min mit 25/50/75 %:
+Stufe 1 nach ≈ 7,5 min, Stufe 2 nach ≈ 15 min, Stufe 3 nach ≈ 22,5 min.
 
 Ist die Uhrzeit unbekannt, fallen die Uhrzeit-Teile weg. Probeton, Hochladen oder eine laufende Ansage: Die Ansage
 wartet. Endet der Wecker vorher, entfällt sie.
@@ -264,7 +294,7 @@ Verdrahtung. Ausschalten geht immer am Schalter.
 ## Befehle und Tests
 
 - Befehlszeile (über den Test-Adapter): `audio`, `audio play 1`, `audio stop` (300 ms ausblenden),
-  `audio say morgen uhrzeit` (Bausteine aus dem Paket, `uhrzeit` = jetzige Uhrzeit) — siehe
+  `audio say nacht uhrzeit` (Bausteine aus dem Paket, `uhrzeit` = jetzige Uhrzeit) — siehe
   [testrig.md](testrig.md#befehlszeile-der-lampe-über-rx).
 - Hardware-Test `test_ton`: Felder von `/get_speaker`, Probeton im Log (Start, Ende nach ≤ 5 s), Ausschluss RDS ↔
   Lautsprecher in beide Richtungen (409), Klang je Szene unter Last (Wellen + 12 s Dauerabfragen über den Hotspot →

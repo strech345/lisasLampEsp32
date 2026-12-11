@@ -10,6 +10,7 @@
 #include <freertos/semphr.h>
 #include "alarm.h"
 #include "audio.h"
+#include "audio_control.h" // audioControlPreviewLevel
 #include "audio_sounds.h"
 #include "speech_store.h"
 #include "clock_sync.h"
@@ -26,7 +27,8 @@
 #include "wifi_controller.h"
 
 // Zeiger auf den globalen Zustand aus main.cpp
-static FullConfig* s_appConfig = nullptr;
+static LightConfig* s_light = nullptr;   // Szenen, aktive Szene, Helligkeit
+static AlarmConfig* s_alarms = nullptr;  // Weckzeiten
 static SystemSettings* s_systemSettings = nullptr;
 
 // --- Teil-Updates als JSON (Config und Systemeinstellungen) ---
@@ -63,6 +65,10 @@ struct PendingCommands {
     uint8_t soundPreview = 0; // Klang zum Probehören (SOUND_OFF = Probe beenden)
     bool hasSpeech = false;
     SpeechRequest speech = {};
+    bool hasTestRun = false;
+    uint8_t testRun = 0; // TestRun (lamp_state.h)
+    bool hasPreview = false;
+    CurvePreview preview = {CURVE_PREVIEW_STOP, 0, 0};
     bool hasClientTime = false;
     ClientTime clientTime = {0, 0};
     bool restart = false;
@@ -85,14 +91,62 @@ static uint8_t s_testSound = SOUND_CHIME;      // was gerade probe-spielt (Probe
 static const unsigned long SPEAKER_TEST_MS = 3000;  // Dauer des Probetons
 static const unsigned long SOUND_PREVIEW_MS = 20000; // Klang probehören (/play_sound): 20 s
 static const uint16_t SPEAKER_TEST_FADE_MS = 300;   // Ausklingen am Ende
+// Vorschau aus dem Diagramm: endet beim Loslassen (STOP) oder spätestens so lange nach der letzten Änderung
+static const unsigned long CURVE_PREVIEW_TIMEOUT_MS = 30000;
+static unsigned long s_previewUntil = 0; // 0 = keine Vorschau
+static bool s_previewVolume = false;     // Vorschau spielt gerade einen Klang
+
+// Beendet die Vorschau: Helligkeit des Zustands zurück, Lautstärke-Vorrang weg, Vorschau-Klang ausblenden
+static void endCurvePreview() {
+    endBrightnessPreview();
+    audioControlPreviewLevel(-1);
+    if(s_previewVolume && s_speakerTestStopAt != 0)
+        s_speakerTestStopAt = millis(); // unten bei den verzögerten Aktionen ausblenden
+    s_previewVolume = false;
+    s_previewUntil = 0;
+}
+
+// Vorschau starten oder ändern: Helligkeit sofort zeigen bzw. Klang mit der Lautstärke der Stufe spielen
+static void applyCurvePreview(const CurvePreview& p) {
+    if(p.kind == CURVE_PREVIEW_STOP) {
+        endCurvePreview();
+        return;
+    }
+    s_previewUntil = millis() + CURVE_PREVIEW_TIMEOUT_MS;
+    if(s_previewUntil == 0)
+        s_previewUntil = 1;
+    if(p.kind == CURVE_PREVIEW_LIGHT) {
+        if(s_previewVolume) { // von Lautstärke zu Helligkeit gewechselt: Klang aus
+            audioControlPreviewLevel(-1);
+            if(s_speakerTestStopAt != 0)
+                s_speakerTestStopAt = millis();
+            s_previewVolume = false;
+        }
+        previewBrightness(p.level);
+        return;
+    }
+    endBrightnessPreview();
+    audioControlPreviewLevel(p.level);
+    const uint8_t sound = p.sound != SOUND_OFF && p.sound < SOUND_COUNT ? p.sound : SOUND_CHIME;
+    if(s_systemSettings->rdsClockEnabled)
+        return;
+    if(!(s_previewVolume && s_speakerTestStopAt != 0 && s_testSound == sound)) {
+        if(!audioPlay(sound, 200)) // kurz einblenden; ein laufender Klang wird gewechselt
+            return;
+        s_testSound = sound;
+        s_previewVolume = true;
+    }
+    s_speakerTestStopAt = s_previewUntil; // Szenen-Steuerung wartet so lange
+}
 
 bool isSpeakerTestRunning() {
     return s_speakerTestStopAt != 0;
 }
 
 // Merkt sich die Zeiger auf den globalen Zustand (einmal in setup() aufrufen)
-void initWebCommands(FullConfig* appConfig, SystemSettings* systemSettings) {
-    s_appConfig = appConfig;
+void initWebCommands(LightConfig* light, AlarmConfig* alarms, SystemSettings* systemSettings) {
+    s_light = light;
+    s_alarms = alarms;
     s_systemSettings = systemSettings;
     s_jsonQueue = xQueueCreate(JSON_QUEUE_LEN, sizeof(JsonCommand));
 }
@@ -111,23 +165,31 @@ bool queueJsonCommand(StateChangeType type, const String& body) {
     return true;
 }
 
-// Wendet ein Config-Teil-Update auf den aktuellen Stand an; Helligkeit bleibt (Drehknopf ist Master)
+// Wendet ein Teil-Update (/set_config) auf Licht und Weckzeiten an; Helligkeit bleibt (Drehknopf ist Master).
+// Gespeichert wird nur, was sich geändert hat: Licht verzögert (wie beim Drehknopf), Weckzeiten sofort.
 static void applyConfigJson(const char* body) {
-    FullConfig tmp = *s_appConfig;
+    LightConfig light = *s_light;
+    AlarmConfig alarms = *s_alarms;
     String error;
-    if(!parseConfigJson(String(body), tmp, &error)) {
+    if(!parseConfigJson(String(body), light, alarms, &error)) {
         // Der Handler hat gegen den Schnappschuss geprüft; inzwischen kann sich der Stand geändert haben
         logEventf(Ev::CONFIG_REJECTED, "Config update rejected");
         serialPrintf("Config-Auftrag verworfen: %s", error.c_str());
         return;
     }
-    tmp.brightnessMode = s_appConfig->brightnessMode;
-    *s_appConfig = tmp;
-    checkAndApplyColorMode(*s_appConfig);
-    setAlarms(s_appConfig->alarms);
-    saveFullConfig(*s_appConfig, true);
+    light.brightnessMode = s_light->brightnessMode;
+    if(memcmp(&light, s_light, sizeof(LightConfig)) != 0) {
+        *s_light = light;
+        checkAndApplyColorMode(*s_light);
+        saveLightConfig(*s_light, true);
+    }
+    if(memcmp(&alarms, s_alarms, sizeof(AlarmConfig)) != 0) {
+        *s_alarms = alarms;
+        setAlarms(s_alarms->alarms);
+        saveAlarmConfig(*s_alarms);
+    }
     logEventf(Ev::CONFIG_UPDATED_WEB, "Config updated via WiFi");
-    serialPrint("Full configuration updated via WiFi.");
+    serialPrint("Configuration updated via WiFi.");
 }
 
 // Wendet ein Teil-Update der Systemeinstellungen an. Übernommen werden nur Netzwerk-, Warn-/Sleep-, Zeit-
@@ -190,6 +252,23 @@ static void applySystemJson(const char* body) {
     cur.speaker4Ohm = neu.speaker4Ohm;
     cur.speakerPower = neu.speakerPower;
     cur.volume = neu.volume;
+    cur.voiceBoost = neu.voiceBoost;
+    cur.alarmCurve = neu.alarmCurve;
+    cur.goodNightCurve = neu.goodNightCurve;
+    cur.alarmLightCurve = neu.alarmLightCurve;
+    cur.goodNightLightCurve = neu.goodNightLightCurve;
+    // Animationstempo (LEDs): sofort anwenden, wenn geändert
+    if(cur.animationSpeed != neu.animationSpeed) {
+        cur.animationSpeed = neu.animationSpeed;
+        setAnimationSpeed(cur.animationSpeed);
+    }
+    // Wecker und Schlafen
+    cur.alarmDuration = neu.alarmDuration;
+    cur.goodNightDuration = neu.goodNightDuration;
+    memcpy(cur.getupPct, neu.getupPct, sizeof(cur.getupPct));
+    cur.getupSayTime = neu.getupSayTime;
+    cur.alarmSound = neu.alarmSound;
+    cur.goodNightSound = neu.goodNightSound;
     s_settingsDirty = true; // gespeichert wird einmal am Ende von processWebCommands()
     // Kein grünes Aufblitzen: die Oberfläche speichert bei jeder Feldänderung
     if(apChanged || staChanged) {
@@ -271,6 +350,14 @@ void queueWebCommand(StateChangeType type, void* data) {
         s_pending.soundPreview = *static_cast<uint8_t*>(data);
         s_pending.hasSoundPreview = true;
         break;
+    case STATE_CHANGE_TEST_RUN:
+        s_pending.testRun = *static_cast<uint8_t*>(data);
+        s_pending.hasTestRun = true;
+        break;
+    case STATE_CHANGE_CURVE_PREVIEW: // nur der letzte Stand zählt (beim Ziehen kommen mehrere schnell hintereinander)
+        s_pending.preview = *static_cast<CurvePreview*>(data);
+        s_pending.hasPreview = true;
+        break;
     case STATE_CHANGE_SET_TIME:
         s_pending.clientTime = *static_cast<ClientTime*>(data);
         s_pending.hasClientTime = true;
@@ -307,7 +394,7 @@ void processWebCommands() {
     xSemaphoreTake(s_pendingMutex, portMAX_DELAY);
     bool any = s_pending.hasWarnings || s_pending.hasDeepSleep ||
                s_pending.hasTsf || s_pending.hasRds || s_pending.hasRtc || s_pending.hasLedCount || s_pending.hasStatusLed ||
-               s_pending.hasSerialLog || s_pending.hasEventLog || s_pending.hasLogUsb || s_pending.hasSpeaker || s_pending.ntpResync || s_pending.rdsSync || s_pending.speakerTest || s_pending.hasSoundPreview || s_pending.hasSpeech || s_pending.hasClientTime ||
+               s_pending.hasSerialLog || s_pending.hasEventLog || s_pending.hasLogUsb || s_pending.hasSpeaker || s_pending.ntpResync || s_pending.rdsSync || s_pending.speakerTest || s_pending.hasSoundPreview || s_pending.hasSpeech || s_pending.hasTestRun || s_pending.hasPreview || s_pending.hasClientTime ||
                s_pending.restart || s_pending.factoryReset;
     if(any) {
         cmd = s_pending;
@@ -388,6 +475,16 @@ void processWebCommands() {
             requestRdsSync(); // protokolliert selbst („RDS: sync requested“)
         // Probeton: Sanfter Ton für 3 s, danach ausklingen (unten bei den verzögerten Aktionen). Bei RDS an
         // gehören G5–G7 dem RDS-Modul; audioPlay() lehnt dann ab.
+        // Vorschau beim Ziehen im Diagramm (Helligkeit / Lautstärke)
+        if(cmd.hasPreview)
+            applyCurvePreview(cmd.preview);
+        // Testlauf Wecker / Gute Nacht (1 min) starten oder beenden
+        if(cmd.hasTestRun) {
+            if(cmd.testRun == TEST_RUN_NONE)
+                stopTestRun();
+            else
+                startTestRun((TestRun)cmd.testRun);
+        }
         if(cmd.hasSpeech) {
             String err;
             if(!speechPlay(cmd.speech.id, cmd.speech.n, err))
@@ -446,6 +543,8 @@ void processWebCommands() {
             restartStaSync();     // neuer Abgleich mit den neuen Daten; Hotspot unberührt
         s_restartAp = s_restartSta = false;
     }
+    if(s_previewUntil != 0 && (long)(millis() - s_previewUntil) >= 0)
+        endCurvePreview(); // Vorschau ohne Loslassen (Verbindung weg): spätestens jetzt beenden
     if(s_speakerTestStopAt != 0 && (long)(millis() - s_speakerTestStopAt) >= 0) {
         s_speakerTestStopAt = 0;
         if(audioCurrentSound() == s_testSound)
@@ -453,7 +552,8 @@ void processWebCommands() {
     }
     if(s_restartAt != 0 && (long)(millis() - s_restartAt) >= 0) {
         if(s_factoryResetOnRestart) {
-            resetFullConfig(); // direkt vor dem Restart, ausstehendes Speichern darf nichts überschreiben
+            resetLightConfig(); // direkt vor dem Restart, ausstehendes Speichern darf nichts überschreiben
+            resetAlarmConfig();
             resetSystemSettings();
         } else {
             flushPendingSave(); // ausstehende Config sofort schreiben

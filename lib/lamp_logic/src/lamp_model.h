@@ -1,9 +1,9 @@
 #ifndef LAMP_MODEL_H
 #define LAMP_MODEL_H
-// Gemeinsame Datenstrukturen ohne Arduino-Abhängigkeit: Lampen-Konfiguration (Szenen, Wecker) und
-// TSF-Bezugspunkte.
+// Gemeinsame Datenstrukturen ohne Arduino-Abhängigkeit: Licht (Szenen), Weckzeiten und TSF-Bezugspunkte.
 // Werden von der Firmware (über types.h) und von den Host-Tests (test/native) genutzt.
-// Achtung: FullConfig (mit Alarm) liegt binär im NVS — Größe/Reihenfolge nicht ändern (Reset beim Update).
+// Achtung: LightConfig und AlarmConfig liegen binär im NVS (Schlüssel "lightConfig" bzw. "alarmConfig") — ändert
+// sich die Größe, setzt store.cpp sie beim Update auf Standard zurück.
 
 #include <stdint.h>
 
@@ -42,20 +42,31 @@ struct LightSet {
 
 #define MAX_LIGHT_SETS 6
 
-// Vollständige Lampen-Konfiguration (wird im Flash gespeichert)
-struct FullConfig {
+// Verlauf über die Dauer von Wecker bzw. Gute Nacht (in den Systemeinstellungen, 2 Byte): Anfang, Mitte und Ende als
+// Stufe 0–7; die Mitte liegt an Position midPos 0–7 = 1/9 … 8/9 der Dauer (≈ 11 … 89 %, nie ganz am Rand).
+// Genutzt für die Lautstärke (0 = still, 1 = −56 dB … 7 = 0 dB, dazwischen gleichmäßig in dB; audio_gain.h:
+// curveGainQ15, für Klang und Ansagen) und die Helligkeit (Stufe der LEDs, dazwischen linear; level_curve.h).
+#define CURVE_MID_POSITIONS 8
+struct LevelCurve {
+    uint16_t start  : 3;
+    uint16_t mid    : 3;
+    uint16_t end    : 3;
+    uint16_t midPos : 3;
+};
+
+// Licht: Szenen, aktive Szene und Helligkeit (Startseite → Szenen, Drehknopf; NVS "lightConfig").
+// Animationstempo sowie Dauer, Klang und Ansage von Wecker und Gute Nacht liegen in den Systemeinstellungen
+// (types.h; Einstellungen → LEDs bzw. Wecker / Schlafen).
+struct LightConfig {
     LightSet sets[MAX_LIGHT_SETS];
-    uint8_t setCount;  // Anzahl angelegter Sets (1–MAX_LIGHT_SETS)
-    uint8_t activeSet; // Index des aktiven Sets (0 … setCount-1)
-    uint8_t brightnessMode;
+    uint8_t setCount;       // Anzahl angelegter Szenen (1–MAX_LIGHT_SETS)
+    uint8_t activeSet;      // Index der aktiven Szene (0 … setCount-1)
+    uint8_t brightnessMode; // Helligkeit 0–7 (0 = aus), vom Drehknopf
+};
+
+// Weckzeiten (Startseite → Wecker; NVS "alarmConfig")
+struct AlarmConfig {
     Alarm alarms[MAX_ALARMS];
-    uint16_t goodNightDuration; // Dauer Gute-Nacht-Modus in Minuten
-    uint16_t alarmDuration;     // Dauer Weckalarm in Minuten
-    uint16_t animationSpeed;
-    // Klang je Modus (audio_sounds.h, SOUND_OFF = keiner); Lautstärke ist die eine aus den Systemeinstellungen
-    uint8_t alarmSound     : 4; // Wecker: blendet über 70 % der Weckdauer ein
-    uint8_t goodNightSound : 4; // Gute Nacht: blendet über die Gute-Nacht-Dauer aus
-    uint8_t alarmAnnounceMin;   // Wecker: „Aufstehen“ + Uhrzeit ansagen nach so vielen Minuten (0 = aus, 1–60)
 };
 
 #define MAX_TSF_ENTRIES 24 // so viele Router merkt sich der TSF-Fallback (je Router ein Eintrag)

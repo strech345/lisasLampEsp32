@@ -1,23 +1,28 @@
 #ifndef STORE_H
 #define STORE_H
-// Persistenzschicht: liest und schreibt FullConfig, SystemSettings, TSF-Daten und den letzten bekannten Zeitstempel
+// Persistenzschicht: liest und schreibt Licht (LightConfig), Weckzeiten (AlarmConfig), SystemSettings, TSF-Daten
+// und den letzten bekannten Zeitstempel
 // in den Flash-Speicher des ESP32 über die Preferences-Bibliothek (NVS).
 
-#include "types.h" // For FullConfig definition
+#include "types.h" // LightConfig, AlarmConfig, SystemSettings
 
-// Speichert FullConfig in NVS; debounce=true verzögert den Schreibvorgang
-bool saveFullConfig(const FullConfig& config, bool debounce = false);
+// Speichert das Licht (NVS "lightConfig"); debounce=true verzögert den Schreibvorgang um 5 s (Drehknopf)
+bool saveLightConfig(const LightConfig& config, bool debounce = false);
+// Speichert die Weckzeiten (NVS "alarmConfig") sofort
+bool saveAlarmConfig(const AlarmConfig& config);
 // Führt den verzögerten Schreibvorgang aus (aus der Hauptschleife aufrufen)
 void checkToSave();
-// Schreibt eine ausstehende (debounced) FullConfig sofort; no-op wenn nichts aussteht.
+// Schreibt ein ausstehendes (debounced) Licht sofort; no-op wenn nichts aussteht.
 // Vor Deep Sleep und vor ESP.restart() aufrufen.
 void flushPendingSave();
 
-// Liefert FullConfig mit Standardwerten
-FullConfig getDefaultFullConfig();
+// Standardwerte
+LightConfig getDefaultLightConfig();
+AlarmConfig getDefaultAlarmConfig();
 
-// Setzt FullConfig in NVS auf Standardwerte zurück
-bool resetFullConfig();
+// Setzen den Eintrag in NVS auf Standardwerte zurück
+bool resetLightConfig();
+bool resetAlarmConfig();
 
 // Speichert SystemSettings sofort in NVS
 bool saveSystemSettings(const SystemSettings& settings);
@@ -29,7 +34,8 @@ SystemSettings getDefaultSystemSettings();
 bool resetSystemSettings();
 
 // Laden mit Fallback: fehlt der Eintrag oder passt die Größe nicht, werden Standardwerte gespeichert
-void loadFullConfigOrDefault(FullConfig& config);
+void loadLightConfigOrDefault(LightConfig& config);
+void loadAlarmConfigOrDefault(AlarmConfig& config);
 void loadSystemSettingsOrDefault(SystemSettings& settings);
 
 // Speichert letzten bekannten Unix-Timestamp für Wiederherstellung nach Neustart

@@ -215,7 +215,7 @@ static void runLine(char* line) {
             setBrightnessManual(level);
             reply("led", String(level)); // Schnappschuss wäre erst nach dem nächsten loop()-Durchlauf aktuell
         } else {
-            reply("led", String(readConfigSnapshot().brightnessMode));
+            reply("led", String(readLightSnapshot().brightnessMode));
         }
     } else if(strcmp(cmd, "audio") == 0) {
         // Lautsprecher: "audio" = Zustand, "audio play <nr>" = Klang starten (audio_sounds.h), "audio stop" = Ruhe,

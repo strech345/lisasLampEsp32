@@ -38,7 +38,9 @@ class WeckerTest(HotspotTest):
         seq = self.rig.mark(f"Wecker {when:%H:%M}")
         self.rig.sse_open("/events")
         self.rig.wait(r"^sse hello", after=seq, timeout=5, src=["evt"])
-        self.post_ok("/set_config", {"alarms": alarms, **({"alarmSound": SOUND_HANDPAN} if speaker else {})})
+        self.post_ok("/set_config", {"alarms": alarms})
+        if speaker:
+            self.post_ok("/set_system_config", {"alarmSound": SOUND_HANDPAN})
         self.wait_json("/get_config", lambda c: c["alarms"][slot]["minute"] == when.minute, what="Wecker gestellt")
 
         # Auslösen: Log und Push-Nachricht mit Zustand "Wecker"

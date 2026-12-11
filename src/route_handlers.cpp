@@ -22,7 +22,9 @@
 #include "captive_portal.h" // requestFromHotspot
 #include "auth.h"
 #include "speech_store.h" // speechStatusJson, speechPackValid
+#include "speech_ids.h"   // speechIdParts
 #include "audio_sounds.h" // SOUND_OFF, SOUND_COUNT
+#include "lamp_state.h"   // TestRun
 #include "audio.h" // isAudioBusy, audioCurrentSound, audioUnderruns (threadsicher: nur volatile lesen)
 #include <vector>
 #include <Arduino.h>
@@ -188,7 +190,7 @@ static void handleAppJS(AsyncWebServerRequest* request, const String&) {
 static void handleGetConfig(AsyncWebServerRequest* request, const String&) {
 
     serialPrintf("handleGetConfig: %s", request->url().c_str());
-    String jsonResponse = createConfigJson(readConfigSnapshot());
+    String jsonResponse = createConfigJson(readLightSnapshot(), readAlarmSnapshot());
     request->send(200, "application/json", jsonResponse);
 }
 
@@ -207,9 +209,10 @@ static void handleSetConfig(AsyncWebServerRequest* request, const String& body) 
         return;
     }
 
-    FullConfig newConfig = readConfigSnapshot();
+    LightConfig light = readLightSnapshot();
+    AlarmConfig alarms = readAlarmSnapshot();
     String error;
-    if(!parseConfigJson(body, newConfig, &error)) {
+    if(!parseConfigJson(body, light, alarms, &error)) {
         sendError(request, 400, error.c_str());
         serialPrintf("Failed to parse /set_config JSON: %s", error.c_str());
         return;
@@ -364,13 +367,83 @@ static void handleGetSpeaker(AsyncWebServerRequest* request, const String&) {
     request->send(200, "application/json", out);
 }
 
+// Name eines Testlaufs für JSON
+static const char* testRunName(uint8_t t) {
+    return t == TEST_RUN_ALARM ? "alarm" : (t == TEST_RUN_GOOD_NIGHT ? "goodnight" : "none");
+}
+
+// POST /test_run {"mode": "alarm" | "goodnight" | "stop"}: Wecker bzw. Gute Nacht 1 min lang testen (Auftrag in
+// loop()); GET /test_run → {"mode", "leftMs"} (Stand höchstens 250 ms alt)
+static void handleTestRun(AsyncWebServerRequest* request, const String& body) {
+    JsonDocument doc;
+    if(body.isEmpty() || deserializeJson(doc, body) || !doc["mode"].is<const char*>()) {
+        sendError(request, 400, "Ungültiges JSON: mode erforderlich.");
+        return;
+    }
+    const String mode = doc["mode"].as<const char*>();
+    uint8_t t;
+    if(mode == "alarm")
+        t = TEST_RUN_ALARM;
+    else if(mode == "goodnight")
+        t = TEST_RUN_GOOD_NIGHT;
+    else if(mode == "stop")
+        t = TEST_RUN_NONE;
+    else {
+        sendError(request, 400, "mode: alarm, goodnight oder stop.");
+        return;
+    }
+    g_stateCallback(STATE_CHANGE_TEST_RUN, &t);
+    request->send(200, "application/json", "{\"status\":\"ok\"}");
+}
+
+// POST /curve_preview {"kind": "light" | "volume" | "stop", "level": 0–7, "sound": Klang}: solange ein Punkt im
+// Diagramm gehalten wird, zeigt die Lampe diese Helligkeit bzw. spielt den Klang (ohne: Probeton) mit dieser
+// Lautstärke; "stop" stellt den Zustand wieder her (sonst spätestens nach 30 s). Auftrag in loop().
+static void handleCurvePreview(AsyncWebServerRequest* request, const String& body) {
+    JsonDocument doc;
+    if(body.isEmpty() || deserializeJson(doc, body) || !doc["kind"].is<const char*>()) {
+        sendError(request, 400, "Ungültiges JSON: kind erforderlich.");
+        return;
+    }
+    const String kind = doc["kind"].as<const char*>();
+    CurvePreview p = {CURVE_PREVIEW_STOP, 0, SOUND_OFF};
+    if(kind == "light")
+        p.kind = CURVE_PREVIEW_LIGHT;
+    else if(kind == "volume")
+        p.kind = CURVE_PREVIEW_VOLUME;
+    else if(kind != "stop") {
+        sendError(request, 400, "kind: light, volume oder stop.");
+        return;
+    }
+    const int level = doc["level"] | 0;
+    const int sound = doc["sound"] | 0;
+    if(level < 0 || level > 7 || sound < 0 || sound >= SOUND_COUNT) {
+        sendError(request, 400, "level 0–7, sound 0 … soundCount − 1.");
+        return;
+    }
+    p.level = level;
+    p.sound = sound;
+    g_stateCallback(STATE_CHANGE_CURVE_PREVIEW, &p);
+    request->send(200, "application/json", "{\"status\":\"ok\"}");
+}
+
+static void handleGetTestRun(AsyncWebServerRequest* request, const String&) {
+    const StatusSnapshot snap = readStatusSnapshot();
+    JsonDocument doc;
+    doc["mode"] = testRunName(snap.testRun);
+    doc["leftMs"] = snap.testRunLeftMs;
+    String out;
+    serializeJson(doc, out);
+    request->send(200, "application/json", out);
+}
+
 // GET /get_speech: Inhaltsverzeichnis des Ansage-Pakets (speech_store.cpp, liest stückweise aus dem Flash)
 static void handleGetSpeech(AsyncWebServerRequest* request, const String&) {
     request->send(200, "application/json", speechStatusJson());
 }
 
-// POST /play_speech {"id":"morgen","n":1}: diese Variante auf der Lampe anhören (Auftrag in loop()).
-// 409, wenn kein gültiges Paket da ist oder RDS an ist; 404, wenn es die Variante nicht gibt.
+// POST /play_speech {"id":"nacht","n":1}: diese Variante auf der Lampe anhören (Auftrag in loop()).
+// 409, wenn kein gültiges Paket da ist oder RDS an ist; 404, wenn es die Variante oder die Kennung nicht (mehr) gibt.
 static void handlePlaySpeech(AsyncWebServerRequest* request, const String& body) {
     JsonDocument doc;
     if(body.isEmpty() || deserializeJson(doc, body) || !doc["id"].is<const char*>() || !doc["n"].is<int>()) {
@@ -388,6 +461,10 @@ static void handlePlaySpeech(AsyncWebServerRequest* request, const String& body)
     SpeechRequest req = {};
     strlcpy(req.id, doc["id"].as<const char*>(), sizeof(req.id));
     const int n = doc["n"].as<int>();
+    if(speechIdParts(req.id) == 0) {
+        sendError(request, 404, "Diese Ansage gibt es nicht.");
+        return;
+    }
     if(n < 1 || n > 65535) {
         sendError(request, 400, "n muss ab 1 sein.");
         return;
@@ -672,6 +749,9 @@ std::vector<Route> initRouteHandlers(GenericStateUpdateCallback stateCallback) {
             {"/play_speech", HTTP_POST, handlePlaySpeech},
             {"/speaker_test", HTTP_POST, handleSpeakerTest},
             {"/play_sound", HTTP_POST, handlePlaySound},
+            {"/test_run", HTTP_POST, handleTestRun},
+            {"/test_run", HTTP_GET, handleGetTestRun},
+            {"/curve_preview", HTTP_POST, handleCurvePreview},
             {"/set_time", HTTP_POST, handleSetTime},
             {"/trigger_wifi_scan", HTTP_POST, handleTriggerWifiScan},
             {"/get_wifi_scan", HTTP_GET, handleGetWifiScan},

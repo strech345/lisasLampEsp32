@@ -19,6 +19,13 @@ void calculateMillisToNextAlarm();               // Berechnet ms bis zum nächst
 long getMillisToNextAlarm();
 
 bool isAlarmActive();
+// Testlauf (Einstellungen → Töne): Wecker sofort starten, Dauer 1 min statt der eingestellten; Ende wie ein echter
+#define TEST_RUN_MINUTES 1
+void startTestAlarm();
+bool isTestAlarm(); // true, solange der Testlauf-Wecker läuft
+// Dauer des laufenden Weckers in Minuten: im Testlauf TEST_RUN_MINUTES, sonst `configured`
+uint16_t alarmDurationMin(uint16_t configured);
 uint32_t alarmElapsedMs(); // ms seit Beginn des laufenden Weckers (0 ohne Wecker)
-byte getAlarmBrightness(uint16_t durationMinutes); // Helligkeit steigt linear über die Alarmdauer an
+// Helligkeit 0–7 des laufenden Weckers nach der Kurve alarmLightCurve über die Weckdauer (0 ohne Wecker)
+byte getAlarmBrightness(const LevelCurve& curve, uint16_t durationMinutes);
 #endif // ALARM_H

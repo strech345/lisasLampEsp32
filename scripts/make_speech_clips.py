@@ -27,8 +27,8 @@ import subprocess
 import sys
 import tempfile
 
-# Kennungen und Teile wie lib/lamp_logic/src/speech_ids.h (nur anhängen)
-KNOWN_IDS = {"morgen": 1, "aufstehen": 1, "nacht": 1, "uhrzeit": 91}
+# Kennungen und Teile wie lib/lamp_logic/src/speech_ids.h
+KNOWN_IDS = {"aufstehen": 1, "aufstehen2": 1, "aufstehen3": 1, "nacht": 1, "uhrzeit": 91}
 PARTITION_BYTES = 256 * 1024
 OTHER_AUDIO = {"mp3", "m4a", "aac", "wav", "flac", "amr", "3gp", "webm", "wma", "aiff", "aif", "mp4", "ogg"}
 # Kodierung: Stille an den Enden weg, Lautheit angleichen, 24 kHz mono, Opus 12 kbit/s, 20-ms-Pakete.

@@ -47,7 +47,8 @@ static const uint32_t LOOP_PERIOD_MS = 2;
 static const uint32_t LOOP_WDT_TIMEOUT_MS = 15000;
 
 // --- Globaler Zustand (die Module erhalten Zeiger darauf) ---
-static FullConfig appConfig;
+static LightConfig lightConfig;  // Szenen, aktive Szene, Helligkeit (NVS "lightConfig")
+static AlarmConfig alarmConfig;  // Weckzeiten (NVS "alarmConfig")
 static SystemSettings systemSettings;
 static LampState lampState = LAMP_STATE_DEFAULT;
 static WiFiTestTracker wifiTracker;
@@ -60,7 +61,7 @@ static bool applyWakeupReason() {
     case ESP_SLEEP_WAKEUP_GPIO:
         // Nutzer hat den Drehknopf gedrückt oder gedreht → Lampe mit Stufe 1 einschalten
         lampState = LAMP_STATE_DEFAULT;
-        appConfig.brightnessMode = 1;
+        lightConfig.brightnessMode = 1;
         serialPrint("Wakeup: Drehknopf");
         return false;
     case ESP_SLEEP_WAKEUP_TIMER:
@@ -88,7 +89,8 @@ void setup() {
 
     // --- Licht so früh wie möglich: Config laden, Aufwachgrund, LEDs setzen ---
     // (vor WLAN-Init — Kanal-Scan und AP-Start dauern Sekunden; Timer-Wakeup: LEDs bleiben aus)
-    loadFullConfigOrDefault(appConfig);
+    loadLightConfigOrDefault(lightConfig);
+    loadAlarmConfigOrDefault(alarmConfig);
     loadSystemSettingsOrDefault(systemSettings); // enthält die LED-Anzahl
     // Debug-Einstellungen sofort anwenden (Logs, Status-LED folgt nach ledInit())
     setSerialLogging(systemSettings.serialLogEnabled, systemSettings.logToUsb);
@@ -96,8 +98,8 @@ void setup() {
     bool timerWakeup = applyWakeupReason();
     ledInit(systemSettings.ledCount);
     setStatusLedEnabled(systemSettings.statusLedEnabled);
-    checkAndApplyColorMode(appConfig);
-    setBrightnessLevel(timerWakeup ? 0 : appConfig.brightnessMode);
+    checkAndApplyColorMode(lightConfig);
+    setBrightnessLevel(timerWakeup ? 0 : lightConfig.brightnessMode);
     serialPrintf("Licht gesetzt nach %lu ms", (unsigned long)millis());
 
     // --- Uhr und RTC-Quarz ---
@@ -108,24 +110,24 @@ void setup() {
     initRtcCrystal(&systemSettings, fromDeepSleep); // Taktquelle nur beim Boot umschaltbar
 
     // --- Module mit Zeigern auf den globalen Zustand ---
-    initLampState(&lampState, &systemSettings.warningsEnabled, &appConfig, &wifiTracker);
-    initSleepManager(&systemSettings.deepSleepEnabled, &lampState, &appConfig);
-    initButtonCallbacks(&appConfig, &lampState, &wifiTracker);
+    initLampState(&lampState, &systemSettings, &lightConfig, &wifiTracker);
+    initSleepManager(&systemSettings.deepSleepEnabled, &lampState, &lightConfig);
+    initButtonCallbacks(&lightConfig, &lampState, &wifiTracker);
     initTsfClock(&systemSettings, &wifiTracker);
     initRdsClock(&systemSettings, &wifiTracker, fromDeepSleep);
     initAudio(&systemSettings); // Lautsprecher: Queue + Task; I²S erst beim ersten Ton (nach RDS: wem gehören G5–G7)
     initSpeechStore();          // Ansage-Paket in der Partition „audio“ prüfen
     initCelebration(&systemSettings);
-    setAlarms(appConfig.alarms); // nächste Auslösezeit berechnen
+    setAlarms(alarmConfig.alarms); // nächste Auslösezeit berechnen
 
     // --- Webserver und WLAN ---
-    initWebCommands(&appConfig, &systemSettings);
+    initWebCommands(&lightConfig, &alarmConfig, &systemSettings);
     std::vector<Route> routes = initRouteHandlers(queueWebCommand);
     initWiFiController(systemSettings, routes, wifiTracker);
     initAuth(systemSettings.internalPW); // nach dem Kanal-Scan: Zufallsgenerator mit Funkrauschen fürs Token
     // Schnappschüsse für die Webhandler: nach dem WLAN-Controller (der Status fragt ihn ab), aber vor
     // startWifi() — dort startet der Webserver
-    initSharedState(&appConfig, &systemSettings, &wifiTracker);
+    initSharedState(&lightConfig, &alarmConfig, &systemSettings, &wifiTracker);
     // Beim Start nur das Heim-WLAN (Uhrzeit per NTP), kein Hotspot — den schaltet nur ein langer
     // Druck auf den Drehknopf dazu. Ohne eingetragenes Heim-WLAN bleibt das WLAN aus.
     startWifi(false);
@@ -134,7 +136,7 @@ void setup() {
         startWifi(true);
 
     // --- Drehknopf (Ruhepegel lernen) ---
-    initRotaryEncoder(appConfig.brightnessMode, myRotaryEncoderCallback);
+    initRotaryEncoder(lightConfig.brightnessMode, myRotaryEncoderCallback);
 
     // --- Watchdog für loop() (erst jetzt: setup() darf länger dauern, z. B. Kanal-Scan) ---
     // Arduino zieht den Watchdog nach jedem loop()-Durchlauf selbst nach (loopTaskWDTEnabled).
@@ -167,15 +169,15 @@ void loop() {
     ledUpdate(); // nach rotary_loop: Helligkeitsänderung sofort rendern
 
     // --- Zustandsmaschinen der Lampenmodi prüfen ---
-    checkAlarmStates(appConfig.alarmDuration);
+    checkAlarmStates(systemSettings.alarmDuration);
     checkAlertState();
-    checkGoodNightMode(appConfig.goodNightDuration);
+    checkGoodNightMode(systemSettings.goodNightDuration);
     checkCelebrationLogic();
     checkLampState(); // muss zuletzt laufen: wertet alle Zustände aus
 
     // --- Ausgaben und Verwaltung ---
     updateLed();
-    audioControlLoop(appConfig, systemSettings); // Klang der Szene (nach updateLed: gleicher Zustand wie die LEDs)
+    audioControlLoop(lightConfig, systemSettings); // Klang der Szene (nach updateLed: gleicher Zustand wie die LEDs)
     checkToSave();
     systemInfoLoop(); // Treiberwerte für den Systemmonitor (WLAN, Hotspot-Geräte, Temperatur)
     sharedStateLoop(); // geänderte Config/Einstellungen und Status für die Webhandler veröffentlichen

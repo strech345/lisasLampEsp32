@@ -12,7 +12,7 @@
 #define DEFAULT_LED_COUNT 4
 #define MAX_LED_COUNT 16 // Strombedarf: bis ca. 80 mA pro RGBW-LED bei voller Helligkeit
 
-// RGB, LightSet, MAX_LIGHT_SETS, FullConfig: siehe lamp_model.h
+// RGB, LightSet, MAX_LIGHT_SETS, LightConfig, AlarmConfig: siehe lamp_model.h
 
 // Maximale Längen für SSID und Passwort (WiFi-Spezifikation)
 constexpr size_t SSID_MAX_LEN = 32;
@@ -56,6 +56,16 @@ static_assert(MAX_ALARMS * 80 + MAX_LIGHT_SETS * 70 + 200 <= MAX_BODY_SIZE,
 #define SPEAKER_LEVEL_MAX 7
 #define DEFAULT_SPEAKER_POWER 3 // 1 W
 #define DEFAULT_VOLUME 3
+#define DEFAULT_VOICE_BOOST 6 // +6 dB: Ansagen waren neben den Klängen zu leise (10.12.2026)
+// Lautstärke-Kurven (Stufe 0 = still, 1 = −56 dB … 7 = 0 dB; Mitte an Position 0–7 = 1/9 … 8/9 der Dauer):
+// Wecker wird lauter, Gute Nacht klingt bis zur Stille aus
+#define CURVE_LEVEL_MAX 7
+#define DEFAULT_ALARM_CURVE {2, 4, 5, 2}      // Mitte bei 3/9 ≈ 33 %
+#define DEFAULT_GOOD_NIGHT_CURVE {3, 2, 0, 3} // Mitte bei 4/9 ≈ 44 %
+// Helligkeits-Kurven (Stufe 0 = aus … 7): wie bisher — Wecker 1 → voll nach ≈ 2/3 der Dauer, Gute Nacht linear bis aus
+#define DEFAULT_GETUP_PCT {25, 50, 75} // Aufsteh-Ansagen bei 25 / 50 / 75 % der Weckdauer
+#define DEFAULT_ALARM_LIGHT_CURVE {1, 7, 7, 5}      // Mitte bei 6/9 ≈ 67 %
+#define DEFAULT_GOOD_NIGHT_LIGHT_CURVE {7, 4, 0, 3} // Mitte bei 4/9 ≈ 44 %
 // true, wenn v ein gültiger Bandbreiten-Wert ist (0 = Treiber-Standard, 20, 40)
 inline bool isBandwidth(int v) {
     return v == 0 || v == 20 || v == 40;
@@ -78,6 +88,9 @@ inline bool isTxLevel(int q) {
 #define DEFAULT_NTP_SERVER "pool.ntp.org"
 // Dauer „Gute Nacht“ und Wecker (Minuten) nach dem Zurücksetzen
 #define DEFAULT_DURATION_MIN 30
+#define DEFAULT_ANIMATION_SPEED 200 // ms je Durchlauf (Atmen, Flamme)
+#define MIN_ANIMATION_SPEED 10
+#define MAX_ANIMATION_SPEED 65535
 // RDS: neuer Abgleich so lange nach einem Erfolg (nach „kein Sender“ fest nach 1 h, rds_clock.cpp)
 #define DEFAULT_RDS_INTERVAL_MIN 1440  // 24 h
 #define MIN_RDS_INTERVAL_MIN 60
@@ -100,6 +113,8 @@ struct SystemSettings {
     bool rtcCrystalEnabled;  // Benutzer-Einstellung: externen 32-kHz-Quarz verwenden
     bool rtcCrystalAvailable; // Quarz vorhanden (bei jedem Einschalten gemessen, intern gesetzt)
     uint8_t ledCount;         // Anzahl der LEDs im Streifen (1–MAX_LED_COUNT)
+    uint16_t animationSpeed;  // Tempo der Animationen (WS2812FX-Geschwindigkeit, ms je Durchlauf; 10–65535;
+                              // bis 12.2026 in der Lampen-Konfiguration)
     // --- Persönlich (Standardwerte aus secrets.h) ---
     char lampName[LAMP_NAME_MAX_LEN + 1];            // Name der Lampe, z. B. "Liza"
     uint8_t celebrationCount;                         // Anzahl Party-Tage (0–MAX_CELEBRATIONS)
@@ -127,7 +142,20 @@ struct SystemSettings {
     uint8_t speakerOn    : 1; // 1 = Lautsprecher verwenden (nie zusammen mit rdsClockEnabled)
     uint8_t speaker4Ohm  : 1; // 1 = 4 Ω, 0 = 8 Ω
     uint8_t speakerPower : 3; // Belastbarkeit Stufe 0–7 (0,25 · 0,5 · 0,75 · 1 · 1,5 · 2 · 2,5 · 3 W)
-    uint8_t volume       : 3; // Lautstärke Stufe 0–7 für alle Klänge (0 = leiseste, 7 = Grenze des Lautsprechers)
+    uint8_t volume       : 3; // Lautstärke Stufe 0–7 der Szenen-Klänge, Probeton und Klang-Probe (0 = leiseste,
+                              // 7 = Grenze des Lautsprechers)
+    uint8_t voiceBoost   : 4; // Ansagen gegenüber dem Klang: Stufe 0–8 = −12 … +12 dB, 4 = gleich (audio_gain.h)
+    LevelCurve alarmCurve;     // Wecker: Lautstärke über die Weckdauer, für Klang und Ansagen (lamp_model.h)
+    LevelCurve goodNightCurve; // Gute Nacht: Lautstärke über die Gute-Nacht-Dauer, für Klang und Ansagen
+    LevelCurve alarmLightCurve;     // Wecker: Helligkeit (Stufe 0–7) über die Weckdauer
+    LevelCurve goodNightLightCurve; // Gute Nacht: Helligkeit über die Dauer, höchstens die eingestellte Helligkeit
+    // --- Wecker und Schlafen (Einstellungen → Wecker / Schlafen; bis 12.2026 in der Lampen-Konfiguration) ---
+    uint16_t alarmDuration;     // Dauer Weckalarm in Minuten (1–MAX_DURATION_MIN)
+    uint16_t goodNightDuration; // Dauer Gute-Nacht-Modus in Minuten (1–MAX_DURATION_MIN)
+    uint8_t getupPct[3];        // Aufsteh-Ansagen Stufe 1–3 bei so viel % der Weckdauer (0–100, aufsteigend)
+    bool getupSayTime;          // nach jeder Aufsteh-Ansage die Uhrzeit sagen (Standard an)
+    uint8_t alarmSound     : 4; // Klang Wecker (audio_sounds.h, SOUND_OFF = keiner), Lautstärke nach alarmCurve
+    uint8_t goodNightSound : 4; // Klang Gute Nacht, Lautstärke nach goodNightCurve
 };
 
 // Messwerte der WLAN-Optimierung je Kombination aus Sendeleistung (TX_LEVELS) und Bandbreite (HT20, HT40),
@@ -171,6 +199,16 @@ struct SpeechRequest {
     uint16_t n;
 };
 
+// Vorschau beim Ziehen eines Punkts im Diagramm (STATE_CHANGE_CURVE_PREVIEW): Helligkeit bzw. Lautstärke der Stufe
+#define CURVE_PREVIEW_STOP 0
+#define CURVE_PREVIEW_LIGHT 1
+#define CURVE_PREVIEW_VOLUME 2
+struct CurvePreview {
+    uint8_t kind;  // CURVE_PREVIEW_STOP / _LIGHT / _VOLUME
+    uint8_t level; // Stufe 0–7
+    uint8_t sound; // Klang für die Lautstärke-Vorschau (audio_sounds.h; SOUND_OFF → Probeton)
+};
+
 // Uhrzeit des Browsers für STATE_CHANGE_SET_TIME: Date.now() und Empfangszeitpunkt (esp_timer_get_time)
 struct ClientTime {
     int64_t unixMs;
@@ -201,7 +239,9 @@ enum StateChangeType {
     STATE_CHANGE_SPEAKER,       // (bool*) Lautsprecher an/aus (an nur, wenn RDS aus ist)
     STATE_CHANGE_SPEAKER_TEST,  // (nullptr) Probeton 3 s abspielen (nur, wenn RDS aus ist)
     STATE_CHANGE_PLAY_SPEECH,   // (SpeechRequest*) eine Ansage-Variante abspielen (/play_speech)
-    STATE_CHANGE_PLAY_SOUND     // (uint8_t*) Klang 20 s probehören; SOUND_OFF beendet die Probe (/play_sound)
+    STATE_CHANGE_PLAY_SOUND,    // (uint8_t*) Klang 20 s probehören; SOUND_OFF beendet die Probe (/play_sound)
+    STATE_CHANGE_TEST_RUN,      // (uint8_t*) Testlauf 1 min: TestRun aus lamp_state.h, TEST_RUN_NONE = beenden
+    STATE_CHANGE_CURVE_PREVIEW  // (CurvePreview*) Vorschau beim Ziehen im Diagramm (/curve_preview)
 };
 
 // Aktueller Betriebszustand der Lampe — bestimmt welcher LED-Effekt aktiv ist

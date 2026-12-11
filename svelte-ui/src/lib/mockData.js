@@ -27,12 +27,6 @@ export const mockConfig = {
     { day: 0, hour: 0, minute: 0, active: false },
     { day: 0, hour: 0, minute: 0, active: false },
   ],
-  goodNightDuration: 30,
-  alarmDuration: 30,
-  animationSpeed: 200,
-  goodNightSound: 2,
-  alarmAnnounceMin: 5,
-  alarmSound: 4,
 };
 
 export const mockSystemSettings = {
@@ -52,6 +46,18 @@ export const mockSystemSettings = {
   speaker4Ohm: true,
   speakerPower: 3,
   volume: 3,
+  voiceBoost: 6,
+  alarmCurve: { start: 2, mid: 4, end: 5, midPos: 2 },
+  goodNightCurve: { start: 3, mid: 2, end: 0, midPos: 3 },
+  alarmLightCurve: { start: 1, mid: 7, end: 7, midPos: 5 },
+  getupPct: [25, 50, 75],
+  getupSayTime: true,
+  goodNightLightCurve: { start: 7, mid: 4, end: 0, midPos: 3 },
+  alarmDuration: 30,
+  goodNightDuration: 30,
+  alarmSound: 4,
+  goodNightSound: 2,
+  animationSpeed: 200,
   lampName: "Liza",
   celebrations: [{ month: 1, day: 1 }, { month: 8, day: 8 }, { month: 9, day: 2 }, { month: 12, day: 24 }],
   statusLedEnabled: true,
@@ -86,6 +92,8 @@ export const isMockEnabled = () => {
 const mockParam = (name) =>
   typeof window !== "undefined" && new URLSearchParams(window.location.search).get(name) === "1";
 const MOCK_TOKEN = "mocktoken0123456789abcdef01234567";
+
+let mockTestRun = null; // laufender Testlauf im Mock: { mode, at }
 
 export const mockFetch = (url, options) => {
   console.log("🎭 Mock API call:", url, options);
@@ -148,6 +156,17 @@ export const mockFetch = (url, options) => {
                    { tx: 19, bw: 40, ok: 0, tries: 1, ms: 0, rssi: 0, reason: 202, loss: -1, ping: 0, best: false, apOk: 0, apTries: 1, apLoss: 100, apPing: 0, apKbps: 0 }] }) });
       } else if (url.includes("/get_wifi_test")) {
         resolve({ ok: true, json: () => Promise.resolve({ status: "done", result: "wrong_password", slot: 1 }) });
+      } else if (url.includes("/test_run")) {
+        // Testlauf wie /test_run der Lampe: 60 s, Stand über GET
+        if (options && options.method === "POST") {
+          const { mode } = JSON.parse(options.body || "{}");
+          mockTestRun = mode === "stop" ? null : { mode, at: Date.now() };
+          resolve({ ok: true, text: () => Promise.resolve('{"status":"ok"}') });
+        } else {
+          const left = mockTestRun ? 60000 - (Date.now() - mockTestRun.at) : 0;
+          if (left <= 0) mockTestRun = null;
+          resolve({ ok: true, json: () => Promise.resolve({ mode: mockTestRun ? mockTestRun.mode : "none", leftMs: Math.max(left, 0) }) });
+        }
       } else if (url.includes("/set_config") && options && options.method === "POST") {
         // Teil-Update wie die Lampe: nur gesendete Felder übernehmen (ohne brightnessMode)
         const { brightnessMode, ...patch } = JSON.parse(options.body || "{}");
@@ -162,9 +181,9 @@ export const mockFetch = (url, options) => {
         // Inhaltsverzeichnis des Ansage-Pakets wie GET /get_speech der Lampe
         resolve({ ok: true, json: () => Promise.resolve({
           total: 262144, used: 68898, valid: true, busy: false, error: "ok",
-          known: [{ id: "morgen", parts: 1 }, { id: "aufstehen", parts: 1 }, { id: "nacht", parts: 1 }, { id: "uhrzeit", parts: 91 }],
+          known: [{ id: "aufstehen", parts: 1 }, { id: "aufstehen2", parts: 1 }, { id: "aufstehen3", parts: 1 }, { id: "nacht", parts: 1 }, { id: "uhrzeit", parts: 91 }],
           ids: [
-            { id: "morgen", parts: 1, clips: [{ n: 1, ms: 920, bytes: 1762 }, { n: 2, ms: 1220, bytes: 2163 }] },
+            { id: "aufstehen", parts: 1, clips: [{ n: 1, ms: 920, bytes: 1762 }, { n: 2, ms: 1220, bytes: 2163 }] },
             { id: "uhrzeit", parts: 91, clips: [{ n: 1, ms: 32760, bytes: 62972 }] },
           ],
         }) });

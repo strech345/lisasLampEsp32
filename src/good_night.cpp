@@ -4,15 +4,27 @@
 #include "good_night.h"
 #include <Arduino.h>
 #include <debug_utils.h>
+#include "alarm.h" // TEST_RUN_MINUTES
+#include "level_curve.h" // curveLevelAt
 
 static bool goodNightModeActive = false;
 static unsigned long goodNightStartTimeMs = 0;
+static bool goodNightTest = false; // Testlauf (Einstellungen → Töne): Dauer TEST_RUN_MINUTES
 
 // Startet den Gute-Nacht-Modus und merkt den Startzeitpunkt
-void activateGoodNightMode() {
+void activateGoodNightMode(bool test) {
     goodNightModeActive = true;
+    goodNightTest = test;
     goodNightStartTimeMs = millis();
-    serialPrint("Good night mode started");
+    serialPrint(test ? "Good night mode started (test, 1 min)" : "Good night mode started");
+}
+
+bool isGoodNightTest() {
+    return goodNightModeActive && goodNightTest;
+}
+
+uint16_t goodNightDurationMin(uint16_t configured) {
+    return isGoodNightTest() ? TEST_RUN_MINUTES : configured;
 }
 
 uint32_t goodNightElapsedMs() {
@@ -21,6 +33,7 @@ uint32_t goodNightElapsedMs() {
 
 void stopGoodNightMode() {
     goodNightModeActive = false;
+    goodNightTest = false;
     goodNightStartTimeMs = 0;
 }
 
@@ -28,32 +41,18 @@ bool isGoodNightModeActive() {
     return goodNightModeActive;
 }
 
-// Berechnet die interpolierte Helligkeit: von startBrightness gleichmäßig auf 0 über die konfigurierte Dauer
-byte getGoodNightBrightness(byte startBrightness, uint16_t durationMinutes) {
+// Helligkeit nach der Kurve über die Gute-Nacht-Dauer (level_curve.cpp), höchstens die eingestellte Helligkeit
+byte getGoodNightBrightness(const LevelCurve& curve, byte currentBrightness, uint16_t durationMinutes) {
     if(!goodNightModeActive) {
         return 0;
     }
-    unsigned long durationMs = (unsigned long)durationMinutes * 60 * 1000;
-    unsigned long elapsed = millis() - goodNightStartTimeMs;
-    if(elapsed >= durationMs) {
-        return 0; // Dauer überschritten → komplett aus
-    }
-    float progress = (float)elapsed / (float)durationMs;
-    byte result = startBrightness - (byte)(progress * startBrightness);
-    return result;
+    return curveLevelAt(curve, goodNightElapsedMs(), (uint32_t)goodNightDurationMin(durationMinutes) * 60000u,
+                        currentBrightness);
 }
 
-// Prüft alle 10 Sekunden ob die konfigurierte Dauer abgelaufen ist und stoppt den Modus dann
+// Prüft, ob die Dauer abgelaufen ist, und stoppt den Modus dann (jeden Durchlauf: der Testlauf dauert nur 1 min)
 void checkGoodNightMode(uint16_t durationMinutes) {
-    static unsigned long lastCheck = 0;
-    unsigned long currentTime = millis();
-
-    if(currentTime - lastCheck < 10000) {
-        return;
-    }
-    lastCheck = currentTime;
-
-    unsigned long durationMs = (unsigned long)durationMinutes * 60 * 1000;
+    unsigned long durationMs = (unsigned long)goodNightDurationMin(durationMinutes) * 60 * 1000;
     if(goodNightModeActive && (millis() - goodNightStartTimeMs > durationMs)) {
         stopGoodNightMode();
     }

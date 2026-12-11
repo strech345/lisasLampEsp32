@@ -9,8 +9,8 @@ _Stand: November 2026 · Code: `src/lamp_state.cpp`, Enum `LampState` in `includ
 | Zustand | Wert | Bedeutung | LEDs beim Eintritt |
 |---|---|---|---|
 | `LAMP_STATE_DEFAULT` | 0 | Normalbetrieb | Nutzerfarbe, -animation und -helligkeit (0 = aus) |
-| `LAMP_STATE_ALARM` | 1 | Wecker läuft | Nutzerfarbe; Helligkeit steigt in den ersten 70 % der Dauer von 1 auf 7 |
-| `LAMP_STATE_GOOD_NIGHT` | 2 | Einschlafen | Nutzerfarbe; Helligkeit sinkt über die Dauer von der Nutzer-Helligkeit auf 0 |
+| `LAMP_STATE_ALARM` | 1 | Wecker läuft | Nutzerfarbe; Helligkeit nach `alarmLightCurve` über die Weckdauer (level_curve.cpp) |
+| `LAMP_STATE_GOOD_NIGHT` | 2 | Einschlafen | Nutzerfarbe; Helligkeit nach `goodNightLightCurve` über die Dauer, höchstens die Nutzer-Helligkeit |
 | `LAMP_STATE_ERROR` | 3 | kurzer Hinweis: Fehler | rot |
 | `LAMP_STATE_SUCCESS` | 4 | kurzer Hinweis: OK | grün |
 | `LAMP_STATE_WARNING` | 5 | kurzer Hinweis: Warnung | gelb |
@@ -25,9 +25,9 @@ Zustand davor, `getBaseLampState()` — Überlagerungen unterbrechen den Klang n
 
 | Grundzustand | Klang |
 |---|---|
-| Wecker | `alarmSound`: beginnt bei 30 % und blendet in dB in 1 min (bzw. deren Rest) bis zur Lautstärke ein; gestoppt → 1,5 s aus; zu Beginn Ansage `morgen` + Uhrzeit + Wochentag, nach `alarmAnnounceMin` Minuten `aufstehen` + Uhrzeit, alle 15 min die Uhrzeit; Ansagen so laut wie der Klang |
-| Gute Nacht | `goodNightSound`: 2 s ein, dann in dB über die restliche Gute-Nacht-Dauer bis zur Stille aus; zu Beginn Ansage `nacht` |
-| Normalbetrieb, Systemwarnung, Systemfehler (Helligkeit > 0) | Klang der aktiven Szene, 2 s ein; Licht aus → 1,5 s aus |
+| Wecker | `alarmSound`: 2 s ein, Lautstärke nach `alarmCurve` über die Weckdauer; gestoppt → 1,5 s aus; zu Beginn Ansage Uhrzeit + Wochentag, bei 25 %, 50 %, 75 % der Weckdauer `aufstehen`, `aufstehen2`, `aufstehen3` (je + Uhrzeit), alle 15 min die Uhrzeit; Ansagen folgen der Kurve, um `voiceBoost` verschoben |
+| Gute Nacht | `goodNightSound`: 2 s ein, Lautstärke nach `goodNightCurve` über die Gute-Nacht-Dauer (Ende 0 = bis zur Stille); zu Beginn Ansage `nacht` (folgt der Kurve, um `voiceBoost` angehoben) |
+| Normalbetrieb, Systemwarnung, Systemfehler (Helligkeit > 0) | Klang der aktiven Szene mit `volume`, 2 s ein; Licht aus → 1,5 s aus |
 | Feier-Modus, Sleep | keiner |
 
 Kurze Hinweise nutzen die Nutzer-Helligkeit, bei ausgeschalteter Lampe Stufe 7 (damit sie sichtbar sind),

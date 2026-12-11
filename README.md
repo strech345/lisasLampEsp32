@@ -76,7 +76,7 @@ Weitere Details, Mock-Modus und UI-Entwicklung: [doc/build-und-deploy.md](doc/bu
 ## TODO
 
 - **Einstellungen bei Firmware-Updates erhalten:** Ändert sich durch ein Update die Größe von
-  `FullConfig` oder `SystemSettings` (`include/types.h`), werden beim nächsten Start **alle Einstellungen
+  `LightConfig`, `AlarmConfig` oder `SystemSettings` (`include/types.h`, `lamp_model.h`), werden beim nächsten Start **alle Einstellungen
   inkl. WLAN-Zugangsdaten und Hotspot-Passwort auf Standard zurückgesetzt** (`ensureStructExists` in
   `src/store.cpp`). Lösung: Versionsfeld in den gespeicherten Strukturen + Migration alter Versionen.
   Bis dahin: nach Updates, die diese Strukturen ändern, die Lampe neu einrichten.

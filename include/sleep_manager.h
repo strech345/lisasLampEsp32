@@ -7,7 +7,7 @@
 #include <stdint.h>
 
 // Initialisiert den Sleep-Manager mit Zeigern auf den globalen Zustand
-void initSleepManager(bool* pDeepSleepEnabled, LampState* pLampState, FullConfig* pAppConfig);
+void initSleepManager(bool* pDeepSleepEnabled, LampState* pLampState, LightConfig* pLight);
 
 // Prüft ob Deep Sleep eingeleitet werden soll (Lampe aus + kein Alarm bald)
 void checkToGoSleep();

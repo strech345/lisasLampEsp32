@@ -6,6 +6,28 @@ uint8_t speechWeekdayFromTm(int tmWday) {
     return tmWday == 0 ? 7 : (uint8_t)tmWday;
 }
 
+SpeechEvent speechGetupEvent(uint8_t level) {
+    return level == 3 ? SPEECH_EVENT_ALARM_GETUP3 : level == 2 ? SPEECH_EVENT_ALARM_GETUP2 : SPEECH_EVENT_ALARM_GETUP;
+}
+
+const char* speechGetupId(uint8_t level) {
+    return level == 3 ? "aufstehen3" : level == 2 ? "aufstehen2" : "aufstehen";
+}
+
+uint8_t speechGetupLevel(uint32_t elapsedMs, uint32_t totalMs, const uint8_t pct[SPEECH_GETUP_LEVELS]) {
+    if(totalMs == 0)
+        return 0;
+    // 100 % = SPEECH_GETUP_END_MS vor dem Ende (sehr kurze Dauer: die ganze Dauer)
+    const uint32_t span = totalMs > 2 * SPEECH_GETUP_END_MS ? totalMs - SPEECH_GETUP_END_MS : totalMs;
+    uint8_t level = 0;
+    for(uint8_t i = 0; i < SPEECH_GETUP_LEVELS; i++) {
+        // erreicht, wenn elapsed ≥ pct % der Spanne (64 Bit: elapsedMs · 100 passt nicht immer in 32 Bit)
+        if((uint64_t)elapsedMs * 100 >= (uint64_t)span * pct[i])
+            level = i + 1;
+    }
+    return level;
+}
+
 // Hängt einen Baustein an, solange Platz ist
 static void add(SpeechPart* out, uint8_t max, uint8_t& n, const char* id, uint16_t part) {
     if(n < max)
@@ -26,13 +48,14 @@ uint8_t speechPlanFor(SpeechEvent ev, const SpeechTime& t, SpeechPart* out, uint
     uint8_t n = 0;
     switch(ev) {
     case SPEECH_EVENT_ALARM_START:
-        add(out, max, n, "morgen", 0);
         addTime(t, out, max, n);
         if(t.known && t.weekday >= 1 && t.weekday <= 7)
             add(out, max, n, "uhrzeit", SPEECH_PART_WEEKDAY(t.weekday));
         break;
     case SPEECH_EVENT_ALARM_GETUP:
-        add(out, max, n, "aufstehen", 0);
+    case SPEECH_EVENT_ALARM_GETUP2:
+    case SPEECH_EVENT_ALARM_GETUP3:
+        add(out, max, n, speechGetupId(ev == SPEECH_EVENT_ALARM_GETUP3 ? 3 : ev == SPEECH_EVENT_ALARM_GETUP2 ? 2 : 1), 0);
         addTime(t, out, max, n);
         break;
     case SPEECH_EVENT_GOOD_NIGHT:

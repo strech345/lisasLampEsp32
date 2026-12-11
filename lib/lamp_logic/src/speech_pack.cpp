@@ -133,14 +133,15 @@ SpeechPackResult speechValidate(SpeechReadFn read, void* ctx, uint32_t partition
     }
     if(crc != header.crc)
         return SPEECH_BAD_CRC;
-    // Einträge: in den Grenzen, bekannte Kennung, passende Teilezahl, sortiert; jede Paketfolge vollständig
+    // Einträge: in den Grenzen, gültige Kennung, sortiert; jede Paketfolge vollständig. Bekannte Kennungen brauchen
+    // ihre Teilezahl; unbekannte (entfernte, z. B. „morgen“) sind erlaubt und werden beim Abspielen ignoriert
     const uint32_t dataStart = SPEECH_HEADER_SIZE + (uint32_t)header.count * SPEECH_ENTRY_SIZE;
     char prev[17] = "";
     for(uint16_t i = 0; i < header.count; i++) {
         SpeechEntry e;
         if(!speechReadEntry(read, ctx, i, e))
             return SPEECH_READ_ERROR;
-        if(!validId(e.id) || speechIdParts(e.id) == 0 || e.parts != speechIdParts(e.id))
+        if(!validId(e.id) || e.parts == 0 || (speechIdParts(e.id) != 0 && e.parts != speechIdParts(e.id)))
             return SPEECH_BAD_ENTRY;
         if(strcmp(prev, e.id) > 0)
             return SPEECH_BAD_ENTRY; // nicht nach Kennung sortiert

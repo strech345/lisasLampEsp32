@@ -2,6 +2,7 @@
 // Der Auslösetag (Jahr + Jahrestag) wird pro Wecker im RTC-Speicher gemerkt, damit ein Wecker pro Tag nur
 // einmal feuert — auch über Deep Sleep, Neustart und Absturz hinweg (nicht über einen Stromausfall).
 #include "alarm.h"
+#include "level_curve.h" // curveLevelAt
 #include <string.h>
 #include <time.h>
 #include <esp_attr.h>
@@ -61,7 +62,8 @@ static int32_t dayKey(int year, int yday) {
     return (int32_t)year * 1000 + yday;
 }
 
-static int activeAlarmId = -1;               // -1 = kein aktiver Alarm
+static int activeAlarmId = -1;               // -1 = kein aktiver Alarm, ALARM_TEST_ID = Testlauf
+#define ALARM_TEST_ID MAX_ALARMS             // Testlauf-Wecker: kein Eintrag der Liste
 static unsigned long alarm_start_millis = 0; // millis()-Wert beim Alarmstart
 
 static long s_msToNextAlarm = -1; // -1 = kein Wecker, 0 = läuft gerade
@@ -106,6 +108,20 @@ bool isAlarmActive() {
     return activeAlarmId != -1;
 }
 
+void startTestAlarm() {
+    activeAlarmId = ALARM_TEST_ID;
+    alarm_start_millis = millis();
+    serialPrint("Test alarm started (1 min)");
+}
+
+bool isTestAlarm() {
+    return activeAlarmId == ALARM_TEST_ID;
+}
+
+uint16_t alarmDurationMin(uint16_t configured) {
+    return isTestAlarm() ? TEST_RUN_MINUTES : configured;
+}
+
 // Aktiviert einen Alarm per Index und merkt die Startzeit; -1 deaktiviert
 void setActiveAlarm(int index) {
     if(index < -1 || index >= MAX_ALARMS || activeAlarmId == index) {
@@ -125,13 +141,24 @@ void setActiveAlarm(int index) {
 
 // Stoppt den laufenden Alarm
 void stopActiveAlarm() {
-    if(activeAlarmId != -1) {
+    if(activeAlarmId == ALARM_TEST_ID) { // Testlauf: kein Listeneintrag, nur beenden
+        activeAlarmId = -1;
+        serialPrint("Active alarm set to: -1");
+    } else if(activeAlarmId != -1) {
         setActiveAlarm(-1);
     }
 }
 
 // Prüft alle 10 Sekunden ob ein Alarm starten oder stoppen soll
 void checkAlarmStates(uint16_t durationMinutes) {
+    // --- Laufenden Alarm stoppen wenn Dauer überschritten (jeden Durchlauf: der Testlauf dauert nur 1 min) ---
+    durationMinutes = alarmDurationMin(durationMinutes);
+    const unsigned long runningMs = millis() - alarm_start_millis;
+    if(activeAlarmId != -1 && runningMs > (unsigned long)durationMinutes * 60 * 1000) {
+        serialPrintf("Stopping active alarm after duration: %d", activeAlarmId);
+        stopActiveAlarm();
+    }
+
     static unsigned long lastCheck = 0;
     unsigned long currentTime = millis();
 
@@ -140,14 +167,7 @@ void checkAlarmStates(uint16_t durationMinutes) {
     }
     lastCheck = currentTime;
 
-    unsigned long runningMs = millis() - alarm_start_millis;
     TimeInfo currentTimeInfo = getCurrentTimeInfo();
-
-    // --- Laufenden Alarm stoppen wenn Dauer überschritten ---
-    if(activeAlarmId != -1 && runningMs > (unsigned long)durationMinutes * 60 * 1000) {
-        serialPrintf("Stopping active alarm after duration: %d", activeAlarmId);
-        stopActiveAlarm();
-    }
 
     // --- Alarm starten wenn heute der Wochentag passt, die Alarmzeit in den letzten 10 Minuten lag
     //     und der Alarm heute noch nicht ausgelöst wurde (robust gegen verspätetes Aufwachen/Zeitsprünge) ---
@@ -181,21 +201,12 @@ void checkAlarmStates(uint16_t durationMinutes) {
     calculateMillisToNextAlarm();
 }
 
-// Gibt die interpolierte Helligkeit zurück: startet bei 1, steigt auf 7 in den ersten 70% der Alarm-Dauer
-byte getAlarmBrightness(uint16_t durationMinutes) {
+// Helligkeit des laufenden Weckers nach der Kurve über die Weckdauer (level_curve.cpp); 0 ohne Wecker
+byte getAlarmBrightness(const LevelCurve& curve, uint16_t durationMinutes) {
     if(activeAlarmId == -1) {
         return 0;
     }
-    unsigned long elapsed_millis = millis() - alarm_start_millis;
-    const unsigned long total_duration_millis = (unsigned long)durationMinutes * 60 * 1000;
-    // Helligkeit steigt nur in den ersten 70% der Dauer
-    const unsigned long brightness_duration_millis = (total_duration_millis * 70) / 100;
-    if(elapsed_millis >= brightness_duration_millis) {
-        return 7;
-    }
-    float progress = (float)elapsed_millis / brightness_duration_millis;
-    byte brightness = 1 + (byte)(progress * (7 - 1));
-    return brightness;
+    return curveLevelAt(curve, alarmElapsedMs(), (uint32_t)alarmDurationMin(durationMinutes) * 60000u);
 }
 
 // Setzt alle Alarm-Zustände zurück (kein Alarm aktiv, Auslösetage geleert)

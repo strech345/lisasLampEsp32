@@ -176,10 +176,14 @@ static void stopI2s() {
     pinsLow();
 }
 
-// Lautstärke aus den Einstellungen (Stufe · Grenze aus Ohm und Belastbarkeit), Q15. Liest die Bitfelder des
-// globalen SystemSettings aus dem Audio-Task — ein halb geänderter Wert gilt höchstens einen Block lang.
-static int32_t settingsLevel() {
-    return levelQ15(s_settings->volume, s_settings->speaker4Ohm, s_settings->speakerPower);
+// Soll-Lautstärke für Klang und Ansagen (Q15, mit Grenze), geschrieben von audioSetLevel (loop), gelesen im
+// Audio-Task; 32-Bit-Zugriffe sind auf dem ESP32-C3 unteilbar
+static volatile int32_t s_soundLevel = 0;
+static volatile int32_t s_voiceLevel = 0;
+
+void audioSetLevel(int32_t soundQ15, int32_t voiceQ15) {
+    s_soundLevel = soundQ15;
+    s_voiceLevel = voiceQ15;
 }
 
 // Millisekunden → Proben (mindestens AUDIO_MIN_FADE_MS)
@@ -255,8 +259,8 @@ static bool takeClipBlock() {
 // Spielt einen Klang, bis STOP kommt und ausgeblendet ist (ein neues PLAY wechselt den Klang ohne Pause), und mischt
 // Ansagen dazu. sound = SOUND_OFF: nur Ansage (Stille als Hintergrund), endet mit ihr.
 // Verstärkung = Lautstärke (Verlauf `level`, gleitet bei Änderung über 300 ms) · Blende (`env`, Ein-/Ausblenden) ·
-// Absenkung während einer Ansage (`duck`). Die Ansage bekommt Lautstärke · Blende — so laut wie der Klang gerade ist
-// (ohne Klang nur die Lautstärke).
+// Absenkung während einer Ansage (`duck`). Die Ansage bekommt Ansage-Lautstärke (`voice`, gleitet ebenso) · Blende
+// (ohne Klang nur die Ansage-Lautstärke).
 static void playLoop(uint8_t sound, uint32_t fadeInMs, int32_t fromQ15) {
     uint32_t seenUnderruns = s_underruns; // Unterläufe einzeln loggen (mit Zeitpunkt, zum Eingrenzen der Ursache)
     SynthState st;
@@ -267,9 +271,11 @@ static void playLoop(uint8_t sound, uint32_t fadeInMs, int32_t fromQ15) {
         return;
     }
     s_sound = sound;
-    Fade level, env, duck;
-    const int32_t startLevel = settingsLevel();
+    Fade level, voice, env, duck;
+    const int32_t startLevel = s_soundLevel;
     fadeStart(level, startLevel, startLevel, 0);
+    fadeStart(voice, s_voiceLevel, s_voiceLevel, 0);
+    int32_t loggedLevel = startLevel; // zuletzt geloggte Lautstärke (Kurven ändern sie laufend: nur größere Sprünge)
     startFade(env, fromQ15, GAIN_FULL_Q15, fadeInMs);
     fadeStart(duck, GAIN_FULL_Q15, GAIN_FULL_Q15, 0);
     bool stopping = sound == SOUND_OFF; // reine Ansage: kein Hintergrund, der ausgeblendet werden müsste
@@ -301,17 +307,25 @@ static void playLoop(uint8_t sound, uint32_t fadeInMs, int32_t fromQ15) {
         }
         if(s_clipPending && !s_clipActive)
             startClips();
-        const int32_t target = settingsLevel();
+        const int32_t target = s_soundLevel;
         if(target != level.to) {
             fadeStart(level, fadeValue(level), target, fadeSamples(AUDIO_LEVEL_CHANGE_MS));
-            serialPrintf("Audio: level %d", (int)target);
+            const int32_t d = target - loggedLevel;
+            if((d < 0 ? -d : d) * 8 > loggedLevel || (target == 0) != (loggedLevel == 0)) { // ≥ 1 dB oder still
+                serialPrintf("Audio: level %d", (int)target);
+                loggedLevel = target;
+            }
         }
+        const int32_t voiceTarget = s_voiceLevel;
+        if(voiceTarget != voice.to)
+            fadeStart(voice, fadeValue(voice), voiceTarget, fadeSamples(AUDIO_LEVEL_CHANGE_MS));
         // Hintergrund während einer Ansage absenken, danach zurück
         if(s_clipActive != ducked) {
             ducked = s_clipActive;
             fadeStart(duck, fadeValue(duck), ducked ? AUDIO_DUCK_Q15 : GAIN_FULL_Q15, fadeSamples(AUDIO_DUCK_MS));
         }
         const int32_t lv = fadeValue(level);
+        const int32_t vv = fadeNext(voice, AUDIO_FRAMES); // Ansage: ein Wert je Block genügt
         const int32_t envNow = fadeValue(env); // für die Ansage: so laut wie der Klang (vor der Absenkung)
         const int32_t gStart = (((lv * fadeValue(env)) >> 15) * fadeValue(duck)) >> 15;
         const int32_t gEnd = (((fadeNext(level, AUDIO_FRAMES) * fadeNext(env, AUDIO_FRAMES)) >> 15)
@@ -333,7 +347,7 @@ static void playLoop(uint8_t sound, uint32_t fadeInMs, int32_t fromQ15) {
         }
         const bool clip = takeClipBlock();
         const int64_t beforeWrite = esp_timer_get_time();
-        const int32_t clipGain = s_sound == SOUND_OFF ? lv : (lv * envNow) >> 15;
+        const int32_t clipGain = s_sound == SOUND_OFF ? vv : (vv * envNow) >> 15;
         writeBlock(gStart, gEnd, clip ? s_clipBlock : nullptr, clipGain);
         // Normal liegen ≈ 10 ms zwischen zwei Schreibvorgängen (der Write blockiert, bis Platz ist). Viel mehr
         // heißt: Der Task kam nicht dran (andere Tasks mit höherer Priorität, Flash-Zugriff) — ab 80 ms läuft der
@@ -385,7 +399,7 @@ static void opusTestTask(void*) {
     s_sound = SOUND_OFF;
     serialPrintf("Audio: Opus-Test start (%d Pakete, Decoder %d Byte)", OPUS_TEST_PACKETS, decSize);
     int16_t pcm[OPUS_MAX_FRAME];
-    const int32_t gain = settingsLevel(); // Prototyp: eingestellte Lautstärke, ohne Blende
+    const int32_t gain = s_voiceLevel; // Prototyp: Ansage-Lautstärke, ohne Blende
     int skip = OPUS_TEST_PRESKIP_48K / 2; // pre-skip ist in 48-kHz-Proben angegeben, wir dekodieren mit 24 kHz
     int fill = 0;                          // Proben, die schon in s_buf (erste Hälfte, mono) stehen
     uint32_t offset = 0;
@@ -585,6 +599,10 @@ static void audioTask(void*) {
 
 void initAudio(const SystemSettings* settings) {
     s_settings = settings;
+    // Lautstärke bis zum ersten audioSetLevel: die der Szenen
+    s_soundLevel = levelQ15(settings->volume, settings->speaker4Ohm, settings->speakerPower);
+    s_voiceLevel = limitQ15(voiceGainQ15(volumeQ15(settings->volume), settings->voiceBoost), settings->speaker4Ohm,
+                            settings->speakerPower);
     // Nach Deep Sleep: Hold der Pins lösen (gesetzt in audioPrepareDeepSleep, nur bei eingeschaltetem Lautsprecher)
     if(settings->speakerOn) {
         gpio_hold_dis((gpio_num_t)PIN_I2S_BCLK);

@@ -8,6 +8,8 @@
   import { isMockEnabled } from "./lib/mockData.js";
   import SpeechAnnouncements from "./components/SpeechAnnouncements.svelte";
   import SoundPreview from "./components/SoundPreview.svelte";
+  import LevelCurve from "./components/LevelCurve.svelte";
+  import TestRunButton from "./components/TestRunButton.svelte";
   import { limits, applyLimits } from "./stores/limitsStore.js";
   import SystemMonitor from "./components/SystemMonitor.svelte";
   import EventLog from "./components/EventLog.svelte";
@@ -95,6 +97,7 @@
   let warningsEnabled = true;
   let deepSleepEnabled = true;
   let ledCount = 4;        // Anzahl der LEDs im Streifen
+  let animationSpeed = 200; // Animationstempo (ms je Durchlauf, Atmen/Flamme)
   let tsfFallbackEnabled = true;
   let tsfStatus = null;
   let rdsClockEnabled = false;
@@ -109,7 +112,58 @@
   let speakerOn = false;
   let speaker4Ohm = false;
   let speakerPower = 3; // Belastbarkeit-Stufe → SPEAKER_WATTS
-  let volume = 3;       // Lautstärke-Stufe 0 (leise) … 7 (Grenze des Lautsprechers)
+  let volume = 3;       // Lautstärke der Szenen-Klänge, Stufe 0 (leise) … 7 (Grenze des Lautsprechers)
+  let voiceBoost = 6;   // Ansagen gegenüber dem Klang: Stufe 0–8 = −12 … +12 dB, 4 = gleich
+  const VOICE_BOOST_DB_STEP = 3, VOICE_BOOST_ZERO = 4, VOICE_BOOST_MAX = 8; // wie audio_gain.h
+  // Ansagen-Stufe → Text mit Vorzeichen, z. B. „+6 dB“, „0 dB“, „−3 dB“
+  const voiceDb = (v) => {
+    const db = (v - VOICE_BOOST_ZERO) * VOICE_BOOST_DB_STEP;
+    return (db > 0 ? "+" : db < 0 ? "−" : "") + Math.abs(db) + " dB";
+  };
+  // Füllung eines Reglers in Prozent der Spur (für die blaue Linie, siehe .sound-range)
+  const pct = (v, max) => (v * 100) / max;
+  // Wecker und Schlafen (Systemeinstellungen): Dauer (min), Klang, Helligkeits- und
+  // Lautstärke-Kurve (Stufe 0 = aus … 7, Mitte an Position 0–7 = 1/9 … 8/9 der Dauer), Diagramm: LevelCurve.svelte
+  let alarmDuration = 30;
+  let goodNightDuration = 30;
+  let alarmSound = 0;
+  let goodNightSound = 0;
+  let alarmCurve = { start: 2, mid: 4, end: 5, midPos: 2 };
+  let goodNightCurve = { start: 3, mid: 2, end: 0, midPos: 3 };
+  let alarmLightCurve = { start: 1, mid: 7, end: 7, midPos: 5 };
+  let getupPct = [25, 50, 75]; // Aufsteh-Ansagen Stufe 1–3 in % der Weckdauer
+  let getupSayTime = true;      // nach jeder Aufsteh-Ansage die Uhrzeit
+  const GETUP_COLOR = "#7a8794"; // Marker der Aufsteh-Ansagen
+  let goodNightLightCurve = { start: 7, mid: 4, end: 0, midPos: 3 };
+  const LIGHT_COLOR = "#e8913a", VOLUME_COLOR = "#5b7fd6"; // Linienfarben in Wecker und Schlafen: Helligkeit orange, Lautstärke blau
+  // Linien für das gemeinsame Diagramm (LevelCurve.svelte): Helligkeit, mit Lautsprecher dazu die Lautstärke
+  function curveLines(light, volume, lightKey, volumeKey, withVolume) {
+    const out = [{ key: lightKey, curve: light, color: LIGHT_COLOR, label: $t("set.curve.light") }];
+    if (withVolume) out.push({ key: volumeKey, curve: volume, color: VOLUME_COLOR, label: $t("set.curve.title") });
+    return out;
+  }
+  // Vorschau beim Halten eines Punkts: Helligkeits-Linien zeigen die Stufe an der Lampe, Lautstärke-Linien spielen
+  // den Klang des Abschnitts (ohne Klang: Probeton) in dieser Lautstärke; Loslassen stellt alles wieder her
+  function previewCurve(e) {
+    const { key, level } = e.detail;
+    const light = key.endsWith("LightCurve");
+    const sound = key.startsWith("alarm") ? alarmSound : goodNightSound;
+    postJson("/curve_preview", light ? { kind: "light", level } : { kind: "volume", level, sound }).catch(() => {});
+  }
+  function previewEnd() {
+    postJson("/curve_preview", { kind: "stop" }).catch(() => {});
+  }
+
+  // Geänderte Kurve aus dem Diagramm übernehmen und speichern
+  function saveCurve(e) {
+    const { key, curve } = e.detail;
+    if (key === "alarmLightCurve") alarmLightCurve = curve;
+    else if (key === "alarmCurve") alarmCurve = curve;
+    else if (key === "goodNightLightCurve") goodNightLightCurve = curve;
+    else if (key === "goodNightCurve") goodNightCurve = curve;
+    saveSpeakerField(key, curve);
+  }
+  $: sounds = Array.from({ length: $limits.soundCount || 1 }, (_, id) => id); // 0 = Aus
   const SPEAKER_WATTS = [0.25, 0.5, 0.75, 1, 1.5, 2, 2.5, 3];
 
   // Persönliches: Name der Lampe und Party-Tage (eigener Speichern-Knopf)
@@ -185,6 +239,18 @@
       speaker4Ohm = s.speaker4Ohm ?? false;
       speakerPower = s.speakerPower ?? 3;
       volume = s.volume ?? 3;
+      voiceBoost = s.voiceBoost ?? 6;
+      if (s.alarmCurve) alarmCurve = s.alarmCurve;
+      if (s.goodNightCurve) goodNightCurve = s.goodNightCurve;
+      if (s.alarmLightCurve) alarmLightCurve = s.alarmLightCurve;
+      if (Array.isArray(s.getupPct)) getupPct = s.getupPct;
+      getupSayTime = s.getupSayTime ?? true;
+      if (s.goodNightLightCurve) goodNightLightCurve = s.goodNightLightCurve;
+      alarmDuration = s.alarmDuration ?? 30;
+      goodNightDuration = s.goodNightDuration ?? 30;
+      alarmSound = s.alarmSound ?? 0;
+      goodNightSound = s.goodNightSound ?? 0;
+      animationSpeed = s.animationSpeed ?? 200;
       personalName = s.lampName || "";
       personalDays = (s.celebrations || []).map((c) => ({ month: c.month, day: c.day }));
       personalOriginal = JSON.stringify({ n: personalName, d: personalDays });
@@ -222,7 +288,8 @@
     }
   }
 
-  // Speichert eine Lautsprecher-Stufe (speaker4Ohm, speakerPower, volume) sofort; bei Fehler Stand neu laden
+  // Speichert ein Feld der Systemeinstellungen sofort (Töne, Wecker, Schlafen, Animationstempo); bei Fehler Stand
+  // neu laden
   async function saveSpeakerField(field, value) {
     try {
       await postJson("/set_system_config", { [field]: value });
@@ -232,37 +299,17 @@
     }
   }
 
-  // Probeton: die Lampe spielt 3 s den Sanften Ton (auch bei ausgeschaltetem Lautsprecher, zum Prüfen der
-  // Verdrahtung); der Knopf bleibt so lange gesperrt. Bei RDS an lehnt die Lampe mit 409 ab.
-  // Ist der Lautsprecher noch aus, fragt die Oberfläche danach „Ton gehört?“ — nur „Ja“ schaltet ihn ein.
-  let speakerTestBusy = false;
-  let askHeard = false;   // Frage „Ton gehört?“ sichtbar
-  let heardNo = false;    // „Nein“ gewählt → Hinweis zur Verdrahtung
-  async function handleSpeakerTest() {
-    speakerTestBusy = true;
-    askHeard = false;
-    heardNo = false;
-    try {
-      await postJson("/speaker_test");
-      messageStore.show("success", $t("set.sound.testPlaying"));
-      await new Promise((r) => setTimeout(r, 3300));
-      askHeard = !speakerOn;
-    } catch (e) {
-      showError($t("set.sound.testFailed"), e);
-    } finally {
-      speakerTestBusy = false;
+  // Ganzzahl-Feld in [min, max] prüfen und speichern; ungültig → Meldung und Anzeige zurück auf `current`
+  function saveIntField(field, event, min, max, current, label) {
+    const raw = event.target.value;
+    const v = Number(raw);
+    if (raw === "" || !Number.isInteger(v) || v < min || v > max) {
+      messageStore.show("error", $t("set.err.range", { label, min, max }));
+      event.target.value = current;
+      return null;
     }
-  }
-
-  // Antwort auf „Ton gehört?“: Ja → Lautsprecher einschalten; Nein → Hinweis, Lautsprecher bleibt aus
-  async function answerHeard(heard) {
-    askHeard = false;
-    if (!heard) {
-      heardNo = true;
-      return;
-    }
-    speakerOn = true;
-    await handleSpeakerToggle();
+    saveSpeakerField(field, v);
+    return v;
   }
 
   // Belastbarkeit als Text in der gewählten Sprache, z. B. Stufe 0 → "0,25 W" (de) bzw. "0.25 W" (en)
@@ -1171,6 +1218,94 @@
     {/if}
   </div>
 
+  <!-- Accordion: Wecker (Weckdauer, Klang, zeitlicher Verlauf von Helligkeit und Lautstärke, Testlauf 1 min) -->
+  <div class="acc-item" class:open={openSection === "alarm"}>
+    <button class="acc-head" type="button" on:click={() => toggleSection("alarm")}>
+      <span class="acc-icon">{openSection === "alarm" ? "▾" : "▸"}</span>
+      {$t("set.acc.alarm")}
+    </button>
+    {#if openSection === "alarm"}
+      <div class="acc-body">
+        <fieldset class="plain" disabled={!$online}>
+        <div class="group">
+          <!-- Weckdauer in min (Einheit steht im Standard darunter): Weckzeit = Beginn, Licht und Klang nach ihren
+               Kurven, danach aus -->
+          <div class="nrow">
+            <label for="alarmDuration">{$t("set.alarm.duration")}<small class="std">{stdText($limits.defaults.durationMin, "min", $t)}</small></label>
+            <input id="alarmDuration" type="number" min="1" max={$limits.durationMax} value={alarmDuration}
+              on:change={(e) => { const v = saveIntField("alarmDuration", e, 1, $limits.durationMax, alarmDuration, $t("set.alarm.duration")); if (v !== null) alarmDuration = v; }} />
+          </div>
+          {#if speakerOn}
+            <div class="nrow nrow-wide">
+              <label for="alarmSound">{$t("main.sound")}</label>
+              <select id="alarmSound" value={alarmSound}
+                on:change={(e) => { alarmSound = Number(e.target.value); saveSpeakerField("alarmSound", alarmSound); }}>
+                {#each sounds as id}<option value={id}>{$t("sound." + id)}</option>{/each}
+              </select>
+            </div>
+            <!-- nach jeder Aufsteh-Ansage „Es ist …“ (Standard an) -->
+            <label class="warnings-label getup-time">
+              <input type="checkbox" bind:checked={getupSayTime}
+                on:change={() => saveSpeakerField("getupSayTime", getupSayTime)} />
+              {$t("set.alarm.getupSayTime")}
+            </label>
+          {/if}
+        </div>
+        <!-- Zeitlicher Verlauf: Helligkeit und (mit Lautsprecher) Lautstärke in einem Diagramm -->
+        <div class="group">
+          <span class="rubric">{$t("set.curve.heading")}</span>
+          <!-- mit Lautsprecher: Marker 1–3 = Aufsteh-Ansagen (getupPct, % der Weckdauer) -->
+          <LevelCurve durationMin={alarmDuration}
+            lines={curveLines(alarmLightCurve, alarmCurve, "alarmLightCurve", "alarmCurve", speakerOn)}
+            marks={speakerOn ? { values: getupPct, color: GETUP_COLOR, label: $t("set.curve.getup") } : null}
+            on:change={saveCurve} on:preview={previewCurve} on:previewEnd={previewEnd}
+            on:marks={(e) => { getupPct = e.detail; saveSpeakerField("getupPct", getupPct); }} />
+        </div>
+        <TestRunButton mode="alarm" label={$t("set.testRun.alarm")} />
+        </fieldset>
+      </div>
+    {/if}
+  </div>
+
+  <!-- Accordion: Schlafen (Gute-Nacht-Dauer, Klang, zeitlicher Verlauf von Helligkeit und Lautstärke, Testlauf 1 min) -->
+  <div class="acc-item" class:open={openSection === "sleep"}>
+    <button class="acc-head" type="button" on:click={() => toggleSection("sleep")}>
+      <span class="acc-icon">{openSection === "sleep" ? "▾" : "▸"}</span>
+      {$t("set.acc.sleep")}
+    </button>
+    {#if openSection === "sleep"}
+      <div class="acc-body">
+        <fieldset class="plain" disabled={!$online}>
+        <div class="group">
+          <!-- Gute-Nacht-Dauer in min (Einheit steht im Standard darunter) -->
+          <div class="nrow">
+            <label for="goodNightDuration">{$t("set.sleep.duration")}<small class="std">{stdText($limits.defaults.durationMin, "min", $t)}</small></label>
+            <input id="goodNightDuration" type="number" min="1" max={$limits.durationMax} value={goodNightDuration}
+              on:change={(e) => { const v = saveIntField("goodNightDuration", e, 1, $limits.durationMax, goodNightDuration, $t("set.sleep.duration")); if (v !== null) goodNightDuration = v; }} />
+          </div>
+          {#if speakerOn}
+            <div class="nrow nrow-wide">
+              <label for="goodNightSound">{$t("main.sound")}</label>
+              <select id="goodNightSound" value={goodNightSound}
+                on:change={(e) => { goodNightSound = Number(e.target.value); saveSpeakerField("goodNightSound", goodNightSound); }}>
+                {#each sounds as id}<option value={id}>{$t("sound." + id)}</option>{/each}
+              </select>
+            </div>
+          {/if}
+        </div>
+        <!-- Zeitlicher Verlauf: Helligkeit und (mit Lautsprecher) Lautstärke in einem Diagramm -->
+        <div class="group">
+          <span class="rubric">{$t("set.curve.heading")}</span>
+          <LevelCurve durationMin={goodNightDuration}
+            lines={curveLines(goodNightLightCurve, goodNightCurve, "goodNightLightCurve", "goodNightCurve", speakerOn)}
+            on:change={saveCurve} on:preview={previewCurve} on:previewEnd={previewEnd} />
+        </div>
+        <TestRunButton mode="goodnight" label={$t("set.testRun.goodNight")} />
+        </fieldset>
+      </div>
+    {/if}
+  </div>
+
   <!-- Accordion: WLAN -->
   <div class="acc-item" class:open={openSection === "wifi"}>
     <button class="acc-head" type="button" on:click={() => toggleSection("wifi")}>
@@ -1647,6 +1782,13 @@
             <input id="ledCount" type="number" min="1" max={$limits.maxLeds} value={ledCount}
               on:change={handleLedCountChange} />
           </div>
+          <!-- Animationstempo (Atmen, Flamme): ms je Durchlauf, kleiner = schneller -->
+          <div class="nrow nrow-unit">
+            <label for="animationSpeed">{$t("set.led.speed")}<small class="std">{stdText($limits.defaults.animationSpeed ?? 200, "ms", $t)}</small></label>
+            <input id="animationSpeed" type="number" min="10" max="65535" value={animationSpeed}
+              on:change={(e) => { const v = saveIntField("animationSpeed", e, 10, 65535, animationSpeed, $t("set.led.speed")); if (v !== null) animationSpeed = v; }} />
+            <span>ms</span>
+          </div>
         </div>
 
         <section class="warnings-section group">
@@ -1681,29 +1823,42 @@
         <fieldset class="plain" disabled={!$online}>
         <section class="warnings-section group">
           <label class="warnings-label">
-            <!-- Einschalten nur über „Testen“ → „Ton gehört? Ja“ (Verdrahtung bestätigt); ausschalten geht immer -->
+            <!-- Einschalten nur bei ausgeschaltetem RDS (gleiche Pins); ausschalten geht immer -->
             <input type="checkbox" bind:checked={speakerOn}
-              disabled={!speakerOn}
+              disabled={!speakerOn && rdsClockEnabled}
               on:change={handleSpeakerToggle} />
             {$t("set.sound.speaker")}
           </label>
           <small>{$t("set.sound.speakerHint")}</small>
-          {#if !speakerOn && !rdsClockEnabled}
-            <small>{$t("set.sound.enableHint")}</small>
-          {/if}
           {#if rdsClockEnabled && !speakerOn}
             <div class="fallback-status"><span>{$t("set.sound.rdsOn")}</span></div>
           {/if}
         </section>
 
         <div class="group">
-          <!-- Lautstärke: eine für alle Klänge, 8 Stufen; gespeichert beim Loslassen -->
+          <!-- Lautstärke der Szenen-Klänge, 8 Stufen; gespeichert beim Loslassen -->
           <div class="nrow nrow-text">
             <label for="volume">{$t("set.sound.volume")}<small class="std">{stdText($limits.defaults.volume + 1, "", $t)}</small></label>
             <span class="sound-level">{volume + 1} / {SPEAKER_WATTS.length}</span>
           </div>
+          <!-- blaue Linie von links bis zum Regler -->
           <input id="volume" class="sound-range" type="range" min="0" max={SPEAKER_WATTS.length - 1} step="1"
+            style="--fill-from: 0%; --fill-to: {pct(volume, SPEAKER_WATTS.length - 1)}%"
             bind:value={volume} on:change={() => saveSpeakerField("volume", volume)} />
+
+          <!-- Ansagen gegenüber dem Klang (Szene, Wecker- und Gute-Nacht-Kurve): −12 … +12 dB, Mitte = gleich laut;
+               blaue Linie von der Mitte bis zum Regler -->
+          <div class="nrow nrow-text">
+            <label for="voiceBoost">{$t("set.sound.voiceBoost")}<small class="std">{stdText(voiceDb($limits.defaults.voiceBoost ?? 6), "", $t)}</small></label>
+            <span class="sound-level">{voiceDb(voiceBoost)}</span>
+          </div>
+          <input id="voiceBoost" class="sound-range" type="range" min="0" max={VOICE_BOOST_MAX} step="1"
+            style="--fill-from: {Math.min(50, pct(voiceBoost, VOICE_BOOST_MAX))}%; --fill-to: {Math.max(50, pct(voiceBoost, VOICE_BOOST_MAX))}%"
+            bind:value={voiceBoost} on:change={() => saveSpeakerField("voiceBoost", voiceBoost)} />
+          <small class="nrow-hint">{$t("set.sound.voiceBoostHint")}</small>
+        </div>
+
+        <div class="group">
 
           <!-- Lautsprecher: Widerstand und Belastbarkeit ergeben die Obergrenze der Lautstärke -->
           <div class="nrow">
@@ -1722,27 +1877,6 @@
             </select>
           </div>
           <small class="nrow-hint">{$t("set.sound.powerHint")}</small>
-        </div>
-
-        <!-- Probeton: 3 s Sanfter Ton; nicht bei RDS an (gleiche Pins) -->
-        <div class="group">
-          <button class="btn-small btn-blue" type="button" disabled={speakerTestBusy || rdsClockEnabled}
-            on:click={handleSpeakerTest}>
-            {speakerTestBusy ? $t("set.sound.testBusy") : $t("set.sound.test")}
-          </button>
-          <small class="nrow-hint">{$t("set.sound.testHint")}</small>
-          {#if askHeard}
-            <div class="nrow nrow-text heard-ask">
-              <span>{$t("set.sound.heardAsk")}</span>
-              <span>
-                <button class="btn-small btn-blue" type="button" on:click={() => answerHeard(true)}>{$t("set.sound.heardYes")}</button>
-                <button class="btn-small" type="button" on:click={() => answerHeard(false)}>{$t("set.sound.heardNo")}</button>
-              </span>
-            </div>
-          {/if}
-          {#if heardNo}
-            <div class="fallback-status"><span>{$t("set.sound.heardNoHint")}</span></div>
-          {/if}
         </div>
 
         <!-- Klänge probehören und Ansagen: nur bei eingeschaltetem Lautsprecher (P4.3) -->
@@ -2193,12 +2327,13 @@
   .nrow.nrow-text {
     grid-template-columns: auto minmax(0, 1fr);
   }
-
-  /* Töne: Frage „Ton gehört?“ mit Ja/Nein in einer Zeile */
-  .heard-ask {
+  /* Checkbox „Uhrzeit nach Aufstehen“ mit Abstand zur Zeile darüber */
+  .getup-time {
     margin-top: 0.5rem;
-    gap: 0.5rem;
-    flex-wrap: wrap;
+  }
+  /* Auswahl mit längeren Namen (Klang): breiteres Feld */
+  .nrow.nrow-wide {
+    grid-template-columns: minmax(0, 1fr) 10rem;
   }
 
   /* Töne: Stufe rechtsbündig neben „Lautstärke“, Regler über die ganze Breite darunter */
@@ -2209,6 +2344,19 @@
   .sound-range {
     width: 100%;
     margin: 0.25rem 0 0;
+  }
+  /* Spur mit blauer Linie zwischen --fill-from und --fill-to (Szenen: 0 bis Regler, Ansagen: Mitte bis Regler) */
+  .sound-range::-webkit-slider-runnable-track {
+    background: linear-gradient(to right,
+      var(--pico-range-border-color, var(--pico-muted-border-color)) var(--fill-from),
+      var(--pico-primary) var(--fill-from), var(--pico-primary) var(--fill-to),
+      var(--pico-range-border-color, var(--pico-muted-border-color)) var(--fill-to));
+  }
+  .sound-range::-moz-range-track {
+    background: linear-gradient(to right,
+      var(--pico-range-border-color, var(--pico-muted-border-color)) var(--fill-from),
+      var(--pico-primary) var(--fill-from), var(--pico-primary) var(--fill-to),
+      var(--pico-range-border-color, var(--pico-muted-border-color)) var(--fill-to));
   }
 
   /* Minutenzeile: Bezeichnung | Feld | Einheit (wie die Dauer auf der Startseite) */

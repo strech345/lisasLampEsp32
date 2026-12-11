@@ -41,7 +41,9 @@ static_assert(SECRET_PW_OK(SECRET_AP_PASSWORD) && SECRET_PW_OK(SECRET_EXT_PASSWO
 static Preferences preferences;
 
 static const char* const PREF_NAMESPACE = "lisas_lamp_cfg";
-static const char* const CONFIG_KEY = "fullConfig";
+static const char* const LIGHT_KEY = "lightConfig"; // Szenen, aktive Szene, Helligkeit
+static const char* const ALARM_KEY = "alarmConfig"; // Weckzeiten
+static const char* const OLD_CONFIG_KEY = "fullConfig"; // bis 12.2026 Szenen + Wecker zusammen: wird gelöscht
 
 // Generischer Helfer: speichert ein beliebiges Struct in den Flash-Speicher
 template<typename T>
@@ -60,95 +62,89 @@ static bool saveStruct(const char* key, const T& data) {
     return false;
 }
 
-static FullConfig pendingConfig;
+static LightConfig pendingLight;
 static unsigned long lastSaveRequestTime = 0;
 
-// Speichert die Konfiguration; mit debounce=true wird der Schreibvorgang um 5 Sekunden verzögert
+// Speichert das Licht; mit debounce=true wird der Schreibvorgang um 5 Sekunden verzögert
 // (verhindert Flash-Verschleiß bei häufigem Drehen am Encoder)
-bool saveFullConfig(const FullConfig& config, bool debounce) {
+bool saveLightConfig(const LightConfig& config, bool debounce) {
     if(debounce) {
-        pendingConfig = config;
+        pendingLight = config;
         lastSaveRequestTime = millis();
         return true;
     }
     lastSaveRequestTime = 0;
-    return saveStruct(CONFIG_KEY, config);
+    return saveStruct(LIGHT_KEY, config);
+}
+
+bool saveAlarmConfig(const AlarmConfig& config) {
+    return saveStruct(ALARM_KEY, config);
 }
 
 // Führt verzögerten Schreibvorgang aus wenn 5 Sekunden seit letzter Änderung vergangen sind
 void checkToSave() {
     if(lastSaveRequestTime != 0) {
         if(millis() - lastSaveRequestTime >= 5000) {
-            serialPrint("Debounced: Saving FullConfig after 5s");
-            saveFullConfig(pendingConfig, false);
+            serialPrint("Debounced: Saving lightConfig after 5s");
+            saveLightConfig(pendingLight, false);
         }
     }
 }
 
-// Schreibt eine per Debounce ausstehende FullConfig sofort (no-op wenn nichts aussteht).
+// Schreibt ein per Debounce ausstehendes Licht sofort (no-op wenn nichts aussteht).
 // Muss vor Deep Sleep und vor ESP.restart() aufgerufen werden, sonst geht die Änderung verloren.
 void flushPendingSave() {
     if(lastSaveRequestTime == 0)
         return; // nichts ausstehend
-    serialPrint("Flush: Saving pending FullConfig immediately");
-    saveFullConfig(pendingConfig, false); // setzt lastSaveRequestTime wieder auf 0
+    serialPrint("Flush: Saving pending lightConfig immediately");
+    saveLightConfig(pendingLight, false); // setzt lastSaveRequestTime wieder auf 0
 }
 
-// Lädt die gespeicherte Konfiguration aus dem Flash-Speicher
-static bool loadFullConfig(FullConfig& config) {
+// Liest ein Struct aus dem Flash; false, wenn es fehlt oder die Größe nicht passt
+template<typename T>
+static bool loadStruct(const char* key, T& data) {
     if(!preferences.begin(PREF_NAMESPACE, true)) {
         serialPrint("Failed to open preferences for reading");
         return false;
     }
-
-    size_t bytesRead = preferences.getBytes(CONFIG_KEY, &config, sizeof(FullConfig));
+    size_t bytesRead = preferences.getBytes(key, &data, sizeof(T));
     preferences.end();
-
-    if(bytesRead == sizeof(FullConfig)) {
-        serialPrint("FullConfig loaded successfully!");
+    if(bytesRead == sizeof(T)) {
+        serialPrintf("%s loaded successfully!", key);
         return true;
-    } else {
-        serialPrintf("Failed to load FullConfig. Bytes read: %u", (unsigned)bytesRead);
-        return false;
     }
+    serialPrintf("Failed to load %s. Bytes read: %u", key, (unsigned)bytesRead);
+    return false;
 }
 
-// Gibt eine Konfiguration mit Standardwerten zurück
-FullConfig getDefaultFullConfig() {
-    FullConfig defaultConfig;
-
-    // Standard-Sets: 1 Neutralweiß statisch, 2 Warmweiß atmend (aktiv), 3 Kerzenlicht als Flamme
-    memset(defaultConfig.sets, 0, sizeof(defaultConfig.sets));
-    defaultConfig.sets[0] = {1, 0, SOUND_OFF, {255, 255, 255}};
-    defaultConfig.sets[1] = {2, 1, SOUND_OFF, {255, 255, 255}};
-    defaultConfig.sets[2] = {4, 2, SOUND_OFF, {255, 255, 255}};
-    defaultConfig.setCount = 3;
-    defaultConfig.activeSet = 1;
-    defaultConfig.brightnessMode = 7; // Maximale Helligkeit
-
-    for(int i = 0; i < MAX_ALARMS; ++i) {
-        defaultConfig.alarms[i] = {0, 0, 0, false, false, 0, 0, 0};
-    }
-    defaultConfig.goodNightDuration = DEFAULT_DURATION_MIN;
-    defaultConfig.alarmDuration = DEFAULT_DURATION_MIN;
-    defaultConfig.animationSpeed = 200;
-    defaultConfig.alarmSound = SOUND_OFF;     // Klang für Wecker und Gute Nacht wählt man selbst
-    defaultConfig.goodNightSound = SOUND_OFF;
-    defaultConfig.alarmAnnounceMin = 0; // aus
-
-    return defaultConfig;
+// Standard-Licht: 1 Neutralweiß statisch, 2 Warmweiß atmend (aktiv), 3 Kerzenlicht als Flamme, volle Helligkeit
+LightConfig getDefaultLightConfig() {
+    LightConfig c;
+    memset(&c, 0, sizeof(c));
+    c.sets[0] = {1, 0, SOUND_OFF, {255, 255, 255}};
+    c.sets[1] = {2, 1, SOUND_OFF, {255, 255, 255}};
+    c.sets[2] = {4, 2, SOUND_OFF, {255, 255, 255}};
+    c.setCount = 3;
+    c.activeSet = 1;
+    c.brightnessMode = 7;
+    return c;
 }
 
-// Überschreibt die gespeicherte Konfiguration mit den Standardwerten
-bool resetFullConfig() {
-    serialPrint("Resetting FullConfig to defaults...");
-    FullConfig defaultConfig = getDefaultFullConfig();
-    if(!saveFullConfig(defaultConfig, false)) {
-        serialPrint("Failed to save default config during reset.");
-        return false;
-    }
-    serialPrint("FullConfig successfully reset to defaults.");
-    return true;
+// Standard-Weckzeiten: alle Plätze leer
+AlarmConfig getDefaultAlarmConfig() {
+    AlarmConfig c;
+    memset(&c, 0, sizeof(c));
+    return c;
+}
+
+bool resetLightConfig() {
+    serialPrint("Resetting lightConfig to defaults...");
+    return saveLightConfig(getDefaultLightConfig(), false);
+}
+
+bool resetAlarmConfig() {
+    serialPrint("Resetting alarmConfig to defaults...");
+    return saveAlarmConfig(getDefaultAlarmConfig());
 }
 
 // Prüft ob ein Struct im Flash existiert und die richtige Größe hat; bei Abweichung Reset aufrufen
@@ -168,10 +164,15 @@ static bool ensureStructExists(const char* key, size_t expectedSize, bool (*rese
     return true;
 }
 
-// Stellt sicher dass eine gültige FullConfig im Flash vorhanden ist
-static bool ensureConfigExistsAndResetIfNot() {
-    serialPrint("Checking if FullConfig exists...");
-    return ensureStructExists(CONFIG_KEY, sizeof(FullConfig), resetFullConfig);
+// Entfernt den alten gemeinsamen Eintrag "fullConfig" (Szenen + Wecker bis 12.2026), falls er noch da ist
+static void removeOldConfigKey() {
+    if(!preferences.begin(PREF_NAMESPACE, false))
+        return;
+    if(preferences.isKey(OLD_CONFIG_KEY)) {
+        preferences.remove(OLD_CONFIG_KEY);
+        serialPrint("Alter Eintrag fullConfig entfernt");
+    }
+    preferences.end();
 }
 
 static const char* const SYSTEM_SETTINGS_KEY = "systemSettings";
@@ -232,6 +233,21 @@ SystemSettings getDefaultSystemSettings() {
     defaultSettings.speaker4Ohm = 1; // 4 Ω: strengere Grenze, sicher auch an einem 8-Ω-Lautsprecher
     defaultSettings.speakerPower = DEFAULT_SPEAKER_POWER;
     defaultSettings.volume = DEFAULT_VOLUME;
+    defaultSettings.voiceBoost = DEFAULT_VOICE_BOOST;
+    defaultSettings.alarmCurve = LevelCurve DEFAULT_ALARM_CURVE;
+    defaultSettings.goodNightCurve = LevelCurve DEFAULT_GOOD_NIGHT_CURVE;
+    defaultSettings.alarmLightCurve = LevelCurve DEFAULT_ALARM_LIGHT_CURVE;
+    defaultSettings.goodNightLightCurve = LevelCurve DEFAULT_GOOD_NIGHT_LIGHT_CURVE;
+    defaultSettings.animationSpeed = DEFAULT_ANIMATION_SPEED;
+    defaultSettings.alarmDuration = DEFAULT_DURATION_MIN;
+    {
+        const uint8_t getup[3] = DEFAULT_GETUP_PCT;
+        memcpy(defaultSettings.getupPct, getup, sizeof(getup));
+    }
+    defaultSettings.getupSayTime = true;
+    defaultSettings.goodNightDuration = DEFAULT_DURATION_MIN;
+    defaultSettings.alarmSound = SOUND_OFF; // Klang für Wecker und Gute Nacht wählt man selbst
+    defaultSettings.goodNightSound = SOUND_OFF;
     return defaultSettings;
 }
 
@@ -437,20 +453,35 @@ time_t loadLastKnownTime() {
     return (time_t)t;
 }
 
-// Lädt die Lampen-Konfiguration; fehlt sie oder passt die gespeicherte Größe nicht (Firmware-Update),
-// werden Standardwerte gespeichert und geliefert
-void loadFullConfigOrDefault(FullConfig& config) {
-    ensureConfigExistsAndResetIfNot();
-    if(!loadFullConfig(config)) {
-        serialPrint("Using default configuration");
-        config = getDefaultFullConfig();
+// Lädt Licht und Weckzeiten; fehlt ein Eintrag oder passt die gespeicherte Größe nicht (Firmware-Update), werden
+// Standardwerte gespeichert und geliefert. Danach plausibilisieren (lib/lamp_logic/config_sanitize.cpp): unmögliche
+// Werte nach einem Speicherfehler auf sichere Werte klemmen; korrigiert → gleich speichern.
+void loadLightConfigOrDefault(LightConfig& config) {
+    removeOldConfigKey();
+    serialPrint("Checking if lightConfig exists...");
+    ensureStructExists(LIGHT_KEY, sizeof(LightConfig), resetLightConfig);
+    if(!loadStruct(LIGHT_KEY, config)) {
+        serialPrint("Using default light config");
+        config = getDefaultLightConfig();
     }
-    // Plausibilisieren (lib/lamp_logic/config_sanitize.cpp): unmögliche Werte nach einem Speicherfehler auf
-    // sichere Werte klemmen, damit kein Modul mit kaputten Indizes arbeitet; korrigiert → gleich speichern
-    if(sanitizeFullConfig(config)) {
+    if(sanitizeLightConfig(config)) {
         logEventf(Ev::CONFIG_REPAIRED, "Config repaired after load");
-        serialPrint("FullConfig: unplausible Werte korrigiert");
-        saveFullConfig(config, false);
+        serialPrint("lightConfig: unplausible Werte korrigiert");
+        saveLightConfig(config, false);
+    }
+}
+
+void loadAlarmConfigOrDefault(AlarmConfig& config) {
+    serialPrint("Checking if alarmConfig exists...");
+    ensureStructExists(ALARM_KEY, sizeof(AlarmConfig), resetAlarmConfig);
+    if(!loadStruct(ALARM_KEY, config)) {
+        serialPrint("Using default alarm config");
+        config = getDefaultAlarmConfig();
+    }
+    if(sanitizeAlarmConfig(config)) {
+        logEventf(Ev::CONFIG_REPAIRED, "Config repaired after load");
+        serialPrint("alarmConfig: unplausible Werte korrigiert");
+        saveAlarmConfig(config);
     }
 }
 
@@ -460,7 +491,7 @@ static void terminate(char (&buf)[N]) {
     buf[N - 1] = '\0';
 }
 
-// Lädt die Systemeinstellungen; sonst wie loadFullConfigOrDefault() Standardwerte
+// Lädt die Systemeinstellungen; sonst wie loadLightConfigOrDefault() Standardwerte
 void loadSystemSettingsOrDefault(SystemSettings& settings) {
     ensureSystemSettingsExistsAndResetIfNot();
     if(!loadSystemSettings(settings)) {

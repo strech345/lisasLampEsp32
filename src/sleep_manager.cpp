@@ -36,10 +36,10 @@ static const unsigned long EVENT_LEAD_TIME_MS = 5UL * 60 * 1000;
 
 static bool* s_deepSleepEnabled = nullptr;
 static LampState* s_lampState = nullptr;
-static FullConfig* s_appConfig = nullptr;
+static LightConfig* s_light = nullptr;
 
 // Initialisiert das Modul mit Zeigern auf den globalen Zustand
-void initSleepManager(bool* pDeepSleepEnabled, LampState* pLampState, FullConfig* pAppConfig) {
+void initSleepManager(bool* pDeepSleepEnabled, LampState* pLampState, LightConfig* pLight) {
     // Nach dem Aufwachen aus Deep Sleep Pad-Hold der Encoder-Pins lösen (wurde vor dem Schlaf
     // gesetzt, damit der Pullup im Schlaf erhalten bleibt). Sonst würde pinMode() ignoriert.
     gpio_hold_dis((gpio_num_t)PIN_ENCODER_SW);
@@ -48,7 +48,7 @@ void initSleepManager(bool* pDeepSleepEnabled, LampState* pLampState, FullConfig
 
     s_deepSleepEnabled = pDeepSleepEnabled;
     s_lampState = pLampState;
-    s_appConfig = pAppConfig;
+    s_light = pLight;
 }
 
 
@@ -67,7 +67,7 @@ void checkToGoSleep() {
     if(*s_lampState != LAMP_STATE_DEFAULT && *s_lampState != LAMP_STATE_SLEEP)
         return;
 
-    if(*s_lampState == LAMP_STATE_DEFAULT && s_appConfig->brightnessMode != 0)
+    if(*s_lampState == LAMP_STATE_DEFAULT && s_light->brightnessMode != 0)
         return;
 
     long msToNextAlarm = getMillisToNextAlarm();

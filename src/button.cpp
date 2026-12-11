@@ -16,7 +16,7 @@
 #include "wifi_controller.h"
 #include "web_commands.h"
 
-static FullConfig* s_appConfig = nullptr;
+static LightConfig* s_light = nullptr;
 static LampState* s_lampState = nullptr;
 static WiFiTestTracker* s_wifiTracker = nullptr;
 
@@ -63,8 +63,8 @@ static int s_restClk = HIGH;
 static long s_lastDetentPos = 0;
 
 // Speichert Zeiger auf den globalen Zustand für die Callback-Funktionen
-void initButtonCallbacks(FullConfig* pAppConfig, LampState* pLampState, WiFiTestTracker* pWifiTracker) {
-    s_appConfig = pAppConfig;
+void initButtonCallbacks(LightConfig* pLight, LampState* pLampState, WiFiTestTracker* pWifiTracker) {
+    s_light = pLight;
     s_lampState = pLampState;
     s_wifiTracker = pWifiTracker;
 }
@@ -77,14 +77,14 @@ void setBrightnessManual(int newBrightness) {
         newBrightness = 0;
     if(newBrightness > 7)
         newBrightness = 7;
-    const int currentBrightness = s_appConfig->brightnessMode;
+    const int currentBrightness = s_light->brightnessMode;
     if(newBrightness == currentBrightness)
         return; // keine Änderung
 
-    s_appConfig->brightnessMode = (byte)newBrightness;
+    s_light->brightnessMode = (byte)newBrightness;
     serialPrintf("Brightness mode changed from %d to: %d", currentBrightness, newBrightness);
-    setBrightnessLevel(s_appConfig->brightnessMode); // setzt Helligkeit und zeigt sofort an
-    saveFullConfig(*s_appConfig, true);
+    setBrightnessLevel(s_light->brightnessMode); // setzt Helligkeit und zeigt sofort an
+    saveLightConfig(*s_light, true);
     switch(*s_lampState) {
     case LAMP_STATE_GOOD_NIGHT:
         stopGoodNightMode();
@@ -124,7 +124,7 @@ void myRotaryEncoderCallback(RotaryEncoderEventType eventType, int16_t value) {
         // Bedienung hat Vorrang vor der Hotspot-Animation
         dismissApAnimation();
         serialPrintf("Rotary encoder rotated by %d", (int)value);
-        setBrightnessManual(s_appConfig->brightnessMode + value);
+        setBrightnessManual(s_light->brightnessMode + value);
         break;
     }
     case RotaryEncoderEventType::ShortBootClick:

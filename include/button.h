@@ -25,7 +25,7 @@ void initRotaryEncoder(byte value, RotaryEncoderCallback callback);
 void rotary_loop(); // Muss in loop() aufgerufen werden
 
 // Initialisiert die Button-Callbacks mit Zeigern auf den globalen Lampenzustand
-void initButtonCallbacks(FullConfig* pAppConfig, LampState* pLampState, WiFiTestTracker* pWifiTracker);
+void initButtonCallbacks(LightConfig* pLight, LampState* pLampState, WiFiTestTracker* pWifiTracker);
 void myRotaryEncoderCallback(RotaryEncoderEventType eventType, int16_t value);
 // Helligkeit von Hand setzen (0 = aus … 7), sofort anzeigen und speichern — Drehknopf und Befehlszeile „led“.
 // Nur aus loop() aufrufen.

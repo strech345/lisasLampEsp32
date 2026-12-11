@@ -5,4 +5,8 @@
 
 // Einmal je loop()-Durchlauf nach updateLed() aufrufen. Grundzustand (ohne Hinweis-Überlagerung) Wecker → alarmSound,
 // Gute Nacht → goodNightSound, Normalbetrieb/Systemwarnung mit Helligkeit > 0 → Klang der aktiven Szene.
-void audioControlLoop(const FullConfig& config, const SystemSettings& settings);
+void audioControlLoop(const LightConfig& config, const SystemSettings& settings);
+
+// Vorschau beim Ziehen eines Lautstärke-Punkts im Diagramm (web_commands.cpp): Klang und Ansagen mit der Lautstärke
+// der Kurven-Stufe 0–7 statt der des Zustands; -1 = keine Vorschau
+void audioControlPreviewLevel(int8_t level);

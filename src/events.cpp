@@ -46,7 +46,8 @@ static bool s_haveLast = false;
 static int s_lastState = -1;
 static uint8_t s_lastActiveSet = 0;
 static uint8_t s_lastBrightness = 0;
-static FullConfig s_lastConfig; // ohne Szene/Helligkeit (die meldet "lamp")
+static LightConfig s_lastLight;  // ohne aktive Szene/Helligkeit (die meldet "lamp")
+static AlarmConfig s_lastAlarms;
 static uint32_t s_configRev = 0;
 static uint32_t s_lastLogSeq = 0;
 
@@ -61,8 +62,10 @@ void eventsLoop(const LampState* lampState) {
         return;
     }
 
-    FullConfig cfg;
-    copyConfigSnapshot(cfg); // Rohkopie (memcpy): gleiche Füllbytes, memcmp ist zuverlässig
+    LightConfig cfg;
+    AlarmConfig alarms;
+    copyLightSnapshot(cfg); // Rohkopien (memcpy): gleiche Füllbytes, memcmp ist zuverlässig
+    copyAlarmSnapshot(alarms);
     const uint8_t activeSet = cfg.activeSet, brightness = cfg.brightnessMode;
     cfg.activeSet = 0;
     cfg.brightnessMode = 0;
@@ -73,7 +76,8 @@ void eventsLoop(const LampState* lampState) {
         s_lastState = *lampState;
         s_lastActiveSet = activeSet;
         s_lastBrightness = brightness;
-        memcpy(&s_lastConfig, &cfg, sizeof(cfg));
+        memcpy(&s_lastLight, &cfg, sizeof(cfg));
+        memcpy(&s_lastAlarms, &alarms, sizeof(alarms));
         s_lastLogSeq = logSeq;
         return;
     }
@@ -88,8 +92,9 @@ void eventsLoop(const LampState* lampState) {
         s_events.send(buf, "lamp");
         serialPrintf("SSE lamp: %s", buf);
     }
-    if(memcmp(&cfg, &s_lastConfig, sizeof(cfg)) != 0) {
-        memcpy(&s_lastConfig, &cfg, sizeof(cfg));
+    if(memcmp(&cfg, &s_lastLight, sizeof(cfg)) != 0 || memcmp(&alarms, &s_lastAlarms, sizeof(alarms)) != 0) {
+        memcpy(&s_lastLight, &cfg, sizeof(cfg));
+        memcpy(&s_lastAlarms, &alarms, sizeof(alarms));
         s_configRev++;
         snprintf(buf, sizeof(buf), "{\"rev\":%lu}", (unsigned long)s_configRev);
         s_events.send(buf, "config");

@@ -6,11 +6,11 @@
 #include "types.h"
 
 // Initialisiert alle Zeiger auf den globalen Zustand (einmalig in setup() aufrufen)
-void initLampState(LampState* pLampState, bool* pWarningsEnabled, FullConfig* pAppConfig,
+void initLampState(LampState* pLampState, const SystemSettings* pSettings, LightConfig* pLight,
                    WiFiTestTracker* pWifiTracker);
 
 // Wendet den konfigurierten Farbmodus auf die LEDs an
-void checkAndApplyColorMode(const FullConfig& config);
+void checkAndApplyColorMode(const LightConfig& config);
 
 // Zustandsmaschine: bestimmt anhand aller aktiven Modi welcher LED-Effekt gilt
 void checkLampState();
@@ -30,6 +30,21 @@ bool isLampSwitchedOff();
 // Bricht den wartenden Hotspot bei einer Bedienung (Drücken/Drehen) ab: Animation und Hotspot aus;
 // beim Bestätigungs-Komet (langer Druck bei laufendem WLAN) nur die Animation; sonst ohne Wirkung
 bool dismissApAnimation(); // true wenn abgebrochen wurde
+
+// Testlauf aus Einstellungen → Töne: Wecker bzw. Gute Nacht sofort mit 1 min Dauer (Lautstärke-Kurve, Licht,
+// Ansagen wie echt); ein laufender Wecker/Gute-Nacht-Modus wird dafür beendet. Am Ende (Zeit um oder Stopp) kommt
+// der Zustand von vor dem Lauf zurück (Licht an bzw. aus wie vorher; war es Wecker/Gute Nacht: Licht an).
+enum TestRun : uint8_t { TEST_RUN_NONE = 0, TEST_RUN_ALARM, TEST_RUN_GOOD_NIGHT };
+void startTestRun(TestRun kind);
+// Testlauf abbrechen, Zustand von vorher; ohne Testlauf ohne Wirkung
+void stopTestRun();
+TestRun currentTestRun();
+uint32_t testRunLeftMs(); // Restzeit des Testlaufs (0 ohne)
+
+// Vorschau beim Ziehen eines Helligkeits-Punkts im Diagramm: Lampe zeigt Stufe 0–7, bis endBrightnessPreview()
+// den Zustand wiederherstellt (Farbe und Helligkeit wie vor der Vorschau). Periodische Anpassungen ruhen solange.
+void previewBrightness(uint8_t level);
+void endBrightnessPreview();
 
 // Wechselt das Szene um delta Schritte (zyklisch); Drehen bei gedrückter Taste
 void switchLightSet(int delta);

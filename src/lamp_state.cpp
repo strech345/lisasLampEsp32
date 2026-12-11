@@ -21,26 +21,30 @@
 
 // Zeiger auf den globalen Zustand — werden in initLampState() gesetzt
 static LampState* s_lampState = nullptr;
-static bool* s_warningsEnabled = nullptr;
-static FullConfig* s_appConfig = nullptr;
+static const SystemSettings* s_settings = nullptr; // Warnungen an/aus, Dauer von Wecker und Gute Nacht
+static LightConfig* s_light = nullptr;
 static WiFiTestTracker* s_wifiTracker = nullptr;
 
 // Interner Zustand des Moduls
 static LampState s_stateBeforeAlert = LAMP_STATE_DEFAULT; // wird nach einem Hinweis wiederhergestellt
 static bool s_apAnimationDismissed = false; // Nutzer hat während der Hotspot-Animation bedient
 static uint32_t s_pendingFlash = 0; // Farbe für kurzes Aufblitzen (Tasten-Feedback), 0 = keins
+static bool s_brightnessPreview = false; // Helligkeits-Vorschau aus dem Diagramm läuft
+static bool s_testRestore = false;  // Testlauf gestartet: an seinem Ende s_stateBeforeTest wiederherstellen
+static LampState s_stateBeforeTest = LAMP_STATE_DEFAULT; // Grundzustand vor dem Testlauf
 
 // Initialisiert das Modul mit Zeigern auf die globalen Variablen aus main.cpp
-void initLampState(LampState* pLampState, bool* pWarningsEnabled, FullConfig* pAppConfig,
+void initLampState(LampState* pLampState, const SystemSettings* pSettings, LightConfig* pLight,
                    WiFiTestTracker* pWifiTracker) {
     s_lampState = pLampState;
-    s_warningsEnabled = pWarningsEnabled;
-    s_appConfig = pAppConfig;
+    s_settings = pSettings;
+    setAnimationSpeed(s_settings->animationSpeed); // setup() hat die Farbe schon vorher mit dem Standard-Tempo gesetzt
+    s_light = pLight;
     s_wifiTracker = pWifiTracker;
 }
 
 // Setzt die LED-Farbe passend zum konfigurierten Farbmodus (Weiß-Töne oder Custom-RGB)
-void checkAndApplyColorMode(const FullConfig& config) {
+void checkAndApplyColorMode(const LightConfig& config) {
     // Aktives Szene (Index abgesichert)
     const LightSet& set = config.sets[config.activeSet < config.setCount ? config.activeSet : 0];
     RGB colorToApply;
@@ -90,7 +94,8 @@ void checkAndApplyColorMode(const FullConfig& config) {
 
     setLedColors(colorHex, boostHex);
     setAnimationMode(set.animationMode);
-    setAnimationSpeed(config.animationSpeed);
+    // beim Start ruft setup() das schon vor initLampState() auf: dann das Standard-Tempo
+    setAnimationSpeed(s_settings ? s_settings->animationSpeed : DEFAULT_ANIMATION_SPEED);
     serialPrintf("LED color set to %s (Hex: %lx)", modeName.c_str(), (unsigned long)colorHex);
 }
 
@@ -153,6 +158,16 @@ void checkLampState() {
         *s_lampState = s_stateBeforeAlert;
     }
 
+    // --- Testlauf zu Ende (Zeit abgelaufen): Zustand von vorher, statt wie echt in den Sleep ---
+    if(s_testRestore && currentTestRun() == TEST_RUN_NONE) {
+        s_testRestore = false;
+        if(*s_lampState == LAMP_STATE_ALARM || *s_lampState == LAMP_STATE_GOOD_NIGHT) {
+            serialPrint("Test run ended, restoring state");
+            *s_lampState = s_stateBeforeTest;
+            return;
+        }
+    }
+
     // --- Alarm ---
     if(isAlarmActive()) {
         *s_lampState = LAMP_STATE_ALARM;
@@ -189,7 +204,7 @@ void checkLampState() {
 
     // --- Dauerhafte Systemwarnungen (nur wenn Warnungen aktiviert sind und die Lampe an ist;
     //     eine ausgeschaltete Lampe (Helligkeit 0) wird nie durch Warnungen eingeschaltet) ---
-    if(*s_warningsEnabled && s_appConfig->brightnessMode != 0) {
+    if(s_settings->warningsEnabled && s_light->brightnessMode != 0) {
         time_t now = time(nullptr);
         if(now < 1577836800L) {
             // Systemzeit vor 2020 → nie synchronisiert (Epoch 0)
@@ -256,15 +271,15 @@ static Ev lampStateEvent(LampState s) {
 // Helligkeit für kurze Hinweise: Nutzer-Helligkeit, bei ausgeschalteter Lampe volle Helligkeit,
 // damit der Hinweis sichtbar ist
 static uint8_t alertBrightness() {
-    return s_appConfig->brightnessMode ? s_appConfig->brightnessMode : 7;
+    return s_light->brightnessMode ? s_light->brightnessMode : 7;
 }
 
 // Setzt die LEDs beim Eintritt in einen neuen Lampenzustand (einmalig pro Zustandswechsel)
 static void applyStateEntry(LampState state) {
     switch(state) {
     case LAMP_STATE_DEFAULT:
-        setBrightnessLevel(s_appConfig->brightnessMode);
-        checkAndApplyColorMode(*s_appConfig);
+        setBrightnessLevel(s_light->brightnessMode);
+        checkAndApplyColorMode(*s_light);
         break;
     case LAMP_STATE_CELEBRATION:
         startCelebrationEffect();
@@ -286,23 +301,23 @@ static void applyStateEntry(LampState state) {
         break;
     case LAMP_STATE_SYS_ERROR:
         // Nutzer-Helligkeit: Systemwarnungen treten nur bei eingeschalteter Lampe auf
-        setBrightnessLevel(s_appConfig->brightnessMode);
+        setBrightnessLevel(s_light->brightnessMode);
         setLedColor(COLOR_RED);
         setAnimationMode(0); // statisch
         break;
     case LAMP_STATE_SYS_WARNING:
-        setBrightnessLevel(s_appConfig->brightnessMode);
+        setBrightnessLevel(s_light->brightnessMode);
         setLedColor(COLOR_YELLOW);
         setAnimationMode(0); // statisch
         break;
     case LAMP_STATE_ALARM:
-        checkAndApplyColorMode(*s_appConfig);
-        setBrightnessLevel(getAlarmBrightness(s_appConfig->alarmDuration)); // sofort, nicht erst nach 5 s
+        checkAndApplyColorMode(*s_light);
+        setBrightnessLevel(getAlarmBrightness(s_settings->alarmLightCurve, s_settings->alarmDuration)); // sofort, nicht erst nach 5 s
         break;
     case LAMP_STATE_GOOD_NIGHT:
         // Farbe neu setzen (z. B. nach einem Alert) und Helligkeit sofort anwenden
-        checkAndApplyColorMode(*s_appConfig);
-        setBrightnessLevel(getGoodNightBrightness(s_appConfig->brightnessMode, s_appConfig->goodNightDuration));
+        checkAndApplyColorMode(*s_light);
+        setBrightnessLevel(getGoodNightBrightness(s_settings->goodNightLightCurve, s_light->brightnessMode, s_settings->goodNightDuration));
         break;
     case LAMP_STATE_SLEEP:
         setBrightnessLevel(0); // Lampe ausschalten
@@ -335,17 +350,17 @@ void updateLed() {
         s_pendingFlash = 0;
     }
 
-    // --- Periodische Helligkeitsanpassung alle 5 Sekunden ---
-    if(currentTime - lastCheck < 5000) {
+    // --- Periodische Helligkeitsanpassung alle 5 Sekunden (nicht während der Vorschau aus dem Diagramm) ---
+    if(currentTime - lastCheck < 5000 || s_brightnessPreview) {
         return;
     }
     lastCheck = currentTime;
 
     if(*s_lampState == LAMP_STATE_ALARM) {
-        setBrightnessLevel(getAlarmBrightness(s_appConfig->alarmDuration));
+        setBrightnessLevel(getAlarmBrightness(s_settings->alarmLightCurve, s_settings->alarmDuration));
     }
     if(*s_lampState == LAMP_STATE_GOOD_NIGHT) {
-        setBrightnessLevel(getGoodNightBrightness(s_appConfig->brightnessMode, s_appConfig->goodNightDuration));
+        setBrightnessLevel(getGoodNightBrightness(s_settings->goodNightLightCurve, s_light->brightnessMode, s_settings->goodNightDuration));
     }
 }
 
@@ -371,7 +386,7 @@ bool dismissApAnimation() {
 // Ist die Lampe aus (Sleep oder Helligkeit 0), geht sie auf Stufe 1 an; Gute Nacht, Sleep und
 // Systemwarnung wechseln in den Normalbetrieb. Ein wartender Hotspot wird abgebrochen.
 void switchLightSet(int delta) {
-    FullConfig& cfg = *s_appConfig;
+    LightConfig& cfg = *s_light;
     if(cfg.setCount == 0 || delta == 0)
         return;
     dismissApAnimation();
@@ -401,8 +416,65 @@ void switchLightSet(int delta) {
     } else if(*s_lampState == LAMP_STATE_ALARM) {
         checkAndApplyColorMode(cfg);
     }
-    saveFullConfig(cfg, true);
+    saveLightConfig(cfg, true);
     logEventf(Ev::SCENE_CHANGED, "Scene %u", cfg.activeSet + 1);
+}
+
+void previewBrightness(uint8_t level) {
+    s_brightnessPreview = true;
+    setBrightnessLevel(level);
+}
+
+void endBrightnessPreview() {
+    if(!s_brightnessPreview)
+        return;
+    s_brightnessPreview = false;
+    applyStateEntry(*s_lampState); // Farbe und Helligkeit des aktuellen Zustands wieder setzen
+}
+
+void startTestRun(TestRun kind) {
+    // Zustand vor dem Lauf merken (nicht bei einem Lauf direkt nach einem anderen); ein unterbrochener echter
+    // Wecker / Gute-Nacht-Modus kommt nicht wieder → dann Lampe an
+    if(!s_testRestore) {
+        const LampState before = getBaseLampState();
+        s_stateBeforeTest = (before == LAMP_STATE_ALARM || before == LAMP_STATE_GOOD_NIGHT) ? LAMP_STATE_DEFAULT : before;
+    }
+    s_testRestore = true;
+    stopActiveAlarm();
+    stopGoodNightMode();
+    if(kind == TEST_RUN_ALARM)
+        startTestAlarm();
+    else if(kind == TEST_RUN_GOOD_NIGHT)
+        activateGoodNightMode(true);
+    // den Zustand setzt checkLampState() im nächsten Durchlauf
+}
+
+void stopTestRun() {
+    if(currentTestRun() == TEST_RUN_NONE)
+        return;
+    stopActiveAlarm();
+    stopGoodNightMode();
+    // gleich zurück in den Zustand von vorher (während eines Hinweises: der Zustand darunter)
+    if(isOverlayState(*s_lampState))
+        s_stateBeforeAlert = s_stateBeforeTest;
+    else
+        *s_lampState = s_stateBeforeTest;
+    s_testRestore = false;
+}
+
+TestRun currentTestRun() {
+    if(isTestAlarm())
+        return TEST_RUN_ALARM;
+    if(isGoodNightTest())
+        return TEST_RUN_GOOD_NIGHT;
+    return TEST_RUN_NONE;
+}
+
+uint32_t testRunLeftMs() {
+    const uint32_t total = TEST_RUN_MINUTES * 60000u;
+    const TestRun t = currentTestRun();
+    const uint32_t el = t == TEST_RUN_ALARM ? alarmElapsedMs() : (t == TEST_RUN_GOOD_NIGHT ? goodNightElapsedMs() : total);
+    return el < total ? total - el : 0;
 }
 
 // Lampe aus (Sleep) und kein Alert offen? Dann schaltet ein Klick sie nur ein — der Drehknopf löst ihn
@@ -433,6 +505,7 @@ void onShortPress() {
         // nach 2 s das WLAN (blauer Komet) startet
         return;
     }
+    s_testRestore = false; // Knopfdruck während eines Testlaufs: gilt wie beim echten (Lampe an)
     if(*s_lampState == LAMP_STATE_ALARM) {
         serialPrint("stop alarm");
         *s_lampState = LAMP_STATE_DEFAULT;

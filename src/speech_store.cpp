@@ -111,6 +111,8 @@ String speechStatusJson() {
             SpeechEntry e;
             if(!speechReadEntry(readPart, nullptr, i, e))
                 break;
+            if(speechIdParts(e.id) == 0)
+                continue; // entfernte Kennung (z. B. „morgen“): nicht anzeigen
             if(strcmp(e.id, curId) != 0) {
                 cur = ids.add<JsonObject>();
                 cur["id"] = e.id;
@@ -214,9 +216,20 @@ static bool sayParts(const SpeechPart* parts, uint8_t n, const char* forceId, ui
     return true;
 }
 
-bool speechSay(SpeechEvent ev, String& err) {
+bool speechSay(SpeechEvent ev, String& err, bool getupWithTime) {
+    // Aufsteh-Stufe ohne eigene Clips → nächstniedrigere Stufe mit Clips (Stufe 1 bleibt, fehlt sie: übersprungen)
+    for(uint8_t level = ev == SPEECH_EVENT_ALARM_GETUP3 ? 3 : ev == SPEECH_EVENT_ALARM_GETUP2 ? 2 : 0; level > 1;
+        level--) {
+        if(speechVariantCount(speechGetupId(level)) > 0)
+            break;
+        ev = speechGetupEvent(level - 1);
+    }
     SpeechPart parts[SPEECH_PLAN_MAX];
-    const uint8_t n = speechPlanFor(ev, nowForSpeech(), parts, SPEECH_PLAN_MAX);
+    SpeechTime now = nowForSpeech();
+    const bool getup = ev == SPEECH_EVENT_ALARM_GETUP || ev == SPEECH_EVENT_ALARM_GETUP2 || ev == SPEECH_EVENT_ALARM_GETUP3;
+    if(getup && !getupWithTime)
+        now.known = false; // Aufstehen ohne „Es ist …“
+    const uint8_t n = speechPlanFor(ev, now, parts, SPEECH_PLAN_MAX);
     if(n == 0) {
         err = "Uhrzeit noch unbekannt.";
         return false;

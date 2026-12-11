@@ -9,9 +9,12 @@
 
 // Queue und Task anlegen (nach initRdsClock). settings: speakerOn/rdsClockEnabled entscheiden, wem die Pins gehören.
 void initAudio(const SystemSettings* settings);
-// Klang starten (audio_sounds.h) mit der eingestellten Lautstärke (volume · Grenze aus speaker4Ohm/speakerPower,
-// lib/lamp_logic/src/audio_gain.h); blendet über fadeInMs von fromQ15 (Anteil der Lautstärke, 0 = Stille) bis voll
-// ein (mindestens 10 ms). Tut nichts, wenn RDS an ist.
+// Soll-Lautstärke (Q15, schon mit der Grenze des Lautsprechers) für den Klang und für Ansagen. audio_control.cpp
+// setzt sie in jedem loop()-Durchlauf (Szene: volume, Wecker/Gute Nacht: Kurve; Ansagen mit voiceBoost); der
+// Audio-Task gleitet bei einer Änderung über 300 ms hin.
+void audioSetLevel(int32_t soundQ15, int32_t voiceQ15);
+// Klang starten (audio_sounds.h) mit der Soll-Lautstärke (audioSetLevel); blendet über fadeInMs von fromQ15
+// (Anteil der Lautstärke, 0 = Stille) bis voll ein (mindestens 10 ms). Tut nichts, wenn RDS an ist.
 // Liefert false, wenn der Klang nicht gestartet wurde (RDS an, unbekannter Klang, Queue voll).
 bool audioPlay(uint8_t sound, uint32_t fadeInMs, int32_t fromQ15 = 0);
 // Ein Bereich der Partition „audio“ (Paketfolge eines Ansage-Bausteins: uint16 Länge + Opus-Paket …, Ende 0)
@@ -21,8 +24,8 @@ struct AudioClipRange {
     uint32_t length;
     uint16_t volumeQ12; // Lautstärkefaktor des Eintrags (4096 = 1,0; gleicht leise Aufnahmen an)
 };
-// Spielt Ansage-Bausteine nacheinander (80 ms Pause) so laut wie der Klang gerade ist (eingestellte Lautstärke ·
-// Einblenden; ohne Klang: die eingestellte Lautstärke). Läuft ein Klang, spielt er weiter, um 12 dB abgesenkt, und
+// Spielt Ansage-Bausteine nacheinander (80 ms Pause) mit der Ansage-Lautstärke (audioSetLevel) · Einblenden des
+// Klangs (ohne Klang: nur die Ansage-Lautstärke). Läuft ein Klang, spielt er weiter, um 12 dB abgesenkt, und
 // kommt nach der Ansage über 300 ms zurück. false bei RDS an, ohne Partition oder
 // wenn schon eine Ansage läuft.
 bool audioPlayClips(const AudioClipRange* ranges, uint8_t count);
@@ -34,7 +37,6 @@ bool isSpeechPlaying();
 bool audioOpusTest();
 // Klang beenden: über fadeOutMs ausblenden (mindestens 10 ms), 100 ms Stille, dann I²S aus und Pins LOW.
 // alsoSpeech = false: eine laufende Ansage spricht zu Ende (Szenen-Steuerung beim Klangwechsel); true bricht sie ab.
-// Eine geänderte Lautstärke wirkt auch während eines Tons (Übergang 300 ms).
 void audioStop(uint32_t fadeOutMs, bool alsoSpeech = true);
 // true, solange ein Ton läuft oder ansteht (auch beim Ausklingen) — dann kein Deep Sleep
 bool isAudioBusy();

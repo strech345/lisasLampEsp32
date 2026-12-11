@@ -3,9 +3,10 @@
 // Kennungen der Ansagen (Bausteine im Ansage-Paket, doc/plan-lautsprecher.md → P4.3). Ohne Arduino, auf dem Rechner
 // testbar (test/native).
 //
-// REGEL wie bei den Ereignistypen: Kennungen NIE umbenennen oder entfernen, nur anhängen — sonst passen vorhandene
-// Ansage-Ordner nicht mehr. Höchstens 15 Zeichen, nur a–z, 0–9, _. Die Weboberfläche nennt sie speech.<kennung> in
-// de.js/en.js und liest die Liste aus GET /get_speech ("known").
+// Kennungen nicht umbenennen (vorhandene Ansage-Ordner passen sonst nicht mehr). Entfernen geht: Einträge mit
+// unbekannter Kennung bleiben im Paket gültig, werden aber ignoriert (nicht gelistet, nie gespielt) und fallen beim
+// nächsten Hochladen weg. Höchstens 15 Zeichen, nur a–z, 0–9, _. Die Weboberfläche nennt sie speech.<kennung> in
+// de.js/en.js und zeigt sie in der Reihenfolge dieser Liste (GET /get_speech, "known").
 
 #include <stdint.h>
 
@@ -18,10 +19,11 @@ struct SpeechIdInfo {
     uint8_t parts;
 };
 
-// Bekannte Kennungen — nur anhängen
+// Bekannte Kennungen in der Reihenfolge der Anzeige („morgen“ entfernt 12.2026)
 static const SpeechIdInfo SPEECH_IDS[] = {
-    {"morgen", 1},                    // Wecker beginnt: Gruß („Guten Morgen“)
-    {"aufstehen", 1},                 // Wecker läuft schon eine Weile („Zeit aufzustehen“)
+    {"aufstehen", 1},                 // Wecker: Aufstehen Stufe 1, bei 25 % der Weckdauer („Zeit aufzustehen“)
+    {"aufstehen2", 1},                // Wecker: Aufstehen Stufe 2, bei 50 % (nachdrücklicher)
+    {"aufstehen3", 1},                // Wecker: Aufstehen Stufe 3, bei 75 % (am deutlichsten)
     {"nacht", 1},                     // Gute Nacht beginnt („Schlaf schön“)
     {"uhrzeit", SPEECH_TIME_PARTS},   // Uhrzeit und Wochentag: eine ganze Stimme aus 91 Teilen
 };

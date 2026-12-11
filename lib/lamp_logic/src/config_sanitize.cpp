@@ -1,4 +1,4 @@
-// Plausibilisierung der Lampen-Konfiguration — Implementierung (siehe config_sanitize.h)
+// Plausibilisierung von Licht und Weckzeiten — Implementierung (siehe config_sanitize.h)
 #include "config_sanitize.h"
 #include <string.h>
 #include "audio_sounds.h"
@@ -22,7 +22,7 @@ static bool alarmBroken(const Alarm& a) {
     return false;
 }
 
-bool sanitizeFullConfig(FullConfig& c) {
+bool sanitizeLightConfig(LightConfig& c) {
     bool changed = false;
 
     // Szenen: mindestens eine, höchstens MAX_LIGHT_SETS
@@ -46,8 +46,12 @@ bool sanitizeFullConfig(FullConfig& c) {
     }
     clampTo<uint8_t>(c.activeSet, 0, c.setCount - 1, 0, changed);
     clampTo<uint8_t>(c.brightnessMode, 0, 7, 7, changed);
+    return changed;
+}
 
-    // Wecker: kaputter Platz → leer (lieber kein Wecker als einer zur falschen Zeit)
+bool sanitizeAlarmConfig(AlarmConfig& c) {
+    bool changed = false;
+    // kaputter Platz → leer (lieber kein Wecker als einer zur falschen Zeit)
     for(int i = 0; i < MAX_ALARMS; i++) {
         if(alarmBroken(c.alarms[i])) {
             memset(&c.alarms[i], 0, sizeof(Alarm));
@@ -55,15 +59,5 @@ bool sanitizeFullConfig(FullConfig& c) {
         }
     }
 
-    clampTo<uint16_t>(c.goodNightDuration, 1, 1440, 30, changed);
-    clampTo<uint16_t>(c.alarmDuration, 1, 1440, 30, changed);
-    clampTo<uint16_t>(c.animationSpeed, 10, 65535, 200, changed);
-    uint8_t snd = c.alarmSound; // Bitfelder: über Zwischenwerte prüfen
-    clampTo<uint8_t>(snd, 0, SOUND_COUNT - 1, SOUND_OFF, changed);
-    c.alarmSound = snd;
-    snd = c.goodNightSound;
-    clampTo<uint8_t>(snd, 0, SOUND_COUNT - 1, SOUND_OFF, changed);
-    c.goodNightSound = snd;
-    clampTo<uint8_t>(c.alarmAnnounceMin, 0, 60, 0, changed);
     return changed;
 }

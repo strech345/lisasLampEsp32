@@ -2,6 +2,8 @@
 // Feste Tabellen statt Rechnung zur Laufzeit (der ESP32-C3 hat keine FPU). Werte erzeugt mit
 // round(32767 · 10^(dB/20)) bzw. min(32767, round(32767 · sqrt(W / P_max))).
 #include "audio_gain.h"
+#include "level_curve.h" // curveMidFraction
+#include <math.h>
 
 // −56 … 0 dB in 8-dB-Schritten (vorher −28 … 0 in 4 dB: die leiseste Stufe war dem Benutzer zu laut, 01.12.2026)
 static const int16_t VOLUME_Q15[8] = {52, 130, 328, 823, 2067, 5193, 13045, 32767};
@@ -63,6 +65,53 @@ int32_t speakerLimitQ15(bool ohm4, uint8_t power) {
 int32_t levelQ15(uint8_t volume, bool ohm4, uint8_t power) {
     // durch 32767 teilen (= 1,0), damit voll · voll wieder genau voll ergibt; gerundet
     return (volumeQ15(volume) * speakerLimitQ15(ohm4, power) + GAIN_FULL_Q15 / 2) / GAIN_FULL_Q15;
+}
+
+int32_t limitQ15(int32_t gainQ15, bool ohm4, uint8_t power) {
+    return (gainQ15 * speakerLimitQ15(ohm4, power) + GAIN_FULL_Q15 / 2) / GAIN_FULL_Q15;
+}
+
+float curveLevelDb(uint8_t level) {
+    if(level == 0)
+        return CURVE_SILENT_DB;
+    return -56.0f * (float)(7 - (level > 7 ? 7 : level)) / 6.0f;
+}
+
+// dB → Q15 (unter −89 dB: 0, damit „still“ wirklich still ist)
+static int32_t dbToQ15(float db) {
+    if(db <= CURVE_SILENT_DB + 1.0f)
+        return 0;
+    const int32_t q = (int32_t)lroundf(32767.0f * powf(10.0f, db / 20.0f));
+    return q > GAIN_FULL_Q15 ? GAIN_FULL_Q15 : q;
+}
+
+int32_t curveStepGainQ15(uint8_t level) {
+    return dbToQ15(curveLevelDb(level));
+}
+
+int32_t curveGainQ15(const LevelCurve& c, uint32_t elapsedMs, uint32_t totalMs) {
+    if(totalMs == 0 || elapsedMs >= totalMs)
+        return dbToQ15(curveLevelDb(c.end));
+    const float t = (float)elapsedMs / (float)totalMs;         // 0 … 1
+    const float m = curveMidFraction(c); // Lage der Mitte, 1/9 … 8/9
+    float a, b, u; // Stufen-dB links/rechts und Anteil dazwischen
+    if(t < m) {
+        a = curveLevelDb(c.start);
+        b = curveLevelDb(c.mid);
+        u = t / m;
+    } else {
+        a = curveLevelDb(c.mid);
+        b = curveLevelDb(c.end);
+        u = (t - m) / (1.0f - m);
+    }
+    return dbToQ15(a + (b - a) * u);
+}
+
+int32_t voiceGainQ15(int32_t gainQ15, uint8_t boost) {
+    const int b = boost > VOICE_BOOST_MAX ? VOICE_BOOST_MAX : boost;
+    const float db = (float)((b - VOICE_BOOST_ZERO) * VOICE_BOOST_DB_STEP);
+    const int32_t q = (int32_t)lroundf((float)gainQ15 * powf(10.0f, db / 20.0f));
+    return q > GAIN_FULL_Q15 ? GAIN_FULL_Q15 : q;
 }
 
 void fadeStart(Fade& f, int32_t from, int32_t to, uint32_t total) {

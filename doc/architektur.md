@@ -14,7 +14,7 @@ _Stand: November 2026_
 | `src/led.cpp` | WS2812FX-Treiber: Farbe, Helligkeitsstufen 0–7, Animation, Blitz, Status-LED |
 | `src/button.cpp` | Drehknopf und Boot-Taste: rastungsgenaues Drehen, kurzer/langer Druck |
 | `src/alarm.cpp` | Wecker: Auslösung (10-min-Fenster), Helligkeitsverlauf, Zeit bis zum nächsten Wecker |
-| `src/good_night.cpp` | Gute-Nacht-Modus: Helligkeit dimmt über die eingestellte Dauer auf 0 |
+| `src/good_night.cpp` | Gute-Nacht-Modus: Helligkeit nach der Kurve über die eingestellte Dauer (höchstens die eingestellte Helligkeit) |
 | `src/celebration.cpp` | Feier-Modus an den Party-Tagen aus `SystemSettings` ab 7:00 |
 | `src/alerts.cpp` | Kurze Hinweise (OK/Warnung/Fehler) mit Ablaufzeit |
 | `src/sleep_manager.cpp` | Deep Sleep: Bedingungen, Aufwachzeit inkl. Uhrabweichung, Wakeup-Pins |
@@ -37,10 +37,10 @@ _Stand: November 2026_
 | `src/crash_info.cpp` | Absturzdiagnose: Core-Dump beim nächsten Start zusammenfassen (Task, PC, RA, Ursache) → Protokoll, NVS (`lastCrash`), Systemmonitor |
 | `src/ota.cpp` | Update über die Weboberfläche (`/update`), Hotspot nach dem Neustart wieder an |
 | `src/events.cpp` | Push-Nachrichten an die Weboberfläche (Server-Sent Events `/events`): Zustand/Szene, Konfiguration, neue Protokolleinträge |
-| `src/shared_state.cpp` | Schnappschüsse von `FullConfig`, `SystemSettings` und WLAN-/Uhr-Status für die Webhandler (siehe unten) |
+| `src/shared_state.cpp` | Schnappschüsse von `LightConfig`, `AlarmConfig`, `SystemSettings` und WLAN-/Uhr-Status für die Webhandler (siehe unten) |
 | `src/system_utils.cpp`, `src/debug_utils.cpp` | `isTimeForAction()`, `serialPrint()` (feste Texte), `serialPrintf()` (Werte, printf-Format: formatiert erst bei aktivem Log, ohne Heap) |
-| `lib/lamp_logic/` | Reine Rechenlogik ohne Arduino (auf dem Rechner getestet, `test/native/run.sh`): `alarm_calc` (nächste Weckzeit), `sleep_calc` (Deep-Sleep-Dauer), `date_utils` (Datumsprüfung), `config_sanitize` (Plausibilisierung der Config), `tsf_math` (TSF-Uhrzeit, Gangmessung), `auth_logic` (Vergleich in gleicher Zeit, Login-Sperre), `lamp_model.h` (`FullConfig`, `LightSet`, `Alarm`, `TsfEntry`) |
-| `include/types.h` | gemeinsame Strukturen (`FullConfig`, `SystemSettings`, `LampState`, …) |
+| `lib/lamp_logic/` | Reine Rechenlogik ohne Arduino (auf dem Rechner getestet, `test/native/run.sh`): `alarm_calc` (nächste Weckzeit), `sleep_calc` (Deep-Sleep-Dauer), `date_utils` (Datumsprüfung), `config_sanitize` (Plausibilisierung von Licht und Weckzeiten), `level_curve` (Helligkeit nach Kurve), `audio_gain` (Lautstärke, Kurven in dB), `tsf_math` (TSF-Uhrzeit, Gangmessung), `auth_logic` (Vergleich in gleicher Zeit, Login-Sperre), `lamp_model.h` (`LightConfig`, `AlarmConfig`, `LevelCurve`, `LightSet`, `Alarm`, `TsfEntry`) |
+| `include/types.h` | gemeinsame Strukturen (`SystemSettings`, `LampState`, …; `LightConfig` und `AlarmConfig` aus `lib/lamp_logic/src/lamp_model.h`) |
 | `include/pins.h` | alle GPIOs (siehe [hardware.md](hardware.md)) |
 | `include/secrets.example.h` | Vorlage für Standard-Zugangsdaten (`secrets.h` ist gitignored) |
 
@@ -76,7 +76,7 @@ speichern, WLAN neu starten (nur wenn SSID/Passwort geändert), Neustart/Werksre
 verzögert, damit die HTTP-Antwort noch rausgeht). LEDs, WLAN, NVS und `ESP.restart()` werden damit nur
 aus `loop()` angefasst.
 
-**Schnappschüsse statt direktem Lesen (`shared_state.cpp`):** Die Handler lesen `FullConfig`,
+**Schnappschüsse statt direktem Lesen (`shared_state.cpp`):** Die Handler lesen `LightConfig`, `AlarmConfig`,
 `SystemSettings` und den WLAN-/Uhr-Status nie direkt (loop() ändert sie gerade womöglich — halb kopierte
 SSIDs ohne Endnull). `sharedStateLoop()` am Ende von `loop()` veröffentlicht geänderte Strukturen sofort
 (`memcmp` gegen die letzte Kopie) und den Status alle 250 ms unter einem Mutex — nur bei laufendem WLAN
@@ -99,7 +99,7 @@ So teilen sich nie zwei Tasks den I²C-Bus, und ein hängender Zugriff blockiert
    USB-CDC; nach dem Laden der Einstellungen gilt die gewählte Ausgabe), `eventLogBoot()` (Protokoll im
    RTC-Speicher prüfen, bei Firmware-Wechsel „Firmware geändert, Protokoll neu“, dann der Neustart-Grund —
    übersteht Deep Sleep, Neustart, Watchdog und Absturz), LittleFS, `initCrashInfo()`
-   (Core-Dump zusammenfassen und löschen), `loadFullConfigOrDefault()`,
+   (Core-Dump zusammenfassen und löschen), `loadLightConfigOrDefault()`, `loadAlarmConfigOrDefault()`,
    `loadSystemSettingsOrDefault()` (enthält die LED-Anzahl)
 2. **Aufwachgrund** (`applyWakeupReason()`): Taster → Normalbetrieb mit Helligkeit 1; Timer → Sleep
 3. **LEDs sofort** setzen (Anzahl, Farbe, Helligkeit; bei Timer-Wakeup aus) — vor allem Langsamen
@@ -156,14 +156,15 @@ ein paar Sekunden blockiert.
 
 | Schlüssel | Inhalt |
 |---|---|
-| `fullConfig` | `FullConfig`: bis zu 6 Szenen + aktive Szene, Helligkeit, 16 Wecker (wöchentlich oder einmaliges Datum), Dauern |
-| `systemSettings` | `SystemSettings`: Hotspot, 2 externe WLANs, Schalter, RDS-Kanal, Quarz, LED-Anzahl, Lampenname, Party-Tage, Debug-Schalter, Hotspot-Laufzeit und Sync-Intervalle (`apTimeoutMin`, `syncIntervalMin`, `syncRetryMin`) |
+| `lightConfig` | `LightConfig`: bis zu 6 Szenen + aktive Szene, Helligkeit (Speichern beim Drehen 5 s verzögert) |
+| `alarmConfig` | `AlarmConfig`: 16 Wecker (wöchentlich oder einmaliges Datum), sofort gespeichert |
+| `systemSettings` | `SystemSettings`: Hotspot, 2 externe WLANs, Schalter, RDS-Kanal, Quarz, LED-Anzahl, Animationstempo, Töne, Dauer/Klang/Kurve von Wecker und Gute Nacht, Lampenname, Party-Tage, Debug-Schalter, Hotspot-Laufzeit und Sync-Intervalle (`apTimeoutMin`, `syncIntervalMin`, `syncRetryMin`) |
 | `tsfData7` | bis zu 24 TSF-Bezugspunkte mit Zustand des Gang-Filters (je Router 32 Byte), dahinter die Zusammenfassung (8 Byte: Reichweite, Ehrlichkeit) |
 | `wifiTune1` | Messwerte der WLAN-Optimierung (summiert, bis zum Löschen) |
 | `lastCrash` | Zusammenfassung des letzten Absturzes (Text, nur nach einem Absturz geschrieben) |
 | `lastKnownTime` | letzte gültige Uhrzeit (alle 30 min bei gültigem NTP) |
 
-Strukturen werden binär gespeichert. Nach dem Laden wird `FullConfig` plausibilisiert (`sanitizeFullConfig()` in `lib/lamp_logic`: Szenen 1–6, aktive Szene vorhanden, Helligkeit 0–7, kaputte Wecker → leerer Platz, Dauern 1–1440 min; korrigiert → gleich gespeichert, Protokoll „Config repaired after load“), in `SystemSettings` werden alle Texte terminiert. **Ändert sich ihre Größe** (Firmware-Update), werden sie auf
+Strukturen werden binär gespeichert. Nach dem Laden werden Licht und Weckzeiten plausibilisiert (`sanitizeLightConfig()` / `sanitizeAlarmConfig()` in `lib/lamp_logic`: Szenen 1–6, aktive Szene vorhanden, Helligkeit 0–7, kaputte Wecker → leerer Platz; korrigiert → gleich gespeichert, Protokoll „Config repaired after load“), in `SystemSettings` werden alle Texte terminiert. **Ändert sich ihre Größe** (Firmware-Update), werden sie auf
 Standard zurückgesetzt — siehe TODO in der [README](../README.md).
 
 ## RTC-Speicher (`RTC_NOINIT`)
@@ -205,10 +206,11 @@ POSTs ohne Nutzdaten senden `{}`.
 | `/login` | POST | `{"password": …}` (Hotspot-Passwort) → `{"status":"ok","token":…}`; falsch 401, nach 5 Fehlversuchen 1 min gesperrt (429); ohne Anmeldung erreichbar |
 | `/get_net_info` | GET | `{"via":"hotspot\|home","loginRequired":bool,"ap":{on,ip,ch,bw,bwDefault},"sta":{on,connected,ip,ch,bw,bwDefault,home,reason}}` — Kanal und Adresse beider Netze, `sta.home` = Heimnetz-Zugang der Bediensitzung (`off`, `searching`, `connecting`, `connected`, `not_found`, `failed`, `lost`; `reason` = Trennungsgrund bei `failed`/`lost`, z. B. 15 = Passwort falsch?), `bw` = genutzte Bandbreite 20/40 (0 = unbekannt bzw. Hotspot aus), `bwDefault` = was „Standard“ beim Treiber bedeutet, bei ausgeschaltetem Netz die zuletzt bekannten (NVS `netLast1`); `ip` leer / `ch` 0 = unbekannt |
 | `/ping` | GET | `pong` (Verbindungsprüfung der UI) |
-| `/get_config` | GET | `FullConfig` als JSON, dazu `limits` (Grenzwerte der Firmware: `maxAlarms`, `maxSets`, `maxLeds`, `maxCelebrations`, `lampNameMax`, `durationMax`, `apTimeoutMax`, `syncMin`, `syncMax`, `rdsMin`, `rdsMax`, `ntpServerMax`, `ntpServerCount`, `staRetriesMax`, `soundCount` (Klänge 0 … soundCount − 1), `maxBody` und `defaults` mit den Standardwerten `ntpServer`, `syncIntervalMin`, `syncRetryMin`, `staRetries`, `rdsIntervalMin`, `apTimeoutMin`, `ledCount`, `durationMin` — die UI zeigt sie als „Standard: …“; auch in `/get_system_config`) — die UI liest sie statt eigener Konstanten (`limitsStore.js`) |
-| `/set_config` | POST | Teil-Update der `FullConfig` (Szene: `colorMode`, `animationMode`, `sound` 0 … soundCount − 1, `color`; `alarmSound`, `goodNightSound` 0 … soundCount − 1, `alarmAnnounceMin` 0–60); fehlende Felder bleiben, `brightnessMode` wird ignoriert (Drehknopf ist Master), Wertebereiche geprüft |
-| `/get_system_config` | GET | Hotspot/WLAN (Passwörter maskiert `******`), alle Schalter, `ledCount`, `lampName`, `celebrations` (`[{month, day}]`), Debug-Schalter (`statusLedEnabled`, `serialLogEnabled`, `eventLogEnabled`, `logToUsb`), Töne (`speakerOn`, `speaker4Ohm`, `speakerPower` 0–7, `volume` 0–7) |
-| `/set_system_config` | POST | Hotspot/WLAN; SSID 1–32; Passwort `******` (= unverändert), leer (= entfernen) oder 8–63; `lampName` (1–20 Zeichen), `celebrations` (0–8, ersetzt die Liste), `apTimeoutMin` (0–1440, 0 = unbegrenzt), `syncIntervalMin` und `syncRetryMin` (je 5–720), `ntpServer` (1–3 durch Komma getrennt, zusammen ≤ 63 Zeichen, je Eintrag Buchstaben, Ziffern, `.`, `-`; gespeichert als `a, b, c`), `rdsIntervalMin` (60–1440), `staRetries` (0–10), `homeWithHotspot` (bool: Heimnetz mit dem Hotspot verbinden), Töne `speaker4Ohm` (bool), `speakerPower` und `volume` (je Stufe 0–7; `speakerOn` nur über `/set_option`) optional; neu gestartet wird nur der betroffene Modus (Hotspot-Daten → `restartAccessPoint()`, externe WLANs → `restartStaSync()`) |
+| `/get_config` | GET | Licht (`sets`, `activeSet`, `brightnessMode`) und Weckzeiten (`alarms`) als ein JSON, dazu `limits` (Grenzwerte der Firmware: `maxAlarms`, `maxSets`, `maxLeds`, `maxCelebrations`, `lampNameMax`, `durationMax`, `apTimeoutMax`, `syncMin`, `syncMax`, `rdsMin`, `rdsMax`, `ntpServerMax`, `ntpServerCount`, `staRetriesMax`, `soundCount` (Klänge 0 … soundCount − 1), `maxBody` und `defaults` mit den Standardwerten `ntpServer`, `syncIntervalMin`, `syncRetryMin`, `staRetries`, `rdsIntervalMin`, `apTimeoutMin`, `ledCount`, `durationMin` — die UI zeigt sie als „Standard: …“; auch in `/get_system_config`) — die UI liest sie statt eigener Konstanten (`limitsStore.js`) |
+| `/set_config` | POST | Teil-Update von Licht und Weckzeiten (gespeichert wird nur, was sich ändert; Szene: `colorMode`, `animationMode`, `sound` 0 … soundCount − 1, `color`; `sets`, `activeSet`, `alarms`); fehlende Felder bleiben, `brightnessMode` wird ignoriert (Drehknopf ist Master), Wertebereiche geprüft |
+| `/get_system_config` | GET | Hotspot/WLAN (Passwörter maskiert `******`), alle Schalter, `ledCount`, `lampName`, `celebrations` (`[{month, day}]`), Debug-Schalter (`statusLedEnabled`, `serialLogEnabled`, `eventLogEnabled`, `logToUsb`), Töne (`speakerOn`, `speaker4Ohm`, `speakerPower` 0–7, `volume` 0–7, `voiceBoost` 0–8), `animationSpeed`, Wecker/Schlafen (`alarmDuration`, `goodNightDuration`, `alarmSound`, `goodNightSound`, `alarmAnnounceMin`, `alarmCurve`, `goodNightCurve`) |
+| `/set_system_config` | POST | Hotspot/WLAN; SSID 1–32; Passwort `******` (= unverändert), leer (= entfernen) oder 8–63; `lampName` (1–20 Zeichen), `celebrations` (0–8, ersetzt die Liste), `apTimeoutMin` (0–1440, 0 = unbegrenzt), `syncIntervalMin` und `syncRetryMin` (je 5–720), `ntpServer` (1–3 durch Komma getrennt, zusammen ≤ 63 Zeichen, je Eintrag Buchstaben, Ziffern, `.`, `-`; gespeichert als `a, b, c`), `rdsIntervalMin` (60–1440), `staRetries` (0–10), `homeWithHotspot` (bool: Heimnetz mit dem Hotspot verbinden), Töne `speaker4Ohm` (bool), `speakerPower` und `volume` (je Stufe 0–7), `voiceBoost` (0–8; `speakerOn` nur über `/set_option`), `animationSpeed` (10–65535 ms, sofort wirksam), `alarmDuration` und `goodNightDuration` (1–1440 min), `alarmSound` und `goodNightSound` (0 … soundCount − 1), `alarmAnnounceMin` (0–60), `alarmCurve` und `goodNightCurve` (`{start, mid, end, midPos}` je 0–7) optional; neu gestartet wird nur der betroffene Modus (Hotspot-Daten → `restartAccessPoint()`, externe WLANs → `restartStaSync()`) |
+| `/curve_preview` | POST | `{"kind": "light"\|"volume"\|"stop", "level": 0–7, "sound"}` — Vorschau beim Halten eines Punkts im Diagramm: Helligkeit der Stufe bzw. Klang (ohne: Probeton) mit der Lautstärke der Stufe; `stop` stellt den Zustand wieder her, spätestens nach 30 s ohne neue Stufe |
 | `/set_led_count` | POST | `{"count": 1–16}` → Anzahl der LEDs, sofort wirksam (in `SystemSettings`) |
 | `/set_option` | POST | `{"option": "warnings\|deepSleep\|tsfFallback\|rdsClock\|rtcCrystal\|statusLed\|serialLog\|eventLog\|logUsb\|speaker", "enabled": bool}`; `rdsClock` an bei Lautsprecher an bzw. `speaker` an bei RDS an → 409 (gleiche Pins G5–G7); `rtcCrystal` startet neu, Debug-Optionen wirken sofort |
 | `/get_status` | GET | Uhrzeit, NTP-Status, `staConfigValid` (Heimnetz verbunden), `staActive` (Heimnetz an/im Aufbau), `lastSyncOk` (letzter Versuch), `everSynced`, `nextSyncInMs` (0 = läuft gerade, -1 = kein Heimnetz) |

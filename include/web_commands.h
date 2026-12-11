@@ -6,7 +6,7 @@
 #include "types.h"
 
 // Merkt sich die Zeiger auf den globalen Zustand (einmal in setup() aufrufen)
-void initWebCommands(FullConfig* appConfig, SystemSettings* systemSettings);
+void initWebCommands(LightConfig* light, AlarmConfig* alarms, SystemSettings* systemSettings);
 
 // Legt einen Auftrag ab (aus dem async_tcp-Task); kopiert die Daten, führt nichts aus.
 // Passt zu GenericStateUpdateCallback und wird an initRouteHandlers() übergeben.

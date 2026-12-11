@@ -15,6 +15,7 @@
 #include "config_sanitize.h"
 #include "date_utils.h"
 #include "event_ring.h"
+#include "level_curve.h"
 #include "sleep_calc.h"
 #include "speech_ids.h"
 #include "speech_pack.h"
@@ -134,71 +135,73 @@ static void date_days_and_leap_years() {
     CHECK(isValidDate(2026, 12, 31));
 }
 
-// --- Plausibilisierung der Konfiguration ---
+// --- Plausibilisierung von Licht und Weckzeiten ---
 
-// Eine gültige Konfiguration (wie die Standardwerte der Firmware)
-static FullConfig goodConfig() {
-    FullConfig c;
+// Gültiges Licht (wie die Standardwerte der Firmware)
+static LightConfig goodLight() {
+    LightConfig c;
     std::memset(&c, 0, sizeof(c));
     c.sets[0] = {1, 0, SOUND_OFF, {255, 255, 255}};
     c.sets[1] = {2, 1, SOUND_WAVES, {255, 255, 255}};
     c.setCount = 2;
     c.activeSet = 1;
     c.brightnessMode = 5;
-    c.alarms[0] = weekly(1, 7, 0);
-    c.goodNightDuration = 30;
-    c.alarmDuration = 30;
-    c.animationSpeed = 200;
     return c;
 }
 
+// Gültige Weckzeiten: ein wöchentlicher Wecker
+static AlarmConfig goodAlarms() {
+    AlarmConfig a;
+    std::memset(&a, 0, sizeof(a));
+    a.alarms[0] = weekly(1, 7, 0);
+    return a;
+}
+
 static void sanitize_keeps_valid_config() {
-    FullConfig c = goodConfig();
-    FullConfig before = c;
-    CHECK(!sanitizeFullConfig(c));
+    LightConfig c = goodLight();
+    LightConfig before = c;
+    CHECK(!sanitizeLightConfig(c));
     CHECK(std::memcmp(&c, &before, sizeof(c)) == 0);
+    AlarmConfig a = goodAlarms();
+    AlarmConfig aBefore = a;
+    CHECK(!sanitizeAlarmConfig(a));
+    CHECK(std::memcmp(&a, &aBefore, sizeof(a)) == 0);
 }
 
 static void sanitize_repairs_sets_and_indices() {
-    FullConfig c = goodConfig();
+    LightConfig c = goodLight();
     c.setCount = 0;
     c.activeSet = 9;
     c.brightnessMode = 200;
-    CHECK(sanitizeFullConfig(c));
+    CHECK(sanitizeLightConfig(c));
     CHECK_EQ(c.setCount, 1);
     CHECK_EQ(c.sets[0].colorMode, 1);
     CHECK_EQ(c.activeSet, 0);
     CHECK_EQ(c.brightnessMode, 7);
 
-    FullConfig d = goodConfig();
+    LightConfig d = goodLight();
     d.setCount = 40;
     d.sets[1].colorMode = 9;
     d.sets[1].animationMode = 7;
     d.sets[1].sound = 15; // ungültiger Klang → aus
-    d.alarmSound = 15;
-    d.goodNightSound = 14; // nicht vergeben
-    d.alarmAnnounceMin = 61;
-    CHECK(sanitizeFullConfig(d));
+    CHECK(sanitizeLightConfig(d));
     CHECK_EQ(d.setCount, MAX_LIGHT_SETS);
     CHECK_EQ(d.sets[1].colorMode, 1);
     CHECK_EQ(d.sets[1].animationMode, 0);
     CHECK_EQ(d.sets[1].sound, SOUND_OFF);
-    CHECK_EQ(d.alarmSound, SOUND_OFF);
-    CHECK_EQ(d.goodNightSound, SOUND_OFF);
-    CHECK_EQ(d.alarmAnnounceMin, 0);
 }
 
 // Klang einer Szene: gültige Werte bleiben, die Szene bleibt 5 Byte groß (Bitfelder teilen sich ein Byte)
 static void sanitize_keeps_valid_sound() {
-    FullConfig c = goodConfig();
-    CHECK(!sanitizeFullConfig(c));
+    LightConfig c = goodLight();
+    CHECK(!sanitizeLightConfig(c));
     CHECK_EQ(c.sets[1].sound, SOUND_WAVES);
     CHECK_EQ(c.sets[1].animationMode, 1);
     CHECK_EQ((int)sizeof(LightSet), 5);
 }
 
-static void sanitize_clears_broken_alarms_and_durations() {
-    FullConfig c = goodConfig();
+static void sanitize_clears_broken_alarms() {
+    AlarmConfig c = goodAlarms();
     c.alarms[1] = weekly(9, 7, 0); // Tag 9
     c.alarms[2] = weekly(1, 25, 0); // Stunde 25
     c.alarms[3].once = true;        // 31.02.
@@ -206,17 +209,11 @@ static void sanitize_clears_broken_alarms_and_durations() {
     c.alarms[3].onceYear = 2026;
     c.alarms[3].onceMonth = 2;
     c.alarms[3].onceDay = 31;
-    c.goodNightDuration = 0;
-    c.alarmDuration = 5000;
-    c.animationSpeed = 3;
-    CHECK(sanitizeFullConfig(c));
+    CHECK(sanitizeAlarmConfig(c));
     CHECK_EQ(c.alarms[0].day, 1); // gültiger bleibt
     CHECK(!c.alarms[1].active && c.alarms[1].day == 0);
     CHECK(!c.alarms[2].active && c.alarms[2].hour == 0);
     CHECK(!c.alarms[3].active && !c.alarms[3].once);
-    CHECK_EQ(c.goodNightDuration, 30);
-    CHECK_EQ(c.alarmDuration, 30);
-    CHECK_EQ(c.animationSpeed, 200);
 }
 
 // --- Deep-Sleep-Dauer ---
@@ -870,6 +867,70 @@ static void gain_speaker_limit() {
     CHECK_EQ(levelQ15(7, true, 7), GAIN_FULL_Q15);
 }
 
+// Kurve: Anfang, Mitte (Position 2 = 3/9 der Dauer), Ende stimmen; dazwischen in dB; Stufe 0 = genau still;
+// nach Ende = Ende; Mitte an der ersten bzw. letzten Position
+static void gain_volume_curve() {
+    LevelCurve c;
+    c.start = 3;
+    c.mid = 7;
+    c.end = 0;
+    c.midPos = 2; // 3/9 → bei 30 000 von 90 000 ms
+    const int32_t s = curveGainQ15(c, 0, 90000);
+    CHECK(s > 440 && s < 450); // Stufe 3 = −37,3 dB ≈ 445
+    CHECK_EQ(curveGainQ15(c, 30000, 90000), GAIN_FULL_Q15);
+    CHECK_EQ(curveGainQ15(c, 90000, 90000), 0);
+    CHECK_EQ(curveGainQ15(c, 200000, 90000), 0);
+    CHECK_EQ(curveStepGainQ15(0), 0);
+    CHECK_EQ(curveStepGainQ15(7), GAIN_FULL_Q15);
+    CHECK_EQ(curveStepGainQ15(3), curveGainQ15(c, 0, 90000)); // Stufe 3 = Anfang dieser Kurve
+    // halber Weg Anfang → Mitte: −18,7 dB (Mitte in dB, nicht linear)
+    const int32_t h = curveGainQ15(c, 15000, 90000);
+    CHECK(h > 3700 && h < 3900);
+    // kurz vor dem Ende sehr leise, aber nicht still
+    const int32_t e = curveGainQ15(c, 89000, 90000);
+    CHECK(e > 0 && e < 20);
+    // Mitte an Position 0 (1/9) bzw. 7 (8/9)
+    c.midPos = 0;
+    CHECK_EQ(curveGainQ15(c, 1000, 9000), GAIN_FULL_Q15);
+    c.midPos = 7;
+    CHECK_EQ(curveGainQ15(c, 8000, 9000), GAIN_FULL_Q15);
+    CHECK_EQ(curveGainQ15(c, 9000, 9000), 0);
+}
+
+// Helligkeit nach Kurve: Punkte exakt, dazwischen linear gerundet, nach dem Ende das Ende, Obergrenze cap
+static void light_curve_levels() {
+    LevelCurve c;
+    c.start = 1;
+    c.mid = 7;
+    c.end = 3;
+    c.midPos = 5; // 6/9 → bei 60 000 von 90 000 ms
+    CHECK_EQ(curveLevelAt(c, 0, 90000), 1);
+    CHECK_EQ(curveLevelAt(c, 30000, 90000), 4);  // halber Weg 1 → 7
+    CHECK_EQ(curveLevelAt(c, 60000, 90000), 7);
+    CHECK_EQ(curveLevelAt(c, 75000, 90000), 5);  // halber Weg 7 → 3
+    CHECK_EQ(curveLevelAt(c, 90000, 90000), 3);
+    CHECK_EQ(curveLevelAt(c, 500000, 90000), 3);
+    CHECK_EQ(curveLevelAt(c, 1000, 0), 3);       // ohne Dauer: Ende
+    // Gute Nacht: nie heller als beim Start eingestellt
+    CHECK_EQ(curveLevelAt(c, 60000, 90000, 2), 2);
+    CHECK_EQ(curveLevelAt(c, 0, 90000, 2), 1);
+    // bis aus
+    c.end = 0;
+    CHECK_EQ(curveLevelAt(c, 90000, 90000), 0);
+}
+
+// Ansagen: Stufe 4 = gleich, je Stufe 3 dB nach oben oder unten, höchstens 1,0
+static void gain_voice_boost() {
+    CHECK_EQ(voiceGainQ15(1000, VOICE_BOOST_ZERO), 1000);
+    const int32_t b6 = voiceGainQ15(1000, 6); // +6 dB ≈ ×1,995
+    CHECK(b6 > 1980 && b6 < 2010);
+    const int32_t b0 = voiceGainQ15(1000, 0); // −12 dB ≈ ×0,251
+    CHECK(b0 > 245 && b0 < 256);
+    CHECK_EQ(voiceGainQ15(20000, 8), GAIN_FULL_Q15);
+    CHECK_EQ(voiceGainQ15(0, 8), 0);
+    CHECK_EQ(limitQ15(GAIN_FULL_Q15, true, 7), GAIN_FULL_Q15);
+}
+
 // Blende erreicht genau nach total Proben das Ziel, nicht früher; total 0 = sofort am Ziel
 static void gain_fade_reaches_target() {
     Fade f;
@@ -994,12 +1055,12 @@ static bool readVec(void* ctx, uint32_t off, void* buf, size_t len) {
     return true;
 }
 
-// Gültiges Paket: zwei Varianten „morgen“, eine „nacht“, eine 91-teilige Uhrzeit-Stimme
+// Gültiges Paket: zwei Varianten „aufstehen“, eine „nacht“, eine 91-teilige Uhrzeit-Stimme
 static std::vector<uint8_t> goodPack() {
     std::vector<std::vector<int>> time;
     for(int p = 0; p < SPEECH_TIME_PARTS; p++)
         time.push_back({20 + p % 5, 30});
-    return buildPack({{"morgen", {{40, 50, 60}}}, {"morgen", {{33}}}, {"nacht", {{70, 70}}}, {"uhrzeit", time}});
+    return buildPack({{"aufstehen", {{40, 50, 60}}}, {"aufstehen", {{33}}}, {"nacht", {{70, 70}}}, {"uhrzeit", time}});
 }
 
 static void speech_crc_known_value() {
@@ -1009,7 +1070,8 @@ static void speech_crc_known_value() {
 }
 
 static void speech_ids_and_parts() {
-    CHECK_EQ(speechIdParts("morgen"), 1);
+    CHECK_EQ(speechIdParts("aufstehen"), 1);
+    CHECK_EQ(speechIdParts("morgen"), 0); // entfernt
     CHECK_EQ(speechIdParts("uhrzeit"), SPEECH_TIME_PARTS);
     CHECK_EQ(speechIdParts("gibtsnicht"), 0);
     char b[8];
@@ -1027,11 +1089,11 @@ static void speech_valid_pack() {
     CHECK_EQ(speechValidate(readVec, &v, 262144, h), SPEECH_OK);
     CHECK_EQ(h.count, 4);
     uint16_t first = 99;
-    CHECK_EQ(speechFindVariants(readVec, &v, h, "morgen", first), 2);
+    CHECK_EQ(speechFindVariants(readVec, &v, h, "aufstehen", first), 2);
     CHECK_EQ(first, 0);
     CHECK_EQ(speechFindVariants(readVec, &v, h, "nacht", first), 1);
     CHECK_EQ(first, 2);
-    CHECK_EQ(speechFindVariants(readVec, &v, h, "aufstehen", first), 0);
+    CHECK_EQ(speechFindVariants(readVec, &v, h, "aufstehen2", first), 0);
     // Uhrzeit: Teil „m30“ liegt im Eintrag und beginnt mit seiner ersten Paketlänge
     SpeechEntry e;
     CHECK(speechReadEntry(readVec, &v, 3, e));
@@ -1067,7 +1129,12 @@ static void speech_rejects_broken_packs() {
     fixCrc(v);
     CHECK_EQ(speechValidate(readVec, &v, 262144, h), SPEECH_BAD_ENTRY);
     v = goodPack();
-    memcpy(v.data() + SPEECH_HEADER_SIZE, "fremd\0", 6); // unbekannte Kennung
+    // entfernte (unbekannte) Kennung, z. B. „morgen“ aus älteren Paketen: Paket bleibt gültig
+    v = buildPack({{"morgen", {{10}}}, {"nacht", {{10}}}});
+    CHECK_EQ(speechValidate(readVec, &v, 262144, h), SPEECH_OK);
+    // ungültige Zeichen in der Kennung
+    v = goodPack();
+    memcpy(v.data() + SPEECH_HEADER_SIZE, "Auf!\0", 5);
     fixCrc(v);
     CHECK_EQ(speechValidate(readVec, &v, 262144, h), SPEECH_BAD_ENTRY);
     // Paketfolge ohne Ende: letzte Länge 0 durch eine Länge über das Eintragsende ersetzt
@@ -1076,7 +1143,7 @@ static void speech_rejects_broken_packs() {
     fixCrc(v);
     CHECK_EQ(speechValidate(readVec, &v, 262144, h), SPEECH_BAD_DATA);
     // nicht sortiert
-    v = buildPack({{"nacht", {{10}}}, {"morgen", {{10}}}});
+    v = buildPack({{"nacht", {{10}}}, {"aufstehen", {{10}}}});
     CHECK_EQ(speechValidate(readVec, &v, 262144, h), SPEECH_BAD_ENTRY);
 }
 
@@ -1097,19 +1164,48 @@ static std::string planText(SpeechEvent ev, SpeechTime t) {
 
 static void speech_plan_events() {
     // 7:00 Montag: ohne Minute, Wochentag 1
-    CHECK(planText(SPEECH_EVENT_ALARM_START, {true, 7, 0, 1}) == "morgen:0 uhrzeit:0 uhrzeit:8 uhrzeit:84");
+    CHECK(planText(SPEECH_EVENT_ALARM_START, {true, 7, 0, 1}) == "uhrzeit:0 uhrzeit:8 uhrzeit:84");
     // 8:30 Sonntag
-    CHECK(planText(SPEECH_EVENT_ALARM_START, {true, 8, 30, 7}) == "morgen:0 uhrzeit:0 uhrzeit:9 uhrzeit:54 uhrzeit:90");
+    CHECK(planText(SPEECH_EVENT_ALARM_START, {true, 8, 30, 7}) == "uhrzeit:0 uhrzeit:9 uhrzeit:54 uhrzeit:90");
     CHECK(planText(SPEECH_EVENT_ALARM_GETUP, {true, 0, 5, 3}) == "aufstehen:0 uhrzeit:0 uhrzeit:1 uhrzeit:29");
+    CHECK(planText(SPEECH_EVENT_ALARM_GETUP2, {true, 0, 5, 3}) == "aufstehen2:0 uhrzeit:0 uhrzeit:1 uhrzeit:29");
+    CHECK(planText(SPEECH_EVENT_ALARM_GETUP3, {false, 0, 0, 0}) == "aufstehen3:0");
     CHECK(planText(SPEECH_EVENT_TIME, {true, 23, 59, 3}) == "uhrzeit:0 uhrzeit:24 uhrzeit:83");
     CHECK(planText(SPEECH_EVENT_GOOD_NIGHT, {true, 22, 0, 2}) == "nacht:0");
-    // Uhrzeit unbekannt: nur der Gruß
-    CHECK(planText(SPEECH_EVENT_ALARM_START, {false, 0, 0, 0}) == "morgen:0");
+    // Uhrzeit unbekannt: beim Wecker-Beginn nichts
+    CHECK(planText(SPEECH_EVENT_ALARM_START, {false, 0, 0, 0}) == "");
     CHECK(planText(SPEECH_EVENT_TIME, {false, 0, 0, 0}) == "");
     CHECK_EQ(speechWeekdayFromTm(0), 7); // Sonntag
     CHECK_EQ(speechWeekdayFromTm(1), 1);
     SpeechPart p[2];
     CHECK_EQ(speechPlanFor(SPEECH_EVENT_ALARM_START, {true, 8, 30, 7}, p, 2), 2); // Platz begrenzt
+}
+
+// Aufsteh-Stufen: Stufe n ab pct[n−1] % der Weckdauer (Standard 25 / 50 / 75)
+static void speech_getup_levels() {
+    const uint32_t M = 60000;
+    const uint32_t T = 40 * M + SPEECH_GETUP_END_MS; // Spanne genau 40 min
+    const uint8_t def[3] = {25, 50, 75};
+    CHECK_EQ(speechGetupLevel(0, T, def), 0);
+    CHECK_EQ(speechGetupLevel(10 * M - 1, T, def), 0);
+    CHECK_EQ(speechGetupLevel(10 * M, T, def), 1);
+    CHECK_EQ(speechGetupLevel(20 * M, T, def), 2);
+    CHECK_EQ(speechGetupLevel(30 * M - 1, T, def), 2);
+    CHECK_EQ(speechGetupLevel(30 * M, T, def), 3);
+    // Ränder: 0 % gleich zu Beginn, 100 % SPEECH_GETUP_END_MS vor dem Ende
+    const uint8_t edges[3] = {0, 50, 100};
+    CHECK_EQ(speechGetupLevel(0, T, edges), 1);
+    CHECK_EQ(speechGetupLevel(T - SPEECH_GETUP_END_MS - 1, T, edges), 2);
+    CHECK_EQ(speechGetupLevel(T - SPEECH_GETUP_END_MS, T, edges), 3);
+    CHECK_EQ(speechGetupLevel(0xFFFFFFFFu, 1440 * M, def), 3); // kein Überlauf bei langen Weckern
+    CHECK_EQ(speechGetupLevel(5 * M, 0, def), 0);               // ohne Dauer: keine
+    const uint8_t same[3] = {60, 60, 90}; // zwei Stufen am selben Zeitpunkt: die höhere zählt
+    const uint32_t T100 = 100 * M + SPEECH_GETUP_END_MS;
+    CHECK_EQ(speechGetupLevel(60 * M, T100, same), 2);
+    CHECK_EQ(speechGetupLevel(59 * M, T100, same), 0);
+    CHECK_EQ(speechGetupEvent(2), SPEECH_EVENT_ALARM_GETUP2);
+    CHECK(std::string(speechGetupId(3)) == "aufstehen3");
+    CHECK(std::string(speechGetupId(1)) == "aufstehen");
 }
 
 // --- Abtastrate verdoppeln (audio_upsample) ---
@@ -1206,7 +1302,7 @@ int main() {
     RUN(sanitize_keeps_valid_config);
     RUN(sanitize_repairs_sets_and_indices);
     RUN(sanitize_keeps_valid_sound);
-    RUN(sanitize_clears_broken_alarms_and_durations);
+    RUN(sanitize_clears_broken_alarms);
     RUN(sleep_no_events_full_interval);
     RUN(sleep_alarm_running_or_imminent);
     RUN(sleep_wakes_before_alarm_with_drift);
@@ -1249,6 +1345,9 @@ int main() {
     RUN(synth_storm_thunder);
     RUN(synth_waves_fast);
     RUN(gain_volume_table);
+    RUN(gain_volume_curve);
+    RUN(gain_voice_boost);
+    RUN(light_curve_levels);
     RUN(gain_speaker_limit);
     RUN(gain_fade_reaches_target);
     RUN(gain_db_table);
@@ -1258,6 +1357,7 @@ int main() {
     RUN(speech_valid_pack);
     RUN(speech_rejects_broken_packs);
     RUN(speech_plan_events);
+    RUN(speech_getup_levels);
 
     std::printf("\n%d Prüfungen, %d Fehler\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

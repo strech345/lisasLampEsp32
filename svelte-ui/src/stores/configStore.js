@@ -28,12 +28,6 @@ const defaultConfig = {
     .map(() => ({
       ...EMPTY_ALARM,
     })),
-  goodNightDuration: 30,
-  alarmDuration: 30,
-  goodNightSound: 0, // Klang für Gute Nacht / Wecker (0 = keiner), nur bei Lautsprecher an wählbar
-  alarmAnnounceMin: 0, // Wecker: „Aufstehen“ + Uhrzeit ansagen nach so vielen Minuten (0 = aus)
-  alarmSound: 0,
-  animationSpeed: 200,
 };
 
 function createConfigStore() {
@@ -159,23 +153,6 @@ function createConfigStore() {
         return { ...config, sets, activeSet };
       });
       this.post(["sets", "activeSet"]);
-    },
-
-    setAnimationSpeed(speed) {
-      update((config) => ({
-        ...config,
-        animationSpeed: speed,
-      }));
-      this.post(["animationSpeed"]);
-    },
-
-    // type: "goodNightDuration", "alarmDuration", "goodNightSound", "alarmSound" oder "alarmAnnounceMin"
-    updateDuration(type, value) {
-      update((config) => ({
-        ...config,
-        [type]: value,
-      }));
-      this.post([type]);
     },
 
     // Neuer wöchentlicher Wecker (Montag 7:00) im ersten freien Platz

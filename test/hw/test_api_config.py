@@ -119,15 +119,10 @@ class ApiConfigTest(HotspotTest):
     # -- Dauern und Geschwindigkeit -----------------------------------------------
 
     def test_dauern_und_geschwindigkeit(self):
-        """Gute-Nacht-Dauer, Weckdauer und Animationsgeschwindigkeit; /events meldet "config"."""
-        seq = self.rig.mark("Dauern")
-        self.rig.sse_open("/events")
-        self.rig.wait(r"^sse hello", after=seq, timeout=5, src=["evt"])
+        """Gute-Nacht-Dauer, Weckdauer und Animationstempo (Systemeinstellungen)."""
         change = {"goodNightDuration": 17, "alarmDuration": 23, "animationSpeed": 1234}
-        self.post_ok("/set_config", change)
-        self.wait_json("/get_config", lambda c: all(c[k] == v for k, v in change.items()), what=str(change))
-        self.rig.wait(r"^sse config ", after=seq, timeout=3, src=["evt"])
-        self.rig.sse_close()
+        self.post_ok("/set_system_config", change)
+        self.wait_json("/get_system_config", lambda c: all(c[k] == v for k, v in change.items()), what=str(change))
 
     # -- Wecker ------------------------------------------------------------------
 
@@ -156,9 +151,6 @@ class ApiConfigTest(HotspotTest):
             "colorMode 9": ({"sets": [{"colorMode": 9, "animationMode": 0}]}, "colorMode"),
             "Rotwert 300": ({"sets": [custom_set(300, 0, 0)]}, "Rotwert"),
             "activeSet zu groß": ({"activeSet": len(before["sets"])}, "Set"),
-            "Gute Nacht 0 min": ({"goodNightDuration": 0}, "Gute-Nacht"),
-            "Weckdauer zu lang": ({"alarmDuration": before["limits"]["durationMax"] + 1}, "Weckdauer"),
-            "Geschwindigkeit 5": ({"animationSpeed": 5}, "Animationsgeschwindigkeit"),
             "Stunde 24": ({"alarms": [dict(alarm, hour=24)]}, "Stunde"),
             "Minute 60": ({"alarms": [dict(alarm, minute=60)]}, "Minute"),
             "31. Februar": ({"alarms": [dict(alarm, once=True, date="2027-02-31")]}, "Datum"),
@@ -168,6 +160,15 @@ class ApiConfigTest(HotspotTest):
         for name, (body, word) in cases.items():
             with self.subTest(fall=name):
                 self.post_rejected("/set_config", body, word)
+        # Wecker, Schlafen und Animationstempo liegen in den Systemeinstellungen
+        sys_cases = {
+            "Gute Nacht 0 min": ({"goodNightDuration": 0}, "Gute-Nacht"),
+            "Weckdauer zu lang": ({"alarmDuration": before["limits"]["durationMax"] + 1}, "Weckdauer"),
+            "Tempo 5": ({"animationSpeed": 5}, "Animationstempo"),
+        }
+        for name, (body, word) in sys_cases.items():
+            with self.subTest(fall=name):
+                self.post_rejected("/set_system_config", body, word)
         after = self.config()
         self.assertEqual(json.dumps(after, sort_keys=True), json.dumps(before, sort_keys=True),
                          "abgelehnte Anfragen haben etwas verändert")

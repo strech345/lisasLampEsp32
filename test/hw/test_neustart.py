@@ -14,11 +14,11 @@ class NeustartTest(HotspotTest):
     TEST_MAX_S = 60.0
 
     def test_einstellungen_bleiben_nach_neustart(self):
-        cfg_change = {"goodNightDuration": 41, "animationSpeed": 777}
-        sys_change = {"lampName": "Neustarttest"}
+        cfg_change = {"activeSet": 0}
+        sys_change = {"lampName": "Neustarttest", "goodNightDuration": 41, "animationSpeed": 777}
         self.post_ok("/set_config", cfg_change)
         self.post_ok("/set_system_config", sys_change)
-        self.wait_json("/get_config", lambda c: c["goodNightDuration"] == 41, what="gespeichert")
+        self.wait_json("/get_config", lambda c: c["activeSet"] == 0, what="gespeichert")
         self.wait_json("/get_system_config", lambda s: s["lampName"] == "Neustarttest", what="gespeichert")
 
         before = self.get_json("/get_event_log")["lastSeq"]  # Protokoll muss den Neustart überstehen
@@ -32,7 +32,8 @@ class NeustartTest(HotspotTest):
         self.assertEqual(info["resetReason"], "software")
         cfg = self.get_json("/get_config")
         self.assertEqual({k: cfg[k] for k in cfg_change}, cfg_change)
-        self.assertEqual(self.get_json("/get_system_config")["lampName"], sys_change["lampName"])
+        sysc = self.get_json("/get_system_config")
+        self.assertEqual({k: sysc[k] for k in sys_change}, sys_change)
         # Ereignisprotokoll (RTC-Speicher): alte Einträge noch da, danach Neustart-Grund und Start
         # Typnummern aus include/event_types.h: 1 = BOOT, 4 = RESET_SOFTWARE
         log = self.get_json("/get_event_log")

@@ -32,12 +32,14 @@ export const limits = writable({
     apTimeoutMin: 10,
     ledCount: 4,
     durationMin: 30,
+    animationSpeed: 200, // ms je Durchlauf
     txPower: 34, // 0,25 dBm → 8,5 dBm
     apBandwidth: 40,
     staBandwidth: 0,
     speaker4Ohm: true, // Töne: 4 Ω (sichere Grenze, store.cpp)
     speakerPower: 3,    // Stufe 3 = 1 W
-    volume: 3,          // Lautstärke-Stufe 0–7
+    volume: 3,          // Lautstärke-Stufe 0–7 (Szenen)
+    voiceBoost: 6,      // Ansagen: Stufe 0–8 = −12 … +12 dB (4 = gleich laut)
   },
   maxBody: 4096,
 });

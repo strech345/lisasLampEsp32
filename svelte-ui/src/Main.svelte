@@ -1,4 +1,4 @@
-<!-- Hauptseite: Farbe, Gute-Nacht-/Wecker-Dauer und Alarmliste. -->
+<!-- Hauptseite: Weckzeiten und Szenen (Dauer, Klang und Kurve von Wecker / Gute Nacht: Einstellungen). -->
 <script>
   import { onMount, onDestroy } from "svelte";
   import { getJson } from "./lib/api.js";
@@ -7,7 +7,7 @@
   import LightSets from "./components/LightSets.svelte";
   import MessageAlert from "./components/MessageAlert.svelte";
   import { configStore } from "./stores/configStore.js";
-  import { lampName, celebrations, speakerEnabled } from "./stores/systemStore.js";
+  import { lampName, celebrations } from "./stores/systemStore.js";
   import { messageStore } from "./stores/messageStore.js";
   import Snowfall from "./components/Snowfall.svelte";
   import Balloons from "./components/Balloons.svelte";
@@ -25,51 +25,6 @@
   const isWinter = (month === 11 && day >= 15) || // 15.–31. Dezember
                    (month === 0) ||               // Januar
                    (month === 1 && day <= 15);    // 1.–15. Februar
-
-  $: goodNightDuration = $configStore.goodNightDuration || 30;
-  $: alarmDuration = $configStore.alarmDuration || 30;
-  // Klang für Gute Nacht und Wecker (nur bei eingeschaltetem Lautsprecher sichtbar); Liste von der Firmware
-  $: goodNightSound = $configStore.goodNightSound ?? 0;
-  $: alarmSound = $configStore.alarmSound ?? 0;
-  // Wecker: „Aufstehen“ + Uhrzeit nach so vielen Minuten ansagen (0 = aus; braucht Ansagen im Paket)
-  $: alarmAnnounceMin = $configStore.alarmAnnounceMin ?? 0;
-
-  // Minutenfeld „Aufstehen ansagen nach“: auf 0–60 begrenzen und speichern
-  function handleAnnounceChange(e) {
-    const v = Math.max(0, Math.min(60, parseInt(e.target.value) || 0));
-    e.target.value = v;
-    configStore.updateDuration("alarmAnnounceMin", v);
-  }
-  $: sounds = Array.from({ length: $limits.soundCount || 1 }, (_, id) => id);
-
-  // „Standard: 30 min“ unter der Bezeichnung (Wert aus limits.defaults der Firmware)
-  function stdText(value, _t) {
-    return $t("set.std", { v: `${value} min` });
-  }
-
-  // Dauer muss eine ganze Zahl von 1 bis limits.durationMax (1440) Minuten sein, sonst Meldung und kein Senden
-  function validDuration(raw, label, inputEl) {
-    const value = Number(raw);
-    if (raw === "" || !Number.isInteger(value) || value < 1 || value > $limits.durationMax) {
-      messageStore.show("error", $t("main.durationInvalid", { label }));
-      // Anzeige auf den gespeicherten Wert zurücksetzen
-      if (inputEl) inputEl.value = inputEl.id === "goodNightDuration" ? goodNightDuration : alarmDuration;
-      return null;
-    }
-    return value;
-  }
-
-  // Gute-Nacht-Dauer geändert
-  function handleGoodNightChange(event) {
-    const value = validDuration(event.target.value, $t("main.goodNightLabel"), event.target);
-    if (value !== null) configStore.updateDuration("goodNightDuration", value);
-  }
-
-  // Wecker-Dauer geändert
-  function handleAlarmChange(event) {
-    const value = validDuration(event.target.value, $t("main.alarmLabel"), event.target);
-    if (value !== null) configStore.updateDuration("alarmDuration", value);
-  }
 
   // --- Heimnetz-Zugang nach dem langen Druck (GET /get_net_info, sta.home): Nur über den Hotspot geöffnet zeigt die
   // Seite oben, ob die Lampe zusätzlich mit dem Heimnetz verbunden ist (dann mit Link auf ihre Heimnetz-Adresse)
@@ -160,57 +115,6 @@
       <LightSets />
     </section>
 
-    <section aria-labelledby="section-durations">
-      <h3 id="section-durations">{$t("main.durations")}</h3>
-      <!-- Raster: Bezeichnung | Feld | Einheit → Felder stehen genau untereinander -->
-      <div class="duration-grid">
-        <label for="goodNightDuration">{$t("main.goodNight")}<small class="std">{stdText($limits.defaults.durationMin, $t)}</small></label>
-        <input
-          type="number"
-          id="goodNightDuration"
-          value={goodNightDuration}
-          on:change={handleGoodNightChange}
-          min="1"
-          max={$limits.durationMax}
-        />
-        <span class="unit">{$t("main.min")}</span>
-        {#if $speakerEnabled}
-          <!-- Klang für Gute Nacht: blendet über die Dauer bis zur Stille aus -->
-          <label for="goodNightSound" class="sound-label">{$t("main.sound")}</label>
-          <select id="goodNightSound" class="sound-select" value={goodNightSound}
-            on:change={(e) => configStore.updateDuration("goodNightSound", parseInt(e.target.value))}>
-            {#each sounds as id}<option value={id}>{$t("sound." + id)}</option>{/each}
-          </select>
-        {/if}
-
-        <label for="alarmDuration">{$t("main.alarm")}<small class="std">{stdText($limits.defaults.durationMin, $t)}</small></label>
-        <input
-          type="number"
-          id="alarmDuration"
-          value={alarmDuration}
-          on:change={handleAlarmChange}
-          min="1"
-          max={$limits.durationMax}
-        />
-        <span class="unit">{$t("main.min")}</span>
-        <!-- Ablauf: die Weckzeit ist der Beginn; Licht steigt über 70 % der Dauer (getAlarmBrightness, src/alarm.cpp),
-             Klang 30 % → voll in 1 min, Uhrzeit alle 15 min (src/audio_control.cpp), danach aus -->
-        <small class="dur-hint">{$t($speakerEnabled ? "main.alarmHintSound" : "main.alarmHint",
-          { rise: Math.round(alarmDuration * 0.7), dur: alarmDuration })}</small>
-        {#if $speakerEnabled}
-          <!-- Klang für den Wecker: beginnt bei 30 % und ist nach 1 min voll -->
-          <label for="alarmSound" class="sound-label">{$t("main.sound")}</label>
-          <select id="alarmSound" class="sound-select" value={alarmSound}
-            on:change={(e) => configStore.updateDuration("alarmSound", parseInt(e.target.value))}>
-            {#each sounds as id}<option value={id}>{$t("sound." + id)}</option>{/each}
-          </select>
-          <!-- Ansage „Aufstehen“ + Uhrzeit nach so vielen Minuten Wecker (0 = aus) -->
-          <label for="alarmAnnounceMin" class="sound-label">{$t("main.announce")}<small class="std">{$t("main.announceHint")}</small></label>
-          <input type="number" id="alarmAnnounceMin" value={alarmAnnounceMin} on:change={handleAnnounceChange} min="0" max="60" />
-          <span class="unit">{$t("main.min")}</span>
-        {/if}
-      </div>
-    </section>
     </fieldset>
   </div>
 </main>
@@ -321,15 +225,6 @@
   :global(.alarm-row select),
   :global(.alarm-row input[type="time"]),
   :global(.alarm-row input[type="date"]),
-  :global(.duration-grid input[type="number"]) {
-    height: var(--control-h) !important;
-    min-height: var(--control-h) !important;
-    box-sizing: border-box;
-    padding-top: 0 !important;
-    padding-bottom: 0 !important;
-    line-height: calc(var(--control-h) - 2px);
-  }
-
   .app-header {
     position: relative;
     text-align: center;
@@ -390,52 +285,7 @@
 
   /* Gleiches Raster wie die Wecker-Zeilen: Bezeichnung über Vorspalte + 1. Feldspalte, das Eingabe-
      feld steht genau unter der Uhrzeit der Wecker, "min" in der letzten Spalte */
-  .duration-grid {
-    display: grid;
-    grid-template-columns: var(--row-cols);
-    align-items: center;
-    gap: 0.5rem var(--row-gap);
-    padding: var(--row-pad);
-  }
-
   /* Klang unter der jeweiligen Dauer: eingerückte Bezeichnung, Auswahl über Feld und Einheit */
-  .duration-grid .sound-label {
-    padding-left: 1rem;
-    font-size: 0.9rem;
-    opacity: 0.85;
-  }
   /* Hinweis über die ganze Zeile, unter der Wecker-Dauer */
-  .duration-grid .dur-hint {
-    grid-column: 1 / -1;
-    padding-left: 1rem;
-    font-size: 0.8rem;
-    opacity: 0.8;
-    margin-top: -0.3rem;
-  }
-  .duration-grid .sound-select {
-    grid-column: 3 / 5;
-    margin: 0 !important;
-  }
-
   /* Standardwert unter der Bezeichnung („Standard: 30 min“) */
-  .duration-grid .std {
-    display: block;
-    font-size: 0.72rem;
-    color: var(--secondary-text-color, #888);
-  }
-
-  .duration-grid label {
-    grid-column: 1 / 3;
-    margin-bottom: 0;
-    white-space: nowrap;
-  }
-
-  .duration-grid input[type="number"] {
-    width: 100%;
-    margin: 0 !important;
-  }
-
-  .unit {
-    opacity: 0.75;
-  }
 </style>

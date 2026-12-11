@@ -62,7 +62,6 @@
       {/each}
     </tbody>
   </table>
-  <small class="hint">{$t("set.sounds.hint")}</small>
 </section>
 
 <style>
@@ -81,12 +80,6 @@
   .sound-list td:first-child {
     white-space: nowrap;
     width: 1%;
-  }
-  .hint {
-    display: block;
-    font-size: 0.8rem;
-    opacity: 0.8;
-    margin: 0.2rem 0 0.5rem;
   }
   /* gleicher kleiner Rahmen-Knopf wie in der Ansagen-Liste */
   .play {

@@ -35,8 +35,10 @@ String speechStatusJson();
 bool speechPlay(const char* id, uint16_t n, String& err);
 
 // Ansage zu einem Ereignis (Bausteine aus speech_plan.h) mit zufälliger Variante je Kennung; fehlende Kennungen
-// werden übersprungen. Läuft ein Klang, wird er währenddessen abgesenkt. Nur aus loop(). false + Grund in err.
-bool speechSay(SpeechEvent ev, String& err);
+// werden übersprungen; eine Aufsteh-Stufe 2/3 ohne eigene Clips nimmt die nächstniedrigere. Läuft ein Klang, wird
+// er währenddessen abgesenkt. Nur aus loop(). false + Grund in err.
+// getupWithTime = false: bei den Aufsteh-Stufen ohne die Uhrzeit danach (Einstellung getupSayTime)
+bool speechSay(SpeechEvent ev, String& err, bool getupWithTime = true);
 
 // Beliebige Bausteine sprechen (Befehlszeile „audio say …“), sonst wie speechSay
 bool speechSayParts(const SpeechPart* parts, uint8_t n, String& err);

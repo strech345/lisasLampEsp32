@@ -110,7 +110,7 @@ export function checkPackets(packets) {
 
 // --- Ordner → Einträge ---
 
-// Dateiname zerlegen: "morgen.mama.ogg" → { id: "morgen", ext: "ogg" }
+// Dateiname zerlegen: "nacht.mama.ogg" → { id: "nacht", ext: "ogg" }
 function splitName(name) {
   const lower = name.toLowerCase();
   const dot = lower.indexOf(".");
@@ -119,7 +119,7 @@ function splitName(name) {
 }
 
 // Ordnet die Dateien eines gewählten Ordners zu (ohne sie zu lesen).
-// files: [{ path: "ansagen/morgen.1.opus", ... }] (path = webkitRelativePath), known: [{ id, parts }] von /get_speech
+// files: [{ path: "ansagen/nacht.1.opus", ... }] (path = webkitRelativePath), known: [{ id, parts }] von /get_speech
 // → { clips: [{ id, label, files: [file] }], voices: [{ id, label, files: [file × 91] }], skipped: [{ path, reason }] }
 export function classifyFiles(files, known) {
   const knownMap = new Map(known.map((k) => [k.id, k.parts]));

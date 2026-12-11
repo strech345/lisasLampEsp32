@@ -1,5 +1,6 @@
 // JSON-Serialisierung/-Deserialisierung — Implementierung
 #include "json_utils.h"
+#include "audio_gain.h" // VOICE_BOOST_MAX
 #include "audio_sounds.h"
 #include "date_utils.h"
 
@@ -9,43 +10,37 @@
 #define STR_SYNC_MIN STR(MIN_SYNC_INTERVAL_MIN)
 #include "system_info.h"
 
-String createConfigJson(const FullConfig& config) {
+String createConfigJson(const LightConfig& light, const AlarmConfig& alarms) {
     JsonDocument doc;
 
     // Szenen und aktives Set
     JsonArray setsArray = doc["sets"].to<JsonArray>();
-    for(int i = 0; i < config.setCount && i < MAX_LIGHT_SETS; ++i) {
+    for(int i = 0; i < light.setCount && i < MAX_LIGHT_SETS; ++i) {
         JsonObject s = setsArray.add<JsonObject>();
-        s["colorMode"] = config.sets[i].colorMode;
-        s["animationMode"] = config.sets[i].animationMode;
-        s["sound"] = config.sets[i].sound;
+        s["colorMode"] = light.sets[i].colorMode;
+        s["animationMode"] = light.sets[i].animationMode;
+        s["sound"] = light.sets[i].sound;
         JsonObject c = s["color"].to<JsonObject>();
-        c["r"] = config.sets[i].color.r;
-        c["g"] = config.sets[i].color.g;
-        c["b"] = config.sets[i].color.b;
+        c["r"] = light.sets[i].color.r;
+        c["g"] = light.sets[i].color.g;
+        c["b"] = light.sets[i].color.b;
     }
-    doc["activeSet"] = config.activeSet;
-    doc["brightnessMode"] = config.brightnessMode;
-    doc["goodNightDuration"] = config.goodNightDuration;
-    doc["alarmDuration"] = config.alarmDuration;
-    doc["animationSpeed"] = config.animationSpeed;
-    doc["alarmSound"] = config.alarmSound;
-    doc["goodNightSound"] = config.goodNightSound;
-    doc["alarmAnnounceMin"] = config.alarmAnnounceMin;
+    doc["activeSet"] = light.activeSet;
+    doc["brightnessMode"] = light.brightnessMode;
 
     JsonArray alarmsArray = doc["alarms"].to<JsonArray>();
     for(int i = 0; i < MAX_ALARMS; ++i) {
         JsonObject alarmObj = alarmsArray.add<JsonObject>();
-        alarmObj["day"] = config.alarms[i].day;
-        alarmObj["hour"] = config.alarms[i].hour;
-        alarmObj["minute"] = config.alarms[i].minute;
-        alarmObj["active"] = config.alarms[i].active;
-        alarmObj["once"] = config.alarms[i].once;
-        if(config.alarms[i].once) {
+        alarmObj["day"] = alarms.alarms[i].day;
+        alarmObj["hour"] = alarms.alarms[i].hour;
+        alarmObj["minute"] = alarms.alarms[i].minute;
+        alarmObj["active"] = alarms.alarms[i].active;
+        alarmObj["once"] = alarms.alarms[i].once;
+        if(alarms.alarms[i].once) {
             // Datum im Format des HTML-Datumsfelds (JJJJ-MM-TT)
             char date[16]; // 10 Zeichen + Reserve (Compiler-Warnung bei Extremwerten)
-            snprintf(date, sizeof(date), "%04u-%02u-%02u", config.alarms[i].onceYear, config.alarms[i].onceMonth,
-                     config.alarms[i].onceDay);
+            snprintf(date, sizeof(date), "%04u-%02u-%02u", alarms.alarms[i].onceYear, alarms.alarms[i].onceMonth,
+                     alarms.alarms[i].onceDay);
             alarmObj["date"] = date;
         }
     }
@@ -68,6 +63,38 @@ static bool failf(String* error, const char* fmt, long value) {
     char buf[96];
     snprintf(buf, sizeof(buf), fmt, value);
     return fail(error, buf);
+}
+
+static bool readIntRange(JsonVariantConst v, long current, long minV, long maxV, long& out); // weiter unten
+
+// Lautstärke-Kurve als {"start", "mid", "end", "midPos"}
+static void curveToJson(JsonObject o, const LevelCurve& c) {
+    o["start"] = c.start;
+    o["mid"] = c.mid;
+    o["end"] = c.end;
+    o["midPos"] = c.midPos;
+}
+
+// Liest eine Lautstärke-Kurve (fehlende Felder bleiben); false, wenn ein Wert außerhalb liegt oder es kein Objekt ist
+static bool readCurve(JsonVariantConst v, LevelCurve& c) {
+    if(v.isNull())
+        return true;
+    if(!v.is<JsonObjectConst>())
+        return false;
+    long x;
+    if(!readIntRange(v["start"], c.start, 0, CURVE_LEVEL_MAX, x))
+        return false;
+    c.start = x;
+    if(!readIntRange(v["mid"], c.mid, 0, CURVE_LEVEL_MAX, x))
+        return false;
+    c.mid = x;
+    if(!readIntRange(v["end"], c.end, 0, CURVE_LEVEL_MAX, x))
+        return false;
+    c.end = x;
+    if(!readIntRange(v["midPos"], c.midPos, 0, CURVE_MID_POSITIONS - 1, x))
+        return false;
+    c.midPos = x;
+    return true;
 }
 
 void fillLimitsJson(JsonObject obj) {
@@ -99,12 +126,24 @@ void fillLimitsJson(JsonObject obj) {
     d["apTimeoutMin"] = DEFAULT_AP_TIMEOUT_MIN;
     d["ledCount"] = DEFAULT_LED_COUNT;
     d["durationMin"] = DEFAULT_DURATION_MIN;
+    d["animationSpeed"] = DEFAULT_ANIMATION_SPEED;
+    {
+        const uint8_t getup[3] = DEFAULT_GETUP_PCT;
+        JsonArray g = d["getupPct"].to<JsonArray>();
+        for(uint8_t v : getup)
+            g.add(v);
+    }
     d["txPower"] = DEFAULT_TX_POWER; // Sendeleistung in 0,25 dBm (Markierung „Standard“ in der Auswahl)
     d["apBandwidth"] = DEFAULT_AP_BANDWIDTH;
     d["staBandwidth"] = DEFAULT_STA_BANDWIDTH;
     d["speaker4Ohm"] = true; // Standard 4 Ω (store.cpp)
     d["speakerPower"] = DEFAULT_SPEAKER_POWER;
     d["volume"] = DEFAULT_VOLUME;
+    d["voiceBoost"] = DEFAULT_VOICE_BOOST;
+    curveToJson(d["alarmCurve"].to<JsonObject>(), LevelCurve DEFAULT_ALARM_CURVE);
+    curveToJson(d["goodNightCurve"].to<JsonObject>(), LevelCurve DEFAULT_GOOD_NIGHT_CURVE);
+    curveToJson(d["alarmLightCurve"].to<JsonObject>(), LevelCurve DEFAULT_ALARM_LIGHT_CURVE);
+    curveToJson(d["goodNightLightCurve"].to<JsonObject>(), LevelCurve DEFAULT_GOOD_NIGHT_LIGHT_CURVE);
     obj["maxBody"] = MAX_BODY_SIZE;
 }
 
@@ -115,10 +154,10 @@ static bool readIntRange(JsonVariantConst v, long current, long minV, long maxV,
     return out >= minV && out <= maxV;
 }
 
-// Parst /set_config. Arbeitet auf der übergebenen Kopie der aktuellen Config: fehlende Felder behalten
-// ihren Wert. brightnessMode wird bewusst NICHT übernommen (Drehknopf ist Master der Helligkeit).
-// Bei Fehler bleibt `config` unverändert und `error` enthält eine deutsche Meldung.
-bool parseConfigJson(const String& jsonString, FullConfig& config, String* error) {
+// Parst /set_config. Arbeitet auf Kopien von Licht und Weckzeiten: fehlende Felder behalten ihren Wert.
+// brightnessMode wird bewusst NICHT übernommen (Drehknopf ist Master der Helligkeit).
+// Bei Fehler bleiben beide unverändert und `error` enthält eine deutsche Meldung.
+bool parseConfigJson(const String& jsonString, LightConfig& light, AlarmConfig& alarms, String* error) {
     JsonDocument doc;
 
     DeserializationError err = deserializeJson(doc, jsonString);
@@ -126,7 +165,8 @@ bool parseConfigJson(const String& jsonString, FullConfig& config, String* error
         return fail(error, "Ungültiges JSON.");
     }
 
-    FullConfig tmp = config; // erst auf Kopie arbeiten, bei Fehler nichts übernehmen
+    LightConfig tmpL = light; // erst auf Kopien arbeiten, bei Fehler nichts übernehmen
+    AlarmConfig tmpA = alarms;
     long v;
 
     // Szenen: fehlt "sets", bleiben die aktuellen; sonst wird die Liste komplett ersetzt (1–6)
@@ -154,34 +194,16 @@ bool parseConfigJson(const String& jsonString, FullConfig& config, String* error
             sets[i].color.b = v;
             i++;
         }
-        memcpy(tmp.sets, sets, sizeof(tmp.sets));
-        tmp.setCount = i;
+        memcpy(tmpL.sets, sets, sizeof(tmpL.sets));
+        tmpL.setCount = i;
     }
     // Aktives Set: muss auf ein vorhandenes Set zeigen (fehlt es, bleibt es, notfalls gekürzt)
-    if(!readIntRange(doc["activeSet"], tmp.activeSet, 0, tmp.setCount - 1, v)) {
+    if(!readIntRange(doc["activeSet"], tmpL.activeSet, 0, tmpL.setCount - 1, v)) {
         if(doc["activeSet"].is<long>())
             return fail(error, "Aktives Set existiert nicht.");
-        v = tmp.setCount - 1; // Liste wurde gekürzt → letztes Set
+        v = tmpL.setCount - 1; // Liste wurde gekürzt → letztes Set
     }
-    tmp.activeSet = v;
-    if(!readIntRange(doc["goodNightDuration"], tmp.goodNightDuration, 1, MAX_DURATION_MIN, v))
-        return failf(error, "Gute-Nacht-Dauer muss 1–%ld Minuten sein.", MAX_DURATION_MIN);
-    tmp.goodNightDuration = v;
-    if(!readIntRange(doc["alarmDuration"], tmp.alarmDuration, 1, MAX_DURATION_MIN, v))
-        return failf(error, "Weckdauer muss 1–%ld Minuten sein.", MAX_DURATION_MIN);
-    tmp.alarmDuration = v;
-    if(!readIntRange(doc["animationSpeed"], tmp.animationSpeed, 10, 65535, v))
-        return fail(error, "Animationsgeschwindigkeit muss 10–65535 sein.");
-    tmp.animationSpeed = v;
-    if(!readIntRange(doc["alarmSound"], tmp.alarmSound, 0, SOUND_COUNT - 1, v))
-        return failf(error, "Wecker-Klang muss 0–%ld sein.", (long)(SOUND_COUNT - 1));
-    tmp.alarmSound = v;
-    if(!readIntRange(doc["goodNightSound"], tmp.goodNightSound, 0, SOUND_COUNT - 1, v))
-        return failf(error, "Gute-Nacht-Klang muss 0–%ld sein.", (long)(SOUND_COUNT - 1));
-    tmp.goodNightSound = v;
-    if(!readIntRange(doc["alarmAnnounceMin"], tmp.alarmAnnounceMin, 0, 60, v))
-        return fail(error, "Aufstehen ansagen nach 0–60 Minuten.");
-    tmp.alarmAnnounceMin = v;
+    tmpL.activeSet = v;
     // brightnessMode aus dem JSON wird ignoriert (K8)
 
     JsonArrayConst alarmsArray = doc["alarms"].as<JsonArrayConst>();
@@ -189,36 +211,37 @@ bool parseConfigJson(const String& jsonString, FullConfig& config, String* error
         if(alarmsArray.size() > MAX_ALARMS) return failf(error, "Höchstens %ld Wecker.", MAX_ALARMS);
         int i = 0;
         for(JsonObjectConst alarmObj : alarmsArray) {
-            if(!readIntRange(alarmObj["day"], tmp.alarms[i].day, 0, 7, v)) return fail(error, "Wecker-Tag muss 0–7 sein.");
-            tmp.alarms[i].day = v;
-            if(!readIntRange(alarmObj["hour"], tmp.alarms[i].hour, 0, 23, v)) return fail(error, "Wecker-Stunde muss 0–23 sein.");
-            tmp.alarms[i].hour = v;
-            if(!readIntRange(alarmObj["minute"], tmp.alarms[i].minute, 0, 59, v)) return fail(error, "Wecker-Minute muss 0–59 sein.");
-            tmp.alarms[i].minute = v;
-            tmp.alarms[i].active = alarmObj["active"] | tmp.alarms[i].active;
+            if(!readIntRange(alarmObj["day"], tmpA.alarms[i].day, 0, 7, v)) return fail(error, "Wecker-Tag muss 0–7 sein.");
+            tmpA.alarms[i].day = v;
+            if(!readIntRange(alarmObj["hour"], tmpA.alarms[i].hour, 0, 23, v)) return fail(error, "Wecker-Stunde muss 0–23 sein.");
+            tmpA.alarms[i].hour = v;
+            if(!readIntRange(alarmObj["minute"], tmpA.alarms[i].minute, 0, 59, v)) return fail(error, "Wecker-Minute muss 0–59 sein.");
+            tmpA.alarms[i].minute = v;
+            tmpA.alarms[i].active = alarmObj["active"] | tmpA.alarms[i].active;
             // Einmaliger Termin: "once": true + "date": "JJJJ-MM-TT"
-            tmp.alarms[i].once = alarmObj["once"] | false;
-            if(tmp.alarms[i].once) {
+            tmpA.alarms[i].once = alarmObj["once"] | false;
+            if(tmpA.alarms[i].once) {
                 const char* date = alarmObj["date"] | "";
                 unsigned y = 0, m = 0, d = 0;
                 // Das Datum muss existieren (kein 31.02.): sonst fände checkAlarmStates() den Tag nie, der
                 // Deep Sleep aber wachte für das per mktime normalisierte Datum (3. März) auf
                 if(sscanf(date, "%4u-%2u-%2u", &y, &m, &d) != 3 || y < 2020 || y > 2099 || !isValidDate(y, m, d))
                     return fail(error, "Wecker-Datum ungültig (JJJJ-MM-TT, Tag muss im Monat existieren).");
-                tmp.alarms[i].onceYear = y;
-                tmp.alarms[i].onceMonth = m;
-                tmp.alarms[i].onceDay = d;
-                tmp.alarms[i].day = 0; // Wochentag spielt bei einmaligen Weckern keine Rolle
+                tmpA.alarms[i].onceYear = y;
+                tmpA.alarms[i].onceMonth = m;
+                tmpA.alarms[i].onceDay = d;
+                tmpA.alarms[i].day = 0; // Wochentag spielt bei einmaligen Weckern keine Rolle
             } else {
-                tmp.alarms[i].onceYear = 0;
-                tmp.alarms[i].onceMonth = 0;
-                tmp.alarms[i].onceDay = 0;
+                tmpA.alarms[i].onceYear = 0;
+                tmpA.alarms[i].onceMonth = 0;
+                tmpA.alarms[i].onceDay = 0;
             }
             i++;
         }
     }
 
-    config = tmp;
+    light = tmpL;
+    alarms = tmpA;
     return true;
 }
 
@@ -292,6 +315,21 @@ String createSystemConfigJson(const SystemSettings& systemSettings) {
     doc["speaker4Ohm"]  = (bool)systemSettings.speaker4Ohm;
     doc["speakerPower"] = systemSettings.speakerPower;
     doc["volume"]       = systemSettings.volume;
+    doc["voiceBoost"]   = systemSettings.voiceBoost;
+    curveToJson(doc["alarmCurve"].to<JsonObject>(), systemSettings.alarmCurve);
+    curveToJson(doc["goodNightCurve"].to<JsonObject>(), systemSettings.goodNightCurve);
+    curveToJson(doc["alarmLightCurve"].to<JsonObject>(), systemSettings.alarmLightCurve);
+    curveToJson(doc["goodNightLightCurve"].to<JsonObject>(), systemSettings.goodNightLightCurve);
+    doc["animationSpeed"]    = systemSettings.animationSpeed;
+    // Wecker und Schlafen: Dauer (min), Klang
+    doc["alarmDuration"]     = systemSettings.alarmDuration;
+    doc["goodNightDuration"] = systemSettings.goodNightDuration;
+    doc["alarmSound"]        = systemSettings.alarmSound;
+    doc["goodNightSound"]    = systemSettings.goodNightSound;
+    doc["getupSayTime"]      = systemSettings.getupSayTime; // nach Aufstehen die Uhrzeit
+    JsonArray getup = doc["getupPct"].to<JsonArray>(); // Aufsteh-Ansagen in % der Weckdauer
+    for(uint8_t g : systemSettings.getupPct)
+        getup.add(g);
     // Firmware-Version: die UI vergleicht sie beim Laden mit ihrer eigenen (UI und Firmware getrennt geflasht)
     doc["fwVersion"] = firmwareVersion();
     fillLimitsJson(doc["limits"].to<JsonObject>()); // Grenzwerte für die UI
@@ -365,7 +403,12 @@ static bool normalizeNtpServers(const char* in, char* out, size_t outSize) {
 // (0 = unbegrenzt), Sync-Intervalle (Erfolg/Fehlschlag) je 5–720 min, NTP-Server 1–3 durch Komma getrennt
 // (zusammen ≤ 63 Zeichen; Buchstaben, Ziffern, '.', '-'), RDS-Intervall 60–1440 min, Wiederholungen je WLAN 0–10,
 // Funkwerte: txPower nur Stufen aus TX_LEVELS, apBandwidth und staBandwidth je 0/20/40.
-// Töne: speaker4Ohm (bool), speakerPower und volume je Stufe 0–7; speakerOn wird hier nicht angenommen.
+// Töne: speaker4Ohm (bool), speakerPower und volume je Stufe 0–7, voiceBoost 0–8, Kurven alarmCurve, goodNightCurve
+// (Lautstärke), alarmLightCurve, goodNightLightCurve (Helligkeit) je {start, mid, end, midPos} 0–7; speakerOn wird
+// hier nicht angenommen.
+// LEDs: animationSpeed 10–65535 ms. Wecker und Schlafen: alarmDuration und goodNightDuration 1–MAX_DURATION_MIN min, alarmSound und goodNightSound
+// 0–SOUND_COUNT−1, getupPct [3 × 0–100 aufsteigend],
+// getupSayTime (bool).
 bool parseSystemConfigJson(const String& jsonString, SystemSettings& systemSettings, String* error) {
     JsonDocument doc;
 
@@ -442,6 +485,46 @@ bool parseSystemConfigJson(const String& jsonString, SystemSettings& systemSetti
     if(!readIntRange(doc["volume"], tmp.volume, 0, SPEAKER_LEVEL_MAX, v))
         return fail(error, "Lautstärke muss Stufe 0–7 sein.");
     tmp.volume = v;
+    if(!readIntRange(doc["voiceBoost"], tmp.voiceBoost, 0, VOICE_BOOST_MAX, v))
+        return fail(error, "Lautstärke der Ansagen muss Stufe 0–8 sein.");
+    tmp.voiceBoost = v;
+    if(!readCurve(doc["alarmCurve"], tmp.alarmCurve))
+        return fail(error, "Wecker-Kurve: Stufen und Lage der Mitte je 0–7.");
+    if(!readCurve(doc["goodNightCurve"], tmp.goodNightCurve))
+        return fail(error, "Gute-Nacht-Kurve: Stufen und Lage der Mitte je 0–7.");
+    if(!readCurve(doc["alarmLightCurve"], tmp.alarmLightCurve))
+        return fail(error, "Helligkeit Wecker: Stufen und Lage der Mitte je 0–7.");
+    if(!readCurve(doc["goodNightLightCurve"], tmp.goodNightLightCurve))
+        return fail(error, "Helligkeit Gute Nacht: Stufen und Lage der Mitte je 0–7.");
+    if(!readIntRange(doc["animationSpeed"], tmp.animationSpeed, MIN_ANIMATION_SPEED, MAX_ANIMATION_SPEED, v))
+        return fail(error, "Animationstempo muss 10–65535 ms sein.");
+    tmp.animationSpeed = v;
+    // Wecker und Schlafen
+    if(!readIntRange(doc["goodNightDuration"], tmp.goodNightDuration, 1, MAX_DURATION_MIN, v))
+        return failf(error, "Gute-Nacht-Dauer muss 1–%ld Minuten sein.", MAX_DURATION_MIN);
+    tmp.goodNightDuration = v;
+    if(!readIntRange(doc["alarmDuration"], tmp.alarmDuration, 1, MAX_DURATION_MIN, v))
+        return failf(error, "Weckdauer muss 1–%ld Minuten sein.", MAX_DURATION_MIN);
+    tmp.alarmDuration = v;
+    tmp.getupSayTime = doc["getupSayTime"] | tmp.getupSayTime;
+    // Aufsteh-Ansagen: genau 3 Werte 0–100, aufsteigend
+    if(!doc["getupPct"].isNull()) {
+        JsonArrayConst g = doc["getupPct"].as<JsonArrayConst>();
+        if(g.isNull() || g.size() != 3)
+            return fail(error, "Aufsteh-Ansagen: drei Werte in % der Weckdauer.");
+        uint8_t prev = 0;
+        for(uint8_t i = 0; i < 3; i++) {
+            if(!g[i].is<int>() || g[i].as<int>() < prev || g[i].as<int>() > 100)
+                return fail(error, "Aufsteh-Ansagen: 0–100 %, aufsteigend.");
+            prev = tmp.getupPct[i] = g[i].as<int>();
+        }
+    }
+    if(!readIntRange(doc["alarmSound"], tmp.alarmSound, 0, SOUND_COUNT - 1, v))
+        return failf(error, "Wecker-Klang muss 0–%ld sein.", (long)(SOUND_COUNT - 1));
+    tmp.alarmSound = v;
+    if(!readIntRange(doc["goodNightSound"], tmp.goodNightSound, 0, SOUND_COUNT - 1, v))
+        return failf(error, "Gute-Nacht-Klang muss 0–%ld sein.", (long)(SOUND_COUNT - 1));
+    tmp.goodNightSound = v;
 
     // NTP-Server: fehlt das Feld, bleibt er
     if(doc["ntpServer"].is<const char*>()) {
