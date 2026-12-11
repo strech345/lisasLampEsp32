@@ -166,7 +166,7 @@ export const mockFetch = (url, options) => {
         } else {
           const left = mockTestRun ? 60000 - (Date.now() - mockTestRun.at) : 0;
           if (left <= 0) mockTestRun = null;
-          resolve({ ok: true, json: () => Promise.resolve({ mode: mockTestRun ? mockTestRun.mode : "none", leftMs: Math.max(left, 0) }) });
+          resolve({ ok: true, json: () => Promise.resolve({ mode: mockTestRun ? mockTestRun.mode : "none", leftMs: Math.max(left, 0), totalMs: 60000 }) });
         }
       } else if (url.includes("/set_config") && options && options.method === "POST") {
         // Teil-Update wie die Lampe: nur gesendete Felder übernehmen (ohne brightnessMode)

@@ -4,6 +4,7 @@
 // und führen selbst keine Seiteneffekte aus (keine LEDs, kein WLAN-Neustart, kein Flash, kein Restart).
 // POST-Header-Prüfung (Content-Type/Origin) und Body-Limit liegen in captive_portal.cpp.
 #include "route_handlers.h"
+#include "alarm.h" // TEST_RUN_MINUTES
 #include <LittleFS.h>
 #include "ota.h"
 #include <ESPAsyncWebServer.h>
@@ -373,7 +374,7 @@ static const char* testRunName(uint8_t t) {
 }
 
 // POST /test_run {"mode": "alarm" | "goodnight" | "stop"}: Wecker bzw. Gute Nacht 1 min lang testen (Auftrag in
-// loop()); GET /test_run → {"mode", "leftMs"} (Stand höchstens 250 ms alt)
+// loop()); GET /test_run → {"mode", "leftMs", "totalMs"} (Stand höchstens 250 ms alt)
 static void handleTestRun(AsyncWebServerRequest* request, const String& body) {
     JsonDocument doc;
     if(body.isEmpty() || deserializeJson(doc, body) || !doc["mode"].is<const char*>()) {
@@ -432,6 +433,7 @@ static void handleGetTestRun(AsyncWebServerRequest* request, const String&) {
     JsonDocument doc;
     doc["mode"] = testRunName(snap.testRun);
     doc["leftMs"] = snap.testRunLeftMs;
+    doc["totalMs"] = TEST_RUN_MINUTES * 60000u; // Gesamtdauer: die Oberfläche zeigt damit den Zeitpunkt im Diagramm
     String out;
     serializeJson(doc, out);
     request->send(200, "application/json", out);

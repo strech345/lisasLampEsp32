@@ -10,6 +10,7 @@
   import SoundPreview from "./components/SoundPreview.svelte";
   import LevelCurve from "./components/LevelCurve.svelte";
   import TestRunButton from "./components/TestRunButton.svelte";
+  import { testRun, testRunProgress } from "./stores/testRunStore.js";
   import SceneEditor from "./components/SceneEditor.svelte";
   import { limits, applyLimits } from "./stores/limitsStore.js";
   import SystemMonitor from "./components/SystemMonitor.svelte";
@@ -1270,7 +1271,7 @@
         <div class="group">
           <span class="rubric">{$t("set.curve.heading")}</span>
           <!-- mit Lautsprecher und Aufsteh-Ansagen: Marker 1–3 = Aufsteh-Ansagen (getupPct, % der Weckdauer) -->
-          <LevelCurve durationMin={alarmDuration}
+          <LevelCurve durationMin={alarmDuration} progress={testRunProgress($testRun, "alarm")}
             lines={curveLines(alarmLightCurve, alarmCurve, "alarmLightCurve", "alarmCurve", speakerOn)}
             marks={speakerOn && getupEnabled ? { values: getupPct, color: GETUP_COLOR, label: $t("set.curve.getup") } : null}
             on:change={saveCurve} on:preview={previewCurve} on:previewEnd={previewEnd}
@@ -1307,7 +1308,7 @@
         <!-- Zeitlicher Verlauf: Helligkeit und (mit Lautsprecher) Lautstärke in einem Diagramm -->
         <div class="group">
           <span class="rubric">{$t("set.curve.heading")}</span>
-          <LevelCurve durationMin={goodNightDuration}
+          <LevelCurve durationMin={goodNightDuration} progress={testRunProgress($testRun, "goodnight")}
             lines={curveLines(goodNightLightCurve, goodNightCurve, "goodNightLightCurve", "goodNightCurve", speakerOn)}
             on:change={saveCurve} on:preview={previewCurve} on:previewEnd={previewEnd} />
         </div>

@@ -13,6 +13,9 @@
      Vorschau: Solange ein Punkt gehalten wird, meldet das Diagramm „preview“ mit { key, level } (beim Greifen und bei
      jeder neuen Stufe) und beim Loslassen „previewEnd“ — die Lampe zeigt so die Helligkeit bzw. Lautstärke live.
      Unten eine Zeitleiste in Minuten bzw. Stunden ab Beginn, Abstände passend zur Dauer (durationMin).
+     Testlauf: progress (0–1, sonst null) zeigt als durchgehende senkrechte Linie, wo der Lauf gerade steht; sie
+     gleitet zwischen zwei Abfragen (jede Sekunde) gleichmäßig weiter — progress ist schon auf die nächste Abfrage
+     vorausgerechnet (testRunStore.js), so steht sie auf der aktuellen Zeit.
      Doku: doc/audio.md, doc/bedienung.md. -->
 <script>
   import { createEventDispatcher } from "svelte";
@@ -25,6 +28,8 @@
   // Dauer in Minuten (Wecker bzw. Gute Nacht) für die Zeitleiste
   export let durationMin = 30;
   export let disabled = false;
+  // Zeitpunkt des laufenden Tests als Anteil der Dauer (0–1), null = kein Test
+  export let progress = null;
 
   const dispatch = createEventDispatcher();
 
@@ -222,6 +227,12 @@
       {/each}
     {/if}
 
+    <!-- Testlauf: wo er gerade steht; per transform verschoben, damit sie zwischen den Abfragen weich gleitet -->
+    {#if progress !== null}
+      <line class="now-line" x1="0" x2="0" y1={Y0 - 4} y2={Y1}
+        style="transform: translateX({xOf(progress * 100)}px)" />
+    {/if}
+
     {#each lines as ln (ln.key)}
       <polyline class="line" stroke={ln.color} points={points(ln.curve).map((p) => `${p.x},${p.y}`).join(" ")} />
       {#each points(ln.curve) as p (p.point)}
@@ -326,6 +337,14 @@
     stroke-width: 1.5;
     stroke-dasharray: 4 4;
     opacity: 0.7;
+  }
+  /* Zeitlinie des Testlaufs: kräftig, in Textfarbe; gleitet über die Abfragezeit (1 s) weiter */
+  .now-line {
+    stroke: var(--pico-color);
+    stroke-width: 2;
+    opacity: 0.8;
+    transition: transform 1s linear;
+    pointer-events: none;
   }
   .mark-num {
     fill: #fff;
