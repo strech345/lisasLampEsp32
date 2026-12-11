@@ -257,6 +257,12 @@ Schutz bietet das Hotspot-Passwort (`src/auth.cpp`, Prüfung in `checkAccess()` 
   Vergleiche laufen in gleichbleibender Zeit, nach 5 falschen Passwörtern ist `/login` 1 min gesperrt.
   **Abmelden** (Einstellungen → Persönlich, nur über das Heimnetz sichtbar): vergisst das Token nur auf diesem
   Gerät (`logout()` in `api.js`) und zeigt die Anmeldung; andere Geräte bleiben angemeldet.
+  **Beim Laden** prüft die Oberfläche das gespeicherte Token zuerst mit `/ping` (`App.svelte`, `authorized`):
+  Erst nach einer 200-Antwort erscheint das Portal und es werden Daten (`/get_config`, `/get_system_config` …)
+  und `/events` abgefragt; bei 401 kommt direkt die Anmeldung. Bis dahin bleibt die Seite leer (nach 1 s ein
+  Ladehinweis) — so blitzt das Portal ohne gültiges Token nicht mehr kurz auf. Die Seite selbst (`/`, `app.js`)
+  bleibt offen, weil das Token im `localStorage` beim Seitenaufruf nicht mitgeschickt werden kann; sie enthält
+  keine Daten. Wird später eine Anfrage mit 401 beantwortet, schließt die Oberfläche die Push-Verbindung.
 - **Über das Heimnetz, Hotspot ohne Passwort:** wie am Hotspot, ohne Anmeldung (dann kann jeder im Heimnetz
   und in Funkreichweite alles ändern).
 - Offen sind immer: Seite, Bilder, `/login` (`Route::open`) und die Captive-Portal-Weiterleitungen.

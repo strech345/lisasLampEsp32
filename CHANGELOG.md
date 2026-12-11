@@ -2,6 +2,10 @@
 
 ## Dezember 2026
 
+- **Anmeldung im Heimnetz ohne Aufblitzen:** Beim Neuladen über das Heimnetz ohne bzw. mit ungültigem Token
+  erscheint sofort die Anmeldung; vorher war kurz die Oberfläche zu sehen. Die Oberfläche prüft das Token jetzt
+  zuerst und fragt erst danach Daten und Push-Nachrichten ab. Über den Hotspot ändert sich nichts.
+
 - **Systemmonitor zeigt den Speicher mit Balken:** Jede Speicherzeile hat jetzt Zahl und Balken. Unter
   „Arbeitsspeicher“ stehen RAM gesamt, Heap (mit Höchststand seit dem Start), Programmcode IRAM, feste Variablen und
   RTC-RAM; unter „Flash-Speicher“ der ganze Chip und jeder Bereich einzeln — Bootloader, Partitionstabelle,
