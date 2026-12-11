@@ -77,7 +77,8 @@
       on:click={openPicker}
     ></button>
   {/if}
-  <!-- unsichtbarer Farbwähler (wird per showPicker() geöffnet) -->
+  <!-- unsichtbarer Farbwähler (wird per showPicker() geöffnet); liegt absolut über dem Feld und nimmt keinen
+       Platz in der Zeile ein -->
   <input
     type="color"
     class="hidden-picker"
@@ -138,9 +139,10 @@
     background-position: right calc(var(--control-h) - 0.1rem) center !important;
   }
 
-  /* Farbwähler unsichtbar über der Auswahlliste, nur zum Öffnen des nativen Dialogs */
+  /* Farbwähler unsichtbar am rechten Rand des Felds, nur zum Öffnen des nativen Dialogs. position mit !important:
+     Pico setzt Eingabefelder auf relative — dann nahm er 2,4rem Platz ein und ließ eine Lücke hinter dem Feld */
   .hidden-picker {
-    position: absolute;
+    position: absolute !important;
     right: 0;
     bottom: 0;
     width: var(--control-h);

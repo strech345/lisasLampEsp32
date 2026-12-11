@@ -20,6 +20,7 @@
   (Standard: Wecker Warmweiß, Schlafen Kerzenlicht, beide statisch, ohne Klang). Neues Häkchen **Aufstehen ansagen**
   (Standard an); aus → keine Aufsteh-Ansagen, ihre Marker verschwinden aus dem Diagramm und „Uhrzeit nach
   Aufstehen-Ansage“ ist gesperrt. Die Einstellungen werden beim Update einmal zurückgesetzt.
+- **Szenen:** Die Lücke hinter dem Farbfeld ist weg (der unsichtbare Farbwähler nahm Platz ein).
 
 - **Ansagen zu Beginn:** Der Wecker beginnt ohne Ansage (Uhrzeit und Wochentag entfallen; „Aufstehen“ und die
   Uhrzeit alle 15 min bleiben). Der Gute-Nacht-Gruß ist Rückmeldung auf das Starten und kommt jetzt mit der
