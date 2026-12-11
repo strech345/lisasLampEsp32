@@ -1,0 +1,25 @@
+#!/bin/bash
+# Schickt einen Befehl an die serielle Befehlszeile der Lampe (src/serial_console.cpp) über den Test-Adapter
+# (UART "lamp", C6 GPIO19 → C3 RX) und gibt die Antwort aus; lange Antworten werden zusammengesetzt.
+# Beispiele:  scripts/lampe-cmd help    scripts/lampe-cmd net    scripts/lampe-cmd set '{"apTimeoutMin":0}'
+export PATH="$HOME/repos/esp-testrig/bin:$PATH"
+cd "$(dirname "$0")/.."
+CMD="$*"
+TAG="${CMD%% *}"
+RE="${TAG//\?/\\?}"
+S=$(rig mark)
+rig uart send lamp "$CMD"$'\n' >/dev/null
+rig wait "@($RE|err) " --after "$S" --timeout 8 >/dev/null 2>&1 || { echo "(keine Antwort)"; exit 1; }
+rig log -n 300 --src uart0 2>/dev/null | python3 -c '
+import sys, re
+tag = sys.argv[1]
+buf = ""; out = None
+for line in sys.stdin:
+    m = re.search(r"\[uart0\] (@\S+) ?(.*)$", line.rstrip("\n"))
+    if not m: continue
+    t, rest = m.group(1), m.group(2)
+    if t == "@" + tag + "~": buf += rest
+    elif t == "@" + tag: out = buf + rest; buf = ""
+    elif t == "@err": out = "ERR " + rest; buf = ""
+print(out if out is not None else "(keine Antwort)")
+' "$TAG"

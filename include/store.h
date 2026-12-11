@@ -1,75 +1,73 @@
 #ifndef STORE_H
 #define STORE_H
+// Persistenzschicht: liest und schreibt Licht (LightConfig), Weckzeiten (AlarmConfig), SystemSettings, TSF-Daten
+// und den letzten bekannten Zeitstempel
+// in den Flash-Speicher des ESP32 über die Preferences-Bibliothek (NVS).
 
-#include "types.h" // For FullConfig definition
+#include "types.h" // LightConfig, AlarmConfig, SystemSettings
 
-/**
- * @brief Saves the FullConfig object to EEPROM using Preferences.
- * @param config The FullConfig object to save.
- * @return True if save was successful, false otherwise.
- */
-bool saveFullConfig(const FullConfig& config, bool debounce = false);
+// Speichert das Licht (NVS "lightConfig"); debounce=true verzögert den Schreibvorgang um 5 s (Drehknopf)
+bool saveLightConfig(const LightConfig& config, bool debounce = false);
+// Speichert die Weckzeiten (NVS "alarmConfig") sofort
+bool saveAlarmConfig(const AlarmConfig& config);
+// Führt den verzögerten Schreibvorgang aus (aus der Hauptschleife aufrufen)
 void checkToSave();
+// Schreibt ein ausstehendes (debounced) Licht sofort; no-op wenn nichts aussteht.
+// Vor Deep Sleep und vor ESP.restart() aufrufen.
+void flushPendingSave();
 
-/**
- * @brief Loads the FullConfig object from EEPROM using Preferences.
- * @param config The FullConfig object to load data into.
- * @return True if load was successful, false otherwise.
- */
-bool loadFullConfig(FullConfig& config);
+// Standardwerte
+LightConfig getDefaultLightConfig();
+AlarmConfig getDefaultAlarmConfig();
 
-/**
- * @brief Returns a FullConfig object initialized with default values.
- * @return A FullConfig object with default settings.
- */
-FullConfig getDefaultFullConfig();
+// Setzen den Eintrag in NVS auf Standardwerte zurück
+bool resetLightConfig();
+bool resetAlarmConfig();
 
-/**
- * @brief Deletes the FullConfig object from EEPROM using Preferences.
- * @return True if deletion was successful, false otherwise.
- */
-/* bool deleteFullConfig(); */
-
-/**
- * @brief Resets the FullConfig object in EEPROM to default values.
- * @return True if reset was successful, false otherwise.
- */
-bool resetFullConfig();
-
-/**
- * @brief Checks if the FullConfig namespace exists and contains data. If not,
- * it calls resetFullConfig.
- * @return True if config exists or was successfully reset, false otherwise.
- */
-bool ensureConfigExistsAndResetIfNot();
-
+// Speichert SystemSettings sofort in NVS
 bool saveSystemSettings(const SystemSettings& settings);
-bool loadSystemSettings(SystemSettings& settings);
 
-/**
- * @brief Returns a SystemSettings object initialized with default values.
- * @return A SystemSettings object with default settings.
- */
+// Liefert SystemSettings mit Standardwerten
 SystemSettings getDefaultSystemSettings();
 
-/**
- * @brief Resets the SystemSettings object in EEPROM to default values.
- * @return True if reset was successful, false otherwise.
- */
+// Setzt SystemSettings in NVS auf Standardwerte zurück
 bool resetSystemSettings();
 
-/**
- * @brief Checks if the SystemSettings exists and contains data. If not, it
- * calls resetSystemSettings.
- * @return True if settings exist or were successfully reset, false otherwise.
- */
-bool ensureSystemSettingsExistsAndResetIfNot();
+// Laden mit Fallback: fehlt der Eintrag oder passt die Größe nicht, werden Standardwerte gespeichert
+void loadLightConfigOrDefault(LightConfig& config);
+void loadAlarmConfigOrDefault(AlarmConfig& config);
+void loadSystemSettingsOrDefault(SystemSettings& settings);
 
-/**
- * @brief Initializes the FullConfig object in EEPROM if it doesn't exist.
- * @param force If true, forces re-initialization even if config exists.
- * @return True if initialization was successful, false otherwise.
- */
-/* bool initFullConfig(bool force); */
+// Speichert letzten bekannten Unix-Timestamp für Wiederherstellung nach Neustart
+void saveLastKnownTime(time_t t);
+time_t loadLastKnownTime();
+
+// Zusammenfassung des letzten Absturzes (Text, wird nur bei einem Absturz geschrieben); "" = keiner
+void saveCrashText(const char* text);
+void loadCrashText(char* buf, size_t len);
+
+// Messwerte der WLAN-Optimierung (NVS-Schlüssel "wifiTune1"): summiert über alle Läufe bis zum Löschen
+bool saveWifiTuneStats(const WifiTuneStats& stats);
+void loadWifiTuneStats(WifiTuneStats& stats);
+
+// TSF-Bezugspunkte (NVS-Schlüssel "tsfData7"): count Einträge, dahinter die Zusammenfassung des letzten
+// Snapshots (TsfCheck: Reichweite, Ehrlichkeit des Modells) — beides übersteht so Deep Sleep und Stromausfall
+bool saveTsfEntries(const TsfEntry* entries, uint8_t count, const TsfCheck& check);
+// Lädt bis zu maxCount Einträge (Rückgabe: Anzahl) und die Zusammenfassung (fehlt sie: aps = 0)
+uint8_t loadTsfEntries(TsfEntry* entries, uint8_t maxCount, TsfCheck& check);
+
+// Löscht die komplette NVS-Partition (alle Namensräume: Einstellungen, Konfiguration, Token, TSF, Messwerte,
+// OTA-Merker, letzte Uhrzeit, Kalibrierdaten des WLAN-Treibers). Danach sofort neu starten — bis dahin darf
+// niemand mehr auf NVS zugreifen (WLAN vorher aus). Beim Start legt store.cpp die Standardwerte neu an.
+bool eraseAllStoredData();
+
+// Zuletzt bekannte Netzwerkdaten (NVS-Schlüssel "netLast1"); fehlen sie, ist alles 0
+bool saveNetLast(const NetLast& net);
+void loadNetLast(NetLast& net);
+
+// Anmelde-Token fürs Heimnetz (NVS-Schlüssel "authTok1"): Token (Text) und Prüfsumme des Hotspot-Passworts,
+// zu dem es gehört. false/leer = keins gespeichert.
+bool saveAuthToken(const char* token, const uint8_t pwHash[32]);
+bool loadAuthToken(char* token, size_t tokenLen, uint8_t pwHash[32]);
 
 #endif // STORE_H

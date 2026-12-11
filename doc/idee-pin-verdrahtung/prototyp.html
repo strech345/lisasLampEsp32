@@ -1,0 +1,650 @@
+<!doctype html>
+<!--
+  Pin-Verdrahtung – klickbarer Entwurf für die freie GPIO-Zuweisung der Lampe (ESP32-C3 Super Mini).
+  Eigenständig lauffähig: Datei im Browser öffnen, kein Server und kein Build nötig.
+  Beschreibung, Regeln und Umsetzungsplan: README.md und umsetzungsplan.md im selben Ordner.
+  Nur Entwurf: Speichern/Zurücksetzen wirken nur im Browser, es gibt keine Verbindung zur Lampe.
+-->
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Pin-Verdrahtung</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<style>
+/* Layout: eine Fläche ohne Menüs. Desktop: Platine in der Mitte, Module links und rechts.
+   Mobil: Platine als Pin-Leiste rechts (gruppiert nach USB-Pads, linker und rechter Stiftleiste), Module gestapelt links.
+   Speichern/Zurücksetzen oben rechts, Rückmeldungen als Toast unten. */
+:root{
+  --bg:#eef1f4; --grid:#dfe5eb; --panel:#ffffff; --ink:#17202b; --muted:#5b6876; --line:#d3dae2; --soft:#f4f6f8;
+  --board:#1c2327; --board-edge:#0d1215; --board-ink:#e9edf0; --board-mute:#8a979f; --metal:#a9b2b9;
+  --pad:#c99a3d; --pad-hi:#f2c86a;
+  --w-enc:#df6229; --w-led:#2b9658; --w-rds:#2e68d4; --w-spk:#8a4ed6; --w-xtal:#a3832a; --w-log:#0f8f8c;
+  --w-5v:#d0342c; --w-3v3:#c4417d; --w-gnd:#39424b;
+  --ok:#23864c; --warn:#b97a0c; --bad:#cc3a32;
+  --ok-bg:#e2f2e8; --warn-bg:#faefd6; --bad-bg:#fbe2df;
+  --primary:#17202b; --on-primary:#ffffff;
+  --font:'IBM Plex Sans',system-ui,-apple-system,'Segoe UI',sans-serif;
+  --mono:'IBM Plex Mono',ui-monospace,'SFMono-Regular',Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#0e1317; --grid:#172028; --panel:#151c23; --ink:#e4eaef; --muted:#94a1ad; --line:#28333d; --soft:#1b242c;
+  --board:#0a0e11; --board-edge:#2d3a44; --board-ink:#e4eaef; --board-mute:#7f8c95; --metal:#6f7a83;
+  --pad:#c49a45; --pad-hi:#f2c86a;
+  --w-enc:#f0793f; --w-led:#3db873; --w-rds:#5689ef; --w-spk:#a676f0; --w-xtal:#c6a54d; --w-log:#2fbdb8;
+  --w-5v:#f05a50; --w-3v3:#e66aa0; --w-gnd:#a4aeb8;
+  --ok:#43c27a; --warn:#e3ab3e; --bad:#f0625a;
+  --ok-bg:#11281b; --warn-bg:#2c2310; --bad-bg:#331715;
+  --primary:#e4eaef; --on-primary:#0e1317; color-scheme:dark }}
+:root[data-theme="dark"]{
+  --bg:#0e1317; --grid:#172028; --panel:#151c23; --ink:#e4eaef; --muted:#94a1ad; --line:#28333d; --soft:#1b242c;
+  --board:#0a0e11; --board-edge:#2d3a44; --board-ink:#e4eaef; --board-mute:#7f8c95; --metal:#6f7a83;
+  --pad:#c49a45; --pad-hi:#f2c86a;
+  --w-enc:#f0793f; --w-led:#3db873; --w-rds:#5689ef; --w-spk:#a676f0; --w-xtal:#c6a54d; --w-log:#2fbdb8;
+  --w-5v:#f05a50; --w-3v3:#e66aa0; --w-gnd:#a4aeb8;
+  --ok:#43c27a; --warn:#e3ab3e; --bad:#f0625a;
+  --ok-bg:#11281b; --warn-bg:#2c2310; --bad-bg:#331715;
+  --primary:#e4eaef; --on-primary:#0e1317; color-scheme:dark }
+
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{background:var(--bg);color:var(--ink);font-family:var(--font);font-size:15px;line-height:1.45;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:14px 16px}
+.app{max-width:1360px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--pad);outline-offset:2px}
+
+/* Kopf */
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.top .ttl{min-width:0}
+.hbtns{display:flex;gap:8px;flex:none}
+.hbtns .btn{min-height:40px;padding:8px 14px}
+.status{display:flex;gap:6px;flex-wrap:wrap;flex:1;min-width:0}
+button.badge{cursor:pointer}
+.crumbs{font-size:13px;color:var(--muted);display:flex;gap:6px;align-items:center}
+.crumbs b{color:var(--ink);font-weight:500}
+h1{font-size:26px;line-height:1.15;margin:4px 0 0;font-weight:600;letter-spacing:-.01em;text-wrap:balance}
+.badges{display:flex;gap:8px;flex-wrap:wrap}
+.badge{font-size:12.5px;font-weight:500;padding:4px 10px;border-radius:999px;border:1px solid var(--line);background:var(--panel);display:inline-flex;gap:6px;align-items:center;font-variant-numeric:tabular-nums}
+.badge i{width:8px;height:8px;border-radius:50%;display:inline-block}
+.badge.bad{background:var(--bad-bg);border-color:transparent;color:var(--bad)} .badge.bad i{background:var(--bad)}
+.badge.warn{background:var(--warn-bg);border-color:transparent;color:var(--warn)} .badge.warn i{background:var(--warn)}
+.badge.ok{background:var(--ok-bg);border-color:transparent;color:var(--ok)} .badge.ok i{background:var(--ok)}
+.badge.draft{border-style:dashed;color:var(--muted)}
+
+
+/* Arbeitsfläche */
+.stage{position:relative;background-color:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px;min-width:0;
+  background-image:radial-gradient(var(--grid) 1px,transparent 1.2px);background-size:16px 16px}
+.stage svg{display:block;width:100%;height:auto;user-select:none;-webkit-user-select:none;touch-action:none}
+.stage svg.wide{max-height:calc(100dvh - 150px)}  /* Desktop: Plan passt immer ganz auf den Bildschirm */
+.toolbar{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;margin:0 0 10px}
+.seg{display:inline-flex;background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:3px;gap:2px}
+.seg button{border:none;background:none;border-radius:7px;padding:6px 12px;font-size:13.5px;font-weight:500;color:var(--muted);min-height:34px}
+.seg button[aria-pressed="true"]{background:var(--panel);color:var(--ink);box-shadow:0 1px 2px #0002}
+.tip{font-size:12.5px;color:var(--muted)}
+.legend{display:flex;gap:12px;font-size:12.5px;color:var(--muted);font-family:var(--mono)}
+.legend span{display:inline-flex;gap:6px;align-items:center}
+.legend i{width:14px;height:3px;border-radius:2px;display:inline-block}
+
+/* SVG-Elemente */
+.card-bg{fill:var(--panel);stroke:var(--line);stroke-width:1}
+.card.off .card-bg{fill:var(--soft)}
+.card.off .card-title{fill:var(--muted)}
+.act{cursor:pointer}
+.act-hit{fill:transparent}
+.bar{fill:none;stroke:var(--line);stroke-width:1.5}            /* inaktiv: zurückgestellt, nur Umriss */
+.act.on .bar{fill:var(--c);stroke:var(--c)}
+.act:hover .bar{stroke:var(--c)}
+.act.blocked{cursor:not-allowed}
+.act.blocked:hover .bar{stroke:var(--line)}
+.wire.idle{opacity:.4}
+.card-head{cursor:pointer}
+.head-hit{fill:transparent}
+@media (hover:hover){ .card-head:hover .head-hit{fill:var(--soft);fill-opacity:.6} }
+.card-title{font:600 13.5px var(--font);fill:var(--ink)}
+.card-sub{font:400 11.5px var(--font);fill:var(--muted)}
+.chev{font:600 11px var(--font);fill:var(--muted)}
+.pin-lbl{font:600 12px var(--mono);fill:var(--ink)}
+.pin-desc{font:400 11px var(--font);fill:var(--muted)}
+.end{cursor:grab;touch-action:none}
+.card:not(.off) .end.pin{cursor:default}
+.end .hit{fill:transparent}
+.end .ring{fill:none;stroke-width:2.5;opacity:0}
+.end.src .ring{stroke:var(--ink);opacity:1}
+.end.t-ok .ring{stroke:var(--ok);opacity:1}
+.picking .end.t-no{opacity:.3;cursor:not-allowed}
+.board{fill:var(--board);stroke:var(--board-edge);stroke-width:1.5}
+.board-title{font:600 10.5px var(--mono);fill:var(--board-mute);letter-spacing:.12em}
+.grp-lbl{font:600 9.5px var(--mono);fill:var(--board-mute);letter-spacing:.1em;text-transform:uppercase}
+.grp-sep{stroke:var(--board-edge);stroke-width:1}
+.grp-ico{fill:none;stroke:var(--board-mute);stroke-width:1}
+.grp-ico-f{fill:var(--board-mute)}
+.usb{fill:var(--metal)}
+.g-lbl{font:600 12px var(--mono);fill:var(--board-ink)}
+.g-tag{font:500 9.5px var(--mono);fill:var(--board-mute);letter-spacing:.04em}
+.pad{fill:var(--pad);stroke:#0006;stroke-width:.8}
+.pad.pwr{fill:var(--metal)}
+@media (hover:hover){ .gpio:hover .pad{fill:var(--pad-hi)} }
+.gpio.src .ring,.gpio.t-ok .ring{stroke-width:2.5}
+.wire{cursor:pointer}
+.wire .hit{fill:none;stroke:transparent;stroke-width:16}
+.wire .halo{fill:none;stroke:var(--panel);stroke-width:7;stroke-linecap:round}
+.wire .core{fill:none;stroke-width:3;stroke-linecap:round;transition:opacity .12s}
+.wire.pwr .halo{stroke-width:5.5} .wire.pwr .core{stroke-width:2}
+@media (hover:hover){ .wire:not(.ro):hover .core{stroke-dasharray:5 4;opacity:.7} }   /* Hinweis: Klick löscht */
+.wire.ro{cursor:default}
+.picking .wire{opacity:.35;pointer-events:none}
+.dot{stroke:var(--panel);stroke-width:2}
+.fix{cursor:default}
+.fix .hit{fill:transparent}
+.fix .ring{fill:none;opacity:0}
+.wire.lock{pointer-events:none}
+.part{font:500 10px var(--mono);fill:var(--muted)}
+.band{fill:none;stroke-width:2.5;stroke-dasharray:5 5;pointer-events:none}
+@keyframes draw{from{stroke-dashoffset:var(--len)}to{stroke-dashoffset:0}}
+.wire.fresh .core{stroke-dasharray:var(--len);animation:draw .45s ease-out both}
+@media (prefers-reduced-motion:reduce){.wire.fresh .core{animation:none;stroke-dasharray:none}}
+
+.btn{border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:10px 14px;font-weight:500;font-size:14px;min-height:44px}
+.btn.primary{background:var(--primary);color:var(--on-primary);border-color:var(--primary)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+
+@media (max-width:759px){
+  h1{font-size:20px;margin:0}
+  body{padding-block:10px 8px}
+  .crumbs,.legend,.tip,.hbtns .lbl{display:none}
+  .stage{padding:8px}
+  .toolbar{margin-bottom:6px}
+}
+.toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:40;background:var(--primary);color:var(--on-primary);
+  padding:8px 8px 8px 16px;border-radius:10px;font-size:14px;box-shadow:0 6px 20px #0003;max-width:calc(100% - 32px);display:flex;gap:12px;align-items:center}
+.toast button{border:none;background:none;color:var(--on-primary);font-weight:600;text-decoration:underline;padding:6px 8px;min-height:32px}
+</style>
+
+<div class="app">
+  <header class="top">
+    <div class="ttl">
+      <div class="crumbs">Einstellungen <span>›</span> System <span>›</span> <b>Verdrahtung</b></div>
+      <h1>Pins zuweisen</h1>
+    </div>
+    <div class="hbtns">
+      <button class="btn" id="b-reset" title="Auf Standardbelegung zurücksetzen" aria-label="Auf Standardbelegung zurücksetzen"><span aria-hidden="true">↺</span><span class="lbl"> Zurücksetzen</span></button>
+      <button class="btn primary" id="b-save">Speichern</button>
+    </div>
+  </header>
+  <main>
+    <section class="stage" id="stage" aria-label="Verdrahtungsplan">
+      <div class="toolbar">
+        <div class="seg" role="group" aria-label="Blickrichtung auf die Platine">
+          <button id="v-top" data-view="top" aria-pressed="true">Draufsicht</button>
+          <button id="v-bottom" data-view="bottom" aria-pressed="false">Unterseite</button>
+        </div>
+        <div class="status" id="status"></div>
+        <span class="tip">Farbbalken aktiviert/deaktiviert · nur deaktiviert: ziehen verbindet, Linie anklicken löscht · Name klappt auf</span>
+        <div class="legend" aria-label="Farben der Versorgungsleitungen">
+          <span><i style="background:var(--w-5v)"></i>5V</span>
+          <span><i style="background:var(--w-3v3)"></i>3V3</span>
+          <span><i style="background:var(--w-gnd)"></i>GND</span>
+        </div>
+      </div>
+      <svg id="svg" role="img" aria-label="Module und Anschlüsse des ESP32-C3 mit ihren Verbindungen"></svg>
+    </section>
+  </main>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+/* ---------- Daten: Module, Anschlüsse, Pins (Stand pins.h / doc/hardware.md) ---------- */
+// kind: data (Signal), vcc (Versorgung, darf überall hin), gnd (nur an GND), xtal (nur an seinen festen Pin)
+const MODS = [
+  {id:'rds', short:'UKW-Radio, RDS-Uhr', name:'RDA5807M', sub:'UKW-Empfänger für die RDS-Uhrzeit', color:'--w-rds', side:'L', on:true, pins:[
+    {id:'rds_sda', part:'R 4,7k ↑3V3', partInfo:'4,7 kΩ Pullup von SDA auf 3V3', label:'SDA', desc:'I²C-Daten', c:'PIN_RDS_SDA', def:5, kind:'data'},
+    {id:'rds_scl', part:'R 4,7k ↑3V3', partInfo:'4,7 kΩ Pullup von SCL auf 3V3', label:'SCL', desc:'I²C-Takt', c:'PIN_RDS_SCL', def:6, kind:'data'},
+    {id:'rds_vcc', label:'VCC', desc:'über GPIO geschaltet', c:'PIN_RDS_POWER', def:7, kind:'vcc', volt:'3V3'},
+    {id:'rds_gnd', label:'GND', desc:'Masse', def:'GND', kind:'gnd'}]},
+  {id:'spk', short:'Verstärker für Töne', name:'MAX98357A', sub:'I²S-Verstärker für Lautsprecher', color:'--w-spk', side:'L', on:false, pins:[
+    {id:'spk_bclk', part:'R 100k ↓GND', partInfo:'100 kΩ von BCLK nach GND: ruhiger Pegel beim Start und im Tiefschlaf', label:'BCLK', desc:'Bittakt', c:'PIN_I2S_BCLK', def:null, kind:'data'},
+    {id:'spk_lrc', label:'LRC', desc:'Kanaltakt', c:'PIN_I2S_LRC', def:null, kind:'data'},
+    {id:'spk_din', part:'R 100k ↓GND', partInfo:'100 kΩ von DIN nach GND', label:'DIN', desc:'Tondaten', c:'PIN_I2S_DIN', def:null, kind:'data'},
+    {id:'spk_vcc', part:'C 1000µ ↓GND', partInfo:'Elko 470–1000 µF direkt am Modul zwischen VIN und GND', label:'VCC', desc:'Versorgung 5 V', def:'5V', kind:'vcc', volt:'5V'},
+    {id:'spk_gnd', label:'GND', desc:'Masse', def:'GND', kind:'gnd'}]},
+  {id:'led', short:'Licht der Lampe', name:'WS2812B', sub:'LED-Streifen, 4 LEDs', color:'--w-led', side:'L', on:true, pins:[
+    {id:'led_din', part:'R 330 Ω', partInfo:'300–500 Ω in Reihe, direkt am GPIO', label:'DIN', desc:'Datenleitung', c:'PIN_LED_STRIP', def:10, kind:'data'},
+    {id:'led_vcc', label:'VCC', desc:'Versorgung 5 V', def:'5V', kind:'vcc', volt:'5V'},
+    {id:'led_gnd', label:'GND', desc:'Masse', def:'GND', kind:'gnd'}]},
+  {id:'log', nshort:'UART0', short:'Log, Test-Adapter', name:'Serielle Schnittstelle', sub:'UART0 · Log und Test-Adapter', color:'--w-log', side:'L', on:true, pins:[
+    {id:'log_tx', label:'TX', desc:'Log-Ausgabe', c:'UART0 TX', def:21, kind:'data'},
+    {id:'log_rx', label:'RX', desc:'Empfang', c:'UART0 RX', def:20, kind:'data'}]},
+  {id:'enc', short:'Drehknopf + Taster', name:'KY-040', sub:'Drehencoder mit Taster', color:'--w-enc', side:'R', on:true, pins:[
+    {id:'enc_clk', label:'CLK', desc:'Takt, weckt', c:'PIN_ENCODER_CLK', def:4, kind:'data', wake:1},
+    {id:'enc_sw', label:'SW', desc:'Taster, weckt', c:'PIN_ENCODER_SW', def:3, kind:'data', wake:1},
+    {id:'enc_dt', label:'DT', desc:'Drehrichtung', c:'PIN_ENCODER_DT', def:2, kind:'data'},
+    {id:'enc_vcc', label:'VCC', desc:'Versorgung 3,3 V', def:'3V3', kind:'vcc', volt:'3V3'},
+    {id:'enc_gnd', label:'GND', desc:'Masse', def:'GND', kind:'gnd'}]},
+  {id:'xtal', short:'Uhr im Tiefschlaf', name:'32-kHz-Quarz', sub:'genaue Uhr im Tiefschlaf', color:'--w-xtal', side:'R', on:true, pins:[
+    {id:'xtal_n', part:'C1 ↓GND', partInfo:'Lastkondensator nach GND, Wert laut Datenblatt des Quarzes', label:'XN', desc:'XTAL_32K_N', def:1, kind:'xtal', only:1},
+    {id:'xtal_p', part:'C2 ↓GND', partInfo:'Lastkondensator nach GND, Wert laut Datenblatt des Quarzes', label:'XP', desc:'XTAL_32K_P', def:0, kind:'xtal', only:0},
+    {id:'xtal_gnd', label:'GND', desc:'Masse', def:'GND', kind:'gnd'}]},
+];
+MODS.forEach(m => m.pins.forEach(p => p.mod = m));
+const PINS = MODS.flatMap(m => m.pins);
+const PIN = Object.fromEntries(PINS.map(p => [p.id, p]));
+
+const G = {
+  0:{rtc:1, tag:'RTC'}, 1:{rtc:1, tag:'RTC'}, 2:{rtc:1, tag:'RTC'}, 3:{rtc:1, tag:'RTC'}, 4:{rtc:1, tag:'RTC'}, 5:{rtc:1, tag:'RTC'},
+  6:{}, 7:{}, 8:{tag:'LED'}, 9:{tag:'BOOT'}, 10:{}, 18:{usb:1, tag:'D−'}, 19:{usb:1, tag:'D+'}, 20:{tag:'RX'}, 21:{tag:'TX'},
+  '5V':{pwr:1}, '3V3':{pwr:1}, 'GND':{pwr:1},
+};
+// Stiftleisten von oben nach unten (USB-Buchse oben). Unterseite = links/rechts gespiegelt.
+const HDR_A = [5,6,7,8,9,10,20,21], HDR_B = ['5V','GND','3V3',4,3,2,1,0];
+const VIEW = {
+  top:    {L:HDR_A, R:HDR_B, U:[18,19], name:'ESP32-C3 MINI'},
+  bottom: {L:HDR_B, R:HDR_A, U:[19,18], name:'UNTERSEITE'},
+};
+const gk = v => isNaN(v) ? v : +v;                       // data-Attribut → Pin-Schlüssel
+const gname = g => typeof g === 'number' ? 'G' + g : g;
+
+/* ---------- Zustand ---------- */
+const S = { a:{}, on:{}, open:{}, view:'top', pick:null, fresh:null };   // pick = gewählter Startpunkt {pin} oder {g}
+function reset(){ PINS.forEach(p => S.a[p.id] = p.def); MODS.forEach(m => { S.on[m.id] = m.on; S.open[m.id] = m.on; }); S.pick = null; }
+reset();
+const DEF = { a:{...S.a}, on:{...S.on} };
+
+/* ---------- Regeln: nur wenige harte Sperren, der Rest sind Hinweise ---------- */
+const activePins = () => PINS.filter(p => S.on[p.mod.id]);
+const color = p => p.kind === 'gnd' ? 'var(--w-gnd)' : p.kind === 'vcc' && typeof S.a[p.id] !== 'number' ? `var(${S.a[p.id] === '3V3' ? '--w-3v3' : '--w-5v'})` : `var(${p.mod.color})`;
+
+// Darf Anschluss p an Pin g? Gesperrt: GND nur an GND, Quarz nur an seinen Pin, Daten nur an GPIOs,
+// und ein GPIO trägt höchstens eine Leitung. VCC darf an 5V, 3V3 oder einen freien GPIO.
+function allowed(p, g){
+  const info = G[g];
+  if (p.kind === 'gnd') return g === 'GND' ? '' : 'GND gehört an GND';
+  if (p.kind === 'xtal') return g === p.only ? '' : `${p.label} gehört fest an G${p.only}`;
+  if (g === 'GND') return 'An GND gehört nur GND';
+  if (info.pwr) return p.kind === 'vcc' ? '' : 'Datenleitungen gehören an einen GPIO';
+  const u = PINS.find(u => u.id !== p.id && S.a[u.id] === g);
+  return u ? `${gname(g)} ist schon belegt (${u.mod.name} ${u.label})` : '';
+}
+// Hinweise zu einer bestehenden Verbindung (verbinden ist trotzdem erlaubt)
+function hints(p, g){
+  const h = [];
+  if (p.wake && !G[g]?.rtc) h.push(`${p.label} weckt nur an G0–G5 aus dem Tiefschlaf`);
+  if (g === 8) h.push('Die blaue Status-LED hängt an G8 mit dran');
+  if (g === 9) h.push('Der Boot-Taster hängt an G9 mit dran');
+  if (g === 2) h.push('G2 beim Einschalten nicht auf LOW ziehen');
+  if (G[g]?.usb) h.push('USB-Log und Aufspielen per USB fallen weg');
+  if (p.id === 'log_tx' && g !== 21) h.push('Startmeldungen des Chips kommen weiter auf G21');
+  if (p.volt === '3V3' && g === '5V') h.push(`${p.mod.name} an 5 V legt mehr als 3,3 V an die GPIOs`);
+  if (p.volt === '5V' && g === '3V3') h.push(`${p.mod.name} läuft an 3,3 V schlechter`);
+  return h;
+}
+function issues(){
+  const out = [];
+  for (const p of activePins()) {
+    const g = S.a[p.id];
+    if (g != null) hints(p, g).forEach(text => out.push({p, text}));
+  }
+  return out;
+}
+const changes = () => PINS.filter(p => S.a[p.id] !== DEF.a[p.id]).length + MODS.filter(m => S.on[m.id] !== DEF.on[m.id]).length;
+
+/* ---------- Geometrie ---------- */
+// Kompakte Maße; ausgeschaltete Module sind nur eine Kopfzeile.
+let HEAD = 38, ROW = 24, GAP = 10; const PADB = 6;
+const cardH = m => !S.open[m.id] ? HEAD - 4 : HEAD + ROW * m.pins.length + PADB;
+
+function layout(width){
+  const w = width >= 760;
+  [HEAD, ROW, GAP] = w ? [38, 24, 10] : [37, 21, 6];
+  return w ? wide() : narrow(Math.max(300, Math.floor(width)));
+}
+// Breit: Platine in der Mitte, Module links und rechts. In der Unterseite tauschen auch die Module die Seite.
+function wide(){
+  const W = 1040, CW = 170, V = VIEW[S.view], BW = 140;
+  const side = m => S.view === 'bottom' ? (m.side === 'L' ? 'R' : 'L') : m.side;
+  const rowOf = g => V.U.includes(g) ? 0 : (V.L.includes(g) ? V.L.indexOf(g) : V.R.indexOf(g)) + 1;
+  const sideOf = g => (V.U[0] === g || V.L.includes(g)) ? 'L' : 'R';
+  let top = 0, bot = 0;                 // Leitungen, die um die Platine laufen, vorab zählen
+  for (const p of PINS) { const g = S.a[p.id]; if (g != null && side(p.mod) !== sideOf(g)) rowOf(g) <= 4 ? top++ : bot++; }
+  const cols = {L: MODS.filter(m => side(m) === 'L'), R: MODS.filter(m => side(m) === 'R')};
+  const colH = ms => ms.reduce((h, m) => h + cardH(m) + GAP, -GAP);
+  const tall = Math.max(colH(cols.L), colH(cols.R));
+  // Platine so hoch wie die höchste Modulspalte; der Pin-Abstand RS streckt sich mit (mind. 22)
+  const BH = Math.max(78 + 8 * 22, tall), RS = (BH - 78) / 8;
+  const by = Math.max(32 + top * 6, 6), bx = 450;
+  const rowY = i => by + 22 + i * RS + (i ? 8 : 0);
+  const L = { mode:'wide', W, mods:[], gp:{}, crossTop:0, crossBot:0, board:{x:bx, y:by, w:BW, h:BH} };
+  const put = (g, i, s) => L.gp[g] = {x: s === 'L' ? bx - 2 : bx + BW + 2, y:rowY(i), side:s, px: s === 'L' ? bx : bx + BW, row:i};
+  put(V.U[0], 0, 'L'); put(V.U[1], 0, 'R');
+  V.L.forEach((g,i) => put(g, i + 1, 'L')); V.R.forEach((g,i) => put(g, i + 1, 'R'));
+  let end = 0;
+  for (const s of ['L','R']) {
+    const ms = cols[s], h = colH(ms);
+    let y = h < BH ? rowY(rowOf(DEF.a[ms[0].pins[0].id])) - HEAD - ROW/2 : by + BH/2 - h/2;
+    y = Math.max(6, y);
+    for (const m of ms) { L.mods.push(card(m, s === 'L' ? 6 : W - 6 - CW, y, CW, s)); y += cardH(m) + GAP; }
+    end = Math.max(end, y - GAP);
+  }
+  L.H = Math.max(end, by + BH + 24 + bot * 6) + 6;
+  return L;
+}
+// Schmal: Pin-Leiste rechts, getrennt nach USB-Pads, linker und rechter Stiftleiste; Module gestapelt links
+function narrow(W){
+  const SW = 88, sx = W - SW - 2, CW = Math.min(140, W - SW - 76), V = VIEW[S.view];
+  const groups = [['USB-Pads', V.U, 'top'], ['Links', V.L, 'left'], ['Rechts', V.R, 'right']];
+  const order = groups.flatMap(g => g[1]);
+  const pos = m => { const s = m.pins.filter(p => typeof p.def === 'number'); return s.length ? s.reduce((t,p) => t + order.indexOf(p.def), 0) / s.length : order.indexOf(7) + .5; };
+  const L = { mode:'narrow', W, mods:[], gp:{}, groups:[] };
+  let y = 2;
+  for (const m of [...MODS].sort((a,b) => pos(a) - pos(b))) { L.mods.push(card(m, 0, y, CW, 'L')); y += cardH(m) + GAP; }
+  // Pin-Leiste so hoch wie der Modulstapel; der Abstand rg streckt sich mit (mind. 20)
+  const GH = 18, top = 40, rg = Math.max(20, (y - GAP - top - groups.length * GH) / order.length);
+  let cy = top;
+  groups.forEach(([name, list, half], gi) => {
+    L.groups.push({name, half, y:cy, first: gi === 0});
+    cy += GH;
+    list.forEach(g => { L.gp[g] = {x:sx - 2, y:cy + 6, side:'L', px:sx}; cy += rg; });
+  });
+  L.board = {x:sx, y:12, w:SW, h:cy - 12};
+  L.H = Math.max(y - GAP, cy) + 4;
+  return L;
+}
+function card(m, x, y, w, side){
+  const anchors = {}; let ry = y + HEAD;
+  const ax = side === 'L' ? x + w : x;
+  if (S.open[m.id]) m.pins.forEach(p => { anchors[p.id] = {x:ax, y: ry + ROW/2}; ry += ROW; });
+  else m.pins.forEach(p => anchors[p.id] = {x:ax, y: y + (HEAD - 4) / 2});
+  return {m, x, y, w, h:cardH(m), side, anchors};
+}
+
+/* ---------- Leitungsführung ---------- */
+// Abgerundeter Polygonzug (für Leitungen, die um die Platine herumlaufen)
+function rpath(pts, r){
+  let d = `M${pts[0][0]},${pts[0][1]}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const [x0,y0] = pts[i-1], [x1,y1] = pts[i], [x2,y2] = pts[i+1];
+    const d1 = Math.hypot(x1-x0, y1-y0), d2 = Math.hypot(x2-x1, y2-y1);
+    if (!d1 || !d2) continue;
+    const rr = Math.min(r, d1/2, d2/2);
+    d += ` L${x1+(x0-x1)/d1*rr},${y1+(y0-y1)/d1*rr} Q${x1},${y1} ${x1+(x2-x1)/d2*rr},${y1+(y2-y1)/d2*rr}`;
+  }
+  const e = pts[pts.length-1]; return d + ` L${e[0]},${e[1]}`;
+}
+function route(L, a, side, b){
+  if (L.mode === 'narrow' || side === b.side) {   // gleiche Seite: weiche S-Kurve
+    const k = Math.max(36, Math.abs(b.x - a.x) * 0.5), dir = b.x > a.x ? 1 : -1;
+    return `M${a.x},${a.y} C${a.x + dir*k},${a.y} ${b.x - dir*k},${b.y} ${b.x},${b.y}`;
+  }
+  const B = L.board, top = b.row <= 4;             // um die Platine herum, oben oder unten
+  const lane = top ? L.crossTop++ : L.crossBot++;
+  const yA = top ? B.y - 20 - lane * 6 : B.y + B.h + 16 + lane * 6;
+  const xl = B.x - 30 - lane * 6, xr = B.x + B.w + 30 + lane * 6;
+  const pts = side === 'L'
+    ? [[a.x,a.y],[xl,a.y],[xl,yA],[xr,yA],[xr,b.y],[b.x,b.y]]
+    : [[a.x,a.y],[xr,a.y],[xr,yA],[xl,yA],[xl,b.y],[b.x,b.y]];
+  return rpath(pts, 14);
+}
+
+/* ---------- Zeichnen ---------- */
+// USB-C-Buchse: in der Draufsicht auf der Platine (danach gezeichnet), auf der Unterseite dahinter (davor gezeichnet)
+const usbJack = (cx, y, w, h) => `<rect class="usb" x="${cx - w/2}" y="${y}" width="${w}" height="${h}" rx="5"/>`;
+const svg = document.getElementById('svg'), stage = document.getElementById('stage');
+let L = null;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const trunc = (s, n) => s.length > n ? s.slice(0, n - 1) + '…' : s;
+const cardName = (m, n) => trunc(m.name.length > n && m.nshort ? m.nshort : m.name, n);
+
+function render(){
+  L = layout(stage.clientWidth - 24);
+  svg.setAttribute('viewBox', `0 0 ${L.W} ${L.H}`);
+  const warnG = new Set(), warnP = new Set();
+  for (const p of activePins()) { const g = S.a[p.id]; if (g != null && hints(p, g).length) { warnG.add(String(g)); warnP.add(p.id); } }
+  let wires = '', cards = '', board = '', pads = '';
+
+  // Platine
+  const B = L.board, cx = B.x + B.w/2;
+  if (L.mode === 'wide') {
+    if (S.view === 'bottom') board += usbJack(cx, B.y - 10, 52, 18);
+    board += `<rect class="board" x="${B.x}" y="${B.y}" width="${B.w}" height="${B.h}" rx="10"/>`;
+    if (S.view === 'top') board += usbJack(cx, B.y - 9, 52, 21);
+    board += `<line class="grp-sep" x1="${B.x + 10}" x2="${B.x + B.w - 10}" y1="${B.y + 39}" y2="${B.y + 39}"/>`;
+    board += `<text class="board-title" x="${cx}" y="${B.y + B.h - 11}" text-anchor="middle">${VIEW[S.view].name}</text>`;
+  } else {
+    if (S.view === 'bottom') board += usbJack(cx, B.y - 8, 40, 16);
+    board += `<rect class="board" x="${B.x}" y="${B.y}" width="${B.w}" height="${B.h}" rx="10"/>`;
+    if (S.view === 'top') board += usbJack(cx, B.y - 8, 40, 18);
+    board += `<text class="board-title" x="${cx}" y="${B.y + (S.view === 'top' ? 24 : 19)}" text-anchor="middle">${S.view === 'top' ? 'ESP32-C3' : 'UNTERSEITE'}</text>`;
+    for (const gr of L.groups) {
+      if (!gr.first) board += `<line class="grp-sep" x1="${B.x + 8}" x2="${B.x + B.w - 8}" y1="${gr.y}" y2="${gr.y}"/>`;
+      // Symbol: Quadrat mit gefüllter Hälfte (oben = USB-Pads, links/rechts = Stiftleiste)
+      const ix = B.x + 12, iy = gr.y + 5, h = gr.half;
+      board += `<rect class="grp-ico" x="${ix + .5}" y="${iy + .5}" width="7" height="7"/>`
+        + `<rect class="grp-ico-f" x="${h === 'right' ? ix + 4 : ix}" y="${iy}" width="${h === 'top' ? 8 : 4}" height="${h === 'top' ? 4 : 8}"/>`
+        + `<text class="grp-lbl" x="${B.x + 25}" y="${gr.y + 12}">${gr.name}</text>`;
+    }
+  }
+  for (const [k, gp] of Object.entries(L.gp)) {
+    const g = gk(k), info = G[g];
+    const inside = gp.side === 'L' ? 1 : -1, anchor = gp.side === 'L' ? 'start' : 'end';
+    pads += `<g class="${g === 'GND' ? 'fix' : 'end'} gpio ${warnG.has(k) ? 'w' : ''}" data-g="${g}">
+      <rect class="hit" x="${gp.side === 'L' ? gp.px - 16 : gp.px - 70}" y="${gp.y - 11}" width="86" height="22"/>
+      <circle class="ring" cx="${gp.px}" cy="${gp.y}" r="10"/>
+      <rect class="pad ${info.pwr ? 'pwr' : ''}" x="${gp.px - 7}" y="${gp.y - 7}" width="14" height="14" rx="${info.pwr ? 3 : 7}"/>
+      <text class="g-lbl" x="${gp.px + inside * 14}" y="${gp.y + 4}" text-anchor="${anchor}">${gname(g)}</text>
+      ${info.tag ? `<text class="g-tag ${info.rtc ? 'rtc' : ''}" x="${gp.px + inside * (g >= 10 ? 44 : 36)}" y="${gp.y + 4}" text-anchor="${anchor}">${info.tag}</text>` : ''}
+    </g>`;
+  }
+
+  // Module und Leitungen
+  for (const c of L.mods) {
+    const m = c.m, on = S.on[m.id], open = S.open[m.id], short = L.mode === 'narrow';
+    const la = c.side === 'L' ? 'start' : 'end', inner = c.side === 'L' ? -1 : 1;
+    const tx = c.side === 'L' ? c.x + 24 : c.x + c.w - 24, lx = c.side === 'L' ? c.x + 14 : c.x + c.w - 14;
+    let rows = '';
+    for (const p of m.pins) {
+      const a = c.anchors[p.id], g = S.a[p.id];
+      const fixed = p.kind === 'gnd';   // GND ist fest verdrahtet
+      if (open) rows += `<g class="${fixed ? 'fix' : 'end'} pin ${warnP.has(p.id) ? 'w' : ''}" data-p="${p.id}">
+        <rect class="hit" x="${c.x + 1}" y="${a.y - ROW/2}" width="${c.w - 2}" height="${ROW}"/>
+        <text class="pin-lbl" x="${a.x + inner * 14}" y="${a.y + 4}" text-anchor="${c.side === 'L' ? 'end' : 'start'}">${esc(p.label)}</text>
+        ${p.part ? `<text class="part" x="${lx}" y="${a.y + 3.5}" text-anchor="${la}"><title>${esc(p.partInfo)}</title>${esc(p.part)}</text>`
+          : short ? '' : `<text class="pin-desc" x="${lx}" y="${a.y + 4}" text-anchor="${la}">${esc(trunc(p.desc, Math.floor((c.w - 72) / 5.4)))}</text>`}
+        <circle class="ring" cx="${a.x}" cy="${a.y}" r="9"/>
+        <circle class="dot" cx="${a.x}" cy="${a.y}" r="5" style="fill:${color(p)}"/>
+      </g>`;
+      if (g == null || !L.gp[g]) continue;
+      const d = route(L, a, c.side, L.gp[g]);   // route() zählt Spuren hoch, deshalb nur einmal berechnen
+      const idle = on ? '' : 'idle';
+      wires += fixed || !open ? `<g class="wire ${p.kind === 'data' || p.kind === 'xtal' ? '' : 'pwr'} lock ${idle}"><path class="halo" d="${d}"/><path class="core" style="stroke:${color(p)}" d="${d}"/></g>`
+      : `<g class="wire ${p.kind === 'data' || p.kind === 'xtal' ? '' : 'pwr'} ${idle} ${on ? 'ro' : ''} ${S.fresh === p.id ? 'fresh' : ''}" data-wire="${p.id}">
+        <title>${esc(m.name)} ${esc(p.label)} – ${gname(g)}: ${on ? 'Modul aktiv, zum Ändern erst deaktivieren' : 'anklicken zum Löschen'}</title>
+        <path class="hit" d="${d}"/><path class="halo" d="${d}"/><path class="core" style="stroke:${color(p)}" d="${d}"/></g>`;
+    }
+    const bx = c.side === 'L' ? c.x + 12 : c.x + c.w - 16, hh = open ? HEAD - 2 : c.h;
+    const missing = m.pins.filter(p => S.a[p.id] == null).length;
+    cards += `<g class="card ${on ? '' : 'off'}">
+      <rect class="card-bg" x="${c.x}" y="${c.y}" width="${c.w}" height="${c.h}" rx="10"/>
+      <g class="card-head" data-open="${m.id}" role="button" aria-expanded="${open}" aria-label="${esc(m.name)} ${open ? 'zuklappen' : 'aufklappen'}">
+        <rect class="head-hit" x="${c.x}" y="${c.y}" width="${c.w}" height="${hh}" rx="10"/>
+        <text class="card-title" x="${tx}" y="${c.y + 19}" text-anchor="${la}">${esc(cardName(m, Math.floor((c.w - 40) / 6.8)))}</text>
+        <text class="chev" x="${c.side === 'L' ? c.x + c.w - 12 : c.x + 12}" y="${c.y + 19}" text-anchor="${c.side === 'L' ? 'end' : 'start'}">${open ? '▾' : '▸'}</text>
+        ${open ? `<text class="card-sub" x="${tx}" y="${c.y + 32}" text-anchor="${la}">${esc(short ? trunc(m.short, Math.floor((c.w - 24) / 5.6)) : trunc(m.sub, Math.floor((c.w - 30) / 5.8)))}</text>` : ''}
+      </g>
+      <g class="act ${on ? 'on' : ''} ${!on && missing ? 'blocked' : ''}" data-act="${m.id}" role="switch" aria-checked="${on}" aria-label="${esc(m.name)} ${on ? 'deaktivieren' : 'aktivieren'}">
+        <title>${on ? 'Aktiv – antippen zum Deaktivieren' : missing ? `Erst alle Pins verbinden (${missing} offen)` : 'Antippen zum Aktivieren'}</title>
+        <rect class="act-hit" x="${bx - 10}" y="${c.y}" width="24" height="${Math.min(hh, HEAD + 2)}"/>
+        <rect class="bar" x="${bx}" y="${c.y + 8}" width="4" height="${open ? 24 : 14}" rx="2" style="--c:var(${m.color})"/>
+      </g>
+      ${rows}
+    </g>`;
+  }
+  // Pads und Module über den Leitungen, damit Anschlusspunkte greifbar bleiben und ein Tipp darauf keine Linie löscht
+  svg.innerHTML = `${board}<g id="wires">${wires}</g>${pads}${cards}<path id="band" class="band" d=""/>`;
+  if (L.mode === 'narrow') svg.setAttribute('height', L.H); else svg.removeAttribute('height');
+  svg.classList.toggle('wide', L.mode === 'wide');
+  if (S.fresh) {
+    const core = svg.querySelector(`[data-wire="${S.fresh}"] .core`);
+    if (core) core.style.setProperty('--len', core.getTotalLength());
+    S.fresh = null;
+  }
+  for (const v of ['top','bottom']) document.getElementById('v-' + v).setAttribute('aria-pressed', S.view === v);
+  markPick();
+  renderStatus();
+}
+
+/* ---------- Auswahl hervorheben (ohne Neuzeichnen, damit Ziehen nicht abreißt) ---------- */
+// Startpunkt: gültige Gegenstellen grün, ungültige blass
+function markPick(){
+  const pk = S.pick;
+  svg.classList.toggle('picking', !!pk);
+  svg.querySelectorAll('.end').forEach(el => {
+    el.classList.remove('src', 't-ok', 't-no');
+    if (!pk) return;
+    const isPin = 'p' in el.dataset;
+    if (pk.pin && isPin) el.classList.toggle('src', el.dataset.p === pk.pin), el.classList.toggle('t-no', el.dataset.p !== pk.pin);
+    else if (pk.g != null && !isPin) el.classList.toggle('src', gk(el.dataset.g) === pk.g), el.classList.toggle('t-no', gk(el.dataset.g) !== pk.g);
+    else {
+      const p = PIN[isPin ? el.dataset.p : pk.pin], g = isPin ? pk.g : gk(el.dataset.g);
+      el.classList.add(locked(p) || allowed(p, g) ? 't-no' : 't-ok');
+    }
+  });
+}
+
+/* ---------- Status und Kopf-Buttons ---------- */
+let hintIdx = 0;
+function renderStatus(){
+  const is = issues(), ch = changes();
+  document.getElementById('status').innerHTML = is.length
+    ? `<button class="badge warn" id="b-hints" title="Antippen zeigt die Hinweise nacheinander"><i></i>${is.length} ${is.length === 1 ? 'Hinweis' : 'Hinweise'}</button>`
+    : `<span class="badge ok"><i></i>Belegung passt</span>`;
+  const save = document.getElementById('b-save');
+  save.textContent = ch ? `Speichern (${ch})` : 'Gespeichert';
+  save.disabled = !ch;
+  document.getElementById('b-reset').disabled = PINS.every(p => S.a[p.id] === p.def) && MODS.every(m => S.on[m.id] === m.on);
+}
+document.getElementById('status').addEventListener('click', e => {
+  if (!e.target.closest('#b-hints')) return;
+  const is = issues(); if (!is.length) return;
+  const i = is[hintIdx++ % is.length];
+  toast(`${is.length > 1 ? `${(hintIdx - 1) % is.length + 1}/${is.length}: ` : ''}${i.text}`);
+});
+document.getElementById('b-save').addEventListener('click', () => {
+  Object.assign(DEF.a, S.a); Object.assign(DEF.on, S.on); render();
+  toast('Gespeichert. Die Lampe startet mit der neuen Belegung neu.');
+});
+document.getElementById('b-reset').addEventListener('click', () => {
+  const before = {a:{...S.a}, on:{...S.on}};
+  reset(); render();
+  toast('Standardbelegung geladen', 'Rückgängig', () => { Object.assign(S.a, before.a); Object.assign(S.on, before.on); render(); });
+});
+document.querySelector('.seg').addEventListener('click', e => {
+  const b = e.target.closest('[data-view]'); if (!b || S.view === b.dataset.view) return;
+  S.view = b.dataset.view; try { localStorage.setItem('pinView', S.view); } catch {}
+  render();
+});
+
+/* ---------- Aktionen ---------- */
+function toast(text, label, fn){
+  const el = document.getElementById('toast');
+  el.innerHTML = `<span>${esc(text)}</span>${label ? `<button type="button">${esc(label)}</button>` : ''}`;
+  if (label) el.querySelector('button').onclick = () => { el.hidden = true; fn(); };
+  el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => el.hidden = true, label ? 4500 : 2600);
+}
+// Aktives Modul: Leitungen sind gesperrt, ändern erst nach dem Deaktivieren
+const locked = p => S.on[p.mod.id];
+const lockedMsg = p => `${p.mod.name} ist aktiv – zum Ändern erst über den Farbbalken deaktivieren`;
+function connect(p, g){
+  if (locked(p)) { S.pick = null; markPick(); toast(lockedMsg(p)); return; }
+  const why = allowed(p, g);
+  if (why) { toast(why); return; }
+  S.a[p.id] = g; S.fresh = p.id; S.pick = null; render();
+  const h = hints(p, g);
+  toast(`${p.mod.name} ${p.label} → ${gname(g)}${h.length ? ' · ' + h[0] : ''}`);
+}
+// Name: Modul nur auf- oder zuklappen
+function toggleOpen(id){ S.open[id] = !S.open[id]; S.pick = null; render(); }
+// Farbbalken: aktivieren (nur wenn alle Pins verbunden sind) bzw. deaktivieren
+function toggleActive(id){
+  const m = MODS.find(x => x.id === id);
+  if (!S.on[id]) {
+    const open = m.pins.filter(p => S.a[p.id] == null).map(p => p.label);
+    const wrong = m.pins.filter(p => S.a[p.id] != null && allowed(p, S.a[p.id])).map(p => p.label);
+    if (open.length || wrong.length) {
+      S.open[id] = true; render();
+      return toast(`${m.name}: ${open.length ? `erst ${open.join(', ')} verbinden` : `${wrong.join(', ')} falsch angeschlossen`}`);
+    }
+  }
+  S.on[id] = !S.on[id]; S.pick = null; render();
+  toast(`${m.name} ${S.on[id] ? 'aktiviert' : 'deaktiviert'}`);
+}
+// Linie löschen – nur bei deaktiviertem Modul
+function removeWire(id){
+  const p = PIN[id], g = S.a[id];
+  if (locked(p)) return toast(lockedMsg(p));
+  S.a[id] = null; render();
+  toast(`${p.label} – ${gname(g)} gelöscht`, 'Rückgängig', () => { if (!allowed(p, g)) { S.a[id] = g; render(); } });
+}
+
+/* ---------- Zeiger: Ziehen von Punkt zu Punkt, oder zwei Punkte nacheinander antippen ---------- */
+const drag = { start:null, moved:false, sx:0, sy:0 };
+const endOf = el => { const e = el?.closest('.end'); return !e ? null : 'p' in e.dataset ? {pin:e.dataset.p} : {g:gk(e.dataset.g)}; };
+const posOf = s => s.pin ? L.mods.flatMap(c => Object.entries(c.anchors)).find(([k]) => k === s.pin)?.[1] : L.gp[s.g];
+const toSvg = e => { const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY; return pt.matrixTransform(svg.getScreenCTM().inverse()); };
+// Zwei Endpunkte verbinden, egal in welcher Reihenfolge; Pin-Pin oder Pad-Pad geht nicht
+function tryJoin(a, b){
+  if (a.pin && b.g != null) return connect(PIN[a.pin], b.g), true;
+  if (b.pin && a.g != null) return connect(PIN[b.pin], a.g), true;
+  return false;
+}
+svg.addEventListener('pointerdown', e => {
+  const s = endOf(e.target); drag.moved = false;
+  if (!s) return;
+  if (s.pin && locked(PIN[s.pin])) { S.pick = null; markPick(); return toast(lockedMsg(PIN[s.pin])); }
+  drag.start = s; drag.sx = e.clientX; drag.sy = e.clientY;
+  if (!S.pick) { S.pick = s; markPick(); drag.fresh = true; } else drag.fresh = false;
+});
+window.addEventListener('pointermove', e => {
+  if (!drag.start) return;
+  if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 6) return;
+  if (!drag.moved) { drag.moved = true; S.pick = drag.start; markPick(); }
+  const a = posOf(drag.start), q = toSvg(e), band = svg.querySelector('#band');
+  const dir = q.x >= a.x ? 1 : -1, k = Math.max(30, Math.abs(q.x - a.x) * .5);
+  band.setAttribute('d', `M${a.x},${a.y} C${a.x + dir*k},${a.y} ${q.x - dir*k},${q.y} ${q.x},${q.y}`);
+  band.style.stroke = drag.start.pin ? color(PIN[drag.start.pin]) : 'var(--muted)';
+});
+window.addEventListener('pointerup', e => {
+  if (!drag.start) return;
+  const start = drag.start, target = endOf(document.elementFromPoint(e.clientX, e.clientY));
+  drag.start = null;
+  svg.querySelector('#band')?.setAttribute('d', '');
+  if (drag.moved) {                                   // Ziehen beendet
+    if (!(target && tryJoin(start, target))) { S.pick = null; markPick(); }
+    return;
+  }
+  if (drag.fresh) return;                             // erster Tipp: Startpunkt bleibt markiert
+  const first = S.pick; S.pick = null;                // zweiter Tipp: verbinden oder abwählen
+  if (!(target && tryJoin(first, target))) {
+    if (target && JSON.stringify(target) !== JSON.stringify(first)) { S.pick = target; }
+    markPick();
+  }
+});
+window.addEventListener('pointercancel', () => {
+  if (!drag.start) return;
+  drag.start = null; S.pick = null;
+  svg.querySelector('#band')?.setAttribute('d', ''); markPick();
+});
+svg.addEventListener('click', e => {
+  if (drag.moved) return;
+  const act = e.target.closest('[data-act]'), head = e.target.closest('[data-open]'), w = e.target.closest('[data-wire]');
+  if (act) return toggleActive(act.dataset.act);
+  if (head) return toggleOpen(head.dataset.open);
+  if (w) return removeWire(w.dataset.wire);
+  if (!e.target.closest('.end') && S.pick) { S.pick = null; markPick(); }
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.pick) { S.pick = null; markPick(); } });
+
+try { const v = localStorage.getItem('pinView'); if (v === 'top' || v === 'bottom') S.view = v; } catch {}
+let lastW = 0;
+new ResizeObserver(() => { const w = stage.clientWidth; if (w !== lastW) { lastW = w; render(); } }).observe(stage);
+render();
+</script>

@@ -1,0 +1,33 @@
+#!/bin/bash
+# Sichert die TSF-Bezugspunkte der Lampe (Router-Liste mit Gang und letztem Genauigkeitstest) in eine Datei
+# bzw. spielt sie wieder ein — über die serielle Befehlszeile (scripts/lampe-cmd, Test-Adapter), ohne WLAN.
+# Format: eine Zeile Base64, genau wie im Flash (NVS "tsfData6"); passt nur zur selben Firmware-Struktur.
+#   scripts/lampe-tsf backup [datei]     Standard: tsf-backup.b64 (nicht eingecheckt, siehe .gitignore)
+#   scripts/lampe-tsf restore [datei]
+cd "$(dirname "$0")/.."
+FILE="${2:-tsf-backup.b64}"
+case "$1" in
+backup)
+    DATA=$(scripts/lampe-cmd tsf) || { echo "Lampe antwortet nicht" >&2; exit 1; }
+    [[ "$DATA" =~ ^[A-Za-z0-9+/=]+$ ]] || { echo "unerwartete Antwort: $DATA" >&2; exit 1; }
+    echo "$DATA" > "$FILE"
+    echo "gesichert: $FILE (${#DATA} Zeichen)"
+    ;;
+restore)
+    [ -s "$FILE" ] || { echo "Datei fehlt: $FILE" >&2; exit 1; }
+    DATA=$(tr -d '\n\r ' < "$FILE")
+    scripts/lampe-cmd tsf clear >/dev/null || exit 1
+    # Stücke zu 300 Zeichen (Vielfaches von 4): eine Zeile der Befehlszeile fasst höchstens 512 Zeichen
+    for ((i = 0; i < ${#DATA}; i += 300)); do
+        R=$(scripts/lampe-cmd tsf add "${DATA:i:300}")
+        [[ "$R" =~ ^[0-9]+$ ]] || { echo "Fehler beim Senden: $R" >&2; exit 1; }
+    done
+    R=$(scripts/lampe-cmd tsf load)
+    [ "$R" = "loaded" ] || { echo "Einspielen fehlgeschlagen: $R" >&2; exit 1; }
+    echo "eingespielt: $FILE"
+    ;;
+*)
+    echo "Aufruf: scripts/lampe-tsf backup|restore [datei]" >&2
+    exit 2
+    ;;
+esac

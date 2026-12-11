@@ -1,16 +1,17 @@
+Tests
 
-This directory is intended for PlatformIO Test Runner and project tests.
+test/native/ — Host-Tests der reinen Rechenlogik aus lib/lamp_logic (nächste Weckzeit inkl.
+Sommer-/Winterzeit, Deep-Sleep-Dauer mit RTC-Drift, TSF-Uhrzeit und Gangmessung). Sie laufen mit dem g++
+des Rechners, ohne ESP32 und ohne PlatformIO-Plattform "native":
 
-Unit Testing is a software testing method by which individual units of
-source code, sets of one or more MCU program modules together with associated
-control data, usage procedures, and operating procedures, are tested to
-determine whether they are fit for use. Unit testing finds problems early
-in the development cycle.
+    ./test/native/run.sh
 
-More information about PlatformIO Unit Testing:
-- https://docs.platformio.org/en/latest/advanced/unit-testing/index.html
+Neue Logik, die sich ohne Hardware prüfen lässt, gehört nach lib/lamp_logic (ohne Arduino-Header) und
+bekommt hier einen Test. Die CI (.github/workflows/ci.yml) führt die Tests bei jedem Push aus und baut
+außerdem Weboberfläche und Firmware.
 
+test/hw/ — Hardware-Tests gegen die echte Lampe über den Test-Adapter (ESP32-C6, Projekt
+esp-testrig): Verkabelung, Drehknopf, Hotspot und Weboberfläche. Laufen nur mit angeschlossenem
+Adapter (sonst übersprungen), nicht in der CI. Einrichtung und Übersicht: doc/testrig.md
 
-debugging with FT232H 
-https://www.youtube.com/watch?v=ne2dNsKeNWs
-https://medium.com/@manuel.bl/low-cost-esp32-in-circuit-debugging-dbbee39e508b
+    rig test
