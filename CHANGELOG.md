@@ -15,6 +15,10 @@
   Einstellungen, Update-Auswahl, beide Firmware-Plätze, Ansagen, Oberfläche und Absturzbericht. Fast volle Bereiche
   werden orange bzw. rot.
 
+- **Wecker und Schlafen ohne Helligkeitssprünge:** Die Helligkeit folgt der Kurve jetzt alle 100 ms in 1/256-Stufen
+  statt alle 5 s in ganzen Stufen; zwischen Stufe 6 und 7 wird die hellere Farbe eingeblendet statt umgeschaltet.
+  Eine laufende Animation (Atmen, Flamme) beginnt beim erneuten Anwenden derselben Szene nicht mehr von vorn.
+
 - **Testlauf im Diagramm:** Beim Testen von Wecker und Schlafen zeigt eine senkrechte Linie im Diagramm, wo der Lauf
   gerade steht (`GET /test_run` liefert dafür auch `totalMs`). Sie ist auf die nächste Abfrage vorausgerechnet und
   hinkt nicht hinterher. Die Aufsteh-Ansagen kommen jetzt genau dort, wo ihr Marker steht (vorher wurde über die

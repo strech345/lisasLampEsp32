@@ -177,17 +177,15 @@ void setLedColors(uint32_t baseColor, uint32_t boostColor) {
 }
 
 // Animationsmodus für Farben: 1 = Atmen, 2 = Flamme, sonst statisch. Setzt auch Effekt-Optionen
-// zurück (z. B. die Schweif-Länge der Hotspot-Animation).
+// zurück (z. B. die Schweif-Länge der Hotspot-Animation). Läuft dieselbe Animation schon, bleibt sie unangetastet:
+// WS2812FX::setMode() beginnt sie von vorn (Atmen sichtbar ab dunkel) — das soll beim erneuten Anwenden derselben
+// Szene (Vorschau beendet, Einstellung gespeichert) nicht passieren. Helligkeit und Farbe setzen sie nie zurück.
 void setAnimationMode(uint8_t mode) {
     endFlash();
     ws2812fx.setOptions(0, NO_OPTIONS);
-    if(mode == 1) {
-        ws2812fx.setMode(FX_MODE_BREATH);
-    } else if(mode == 2) {
-        ws2812fx.setMode(s_flameMode);
-    } else {
-        ws2812fx.setMode(FX_MODE_STATIC);
-    }
+    const uint8_t fx = mode == 1 ? FX_MODE_BREATH : (mode == 2 ? s_flameMode : FX_MODE_STATIC);
+    if(ws2812fx.getMode() != fx)
+        ws2812fx.setMode(fx);
 }
 
 void setAnimationSpeed(uint16_t speed) {

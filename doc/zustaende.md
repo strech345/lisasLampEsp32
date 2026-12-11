@@ -32,7 +32,7 @@ Zustand davor, `getBaseLampState()` — Überlagerungen unterbrechen den Klang n
 
 Kurze Hinweise nutzen die Nutzer-Helligkeit, bei ausgeschalteter Lampe Stufe 7 (damit sie sichtbar sind),
 und werden wie Systemwarnungen immer statisch angezeigt (ohne „Atmen“).
-Wecker- und Gute-Nacht-Helligkeit werden alle 100 ms in 1/256-Stufen nachgeführt (`curveFineAt`, `levelFineToPwm` in `level_curve.cpp`; ganze Stufen wie bisher, dazwischen geometrisch, die Boost-Farbe von Stufe 7 wird ab Stufe 6 eingemischt) — ohne sichtbare Sprünge.
+Wecker- und Gute-Nacht-Helligkeit werden alle 100 ms in 1/256-Stufen nachgeführt (`curveFineAt`, `levelFineToPwm` in `level_curve.cpp`; ganze Stufen wie bisher, dazwischen geometrisch, die Boost-Farbe von Stufe 7 wird ab Stufe 6 eingemischt) — ohne sichtbare Sprünge. Helligkeit und Farbe setzen eine laufende Animation nicht zurück; dieselbe Animation erneut anzuwenden lässt sie weiterlaufen.
 
 ---
 
