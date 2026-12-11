@@ -15,6 +15,11 @@
   Einstellungen, Update-Auswahl, beide Firmware-Plätze, Ansagen, Oberfläche und Absturzbericht. Fast volle Bereiche
   werden orange bzw. rot.
 
+- **Fehler beim Speichern sichtbar:** Aufträge an die Lampe haben jetzt ein Zeitlimit von 10 s (vorher hing eine
+  Anfrage bei weggefallenem WLAN je nach Gerät minutenlang ohne Meldung). Klappt das Speichern nicht, erscheint
+  „Speichern fehlgeschlagen: …“ und das Feld springt auf den zuletzt geladenen Stand zurück — auch wenn die Lampe
+  gerade gar nicht erreichbar ist.
+
 - **Schneller wieder verbunden:** Kommt man zur Seite zurück (Handy war aus, Tab im Hintergrund, WLAN wieder da) oder
   bricht die Verbindung ab, prüft die Oberfläche sofort und fasst bei Bedarf nach 1, 2 und 4 s nach; die
   Push-Verbindung wird gleich mit neu aufgebaut. Danach wieder nur alle 10 s, im Hintergrund gar nicht.

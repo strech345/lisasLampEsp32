@@ -12,6 +12,7 @@ export default {
   // --- App / Verbindung ---
   "app.connLost": "Verbindung zur Lampe verloren – Eingaben sind gesperrt.",
   "app.versionMismatch": "Oberfläche ({ui}) und Firmware ({fw}) passen nicht zusammen – bitte Update-Paket einspielen.",
+  "api.timeout": "keine Antwort",
   "api.noConn": "Keine Verbindung zur Lampe ({msg})",
   "login.title": "Anmelden",
   "login.text": "Bitte einmal das Hotspot-Passwort der Lampe eingeben – dieses Gerät merkt es sich.",
@@ -264,8 +265,8 @@ export default {
   "set.curve.light": "Helligkeit",
   "set.curve.heading": "Zeitlicher Verlauf",
   "set.curve.getup": "Aufstehen-Ansagen",
-  "set.alarm.getupSayTime": "Uhrzeit nach Aufstehen-Ansage",
   "set.alarm.getupEnabled": "Aufstehen ansagen",
+  "set.alarm.getupSayTime": "Uhrzeit nach Aufstehen-Ansage",
   "set.acc.sounds": "Töne",
   "set.acc.sync": "Synchronisation",
   "set.acc.system": "System",

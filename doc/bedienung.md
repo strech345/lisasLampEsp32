@@ -168,6 +168,10 @@ Bereiche der Einstellungen:
 
 **Speichern ohne Knopf:** Zahlen- und Textfelder (Name, Party-Tage, Hotspot-Laufzeit, Sync-Intervalle,
 LED-Anzahl, Animationstempo, Dauern von Wecker und Schlafen) werden gespeichert, sobald man das Feld verlässt.
+**Klappt das Speichern nicht** (Lampe nicht erreichbar, keine Antwort binnen 10 s, Wert abgelehnt), erscheint
+„Speichern fehlgeschlagen: …“, und das Feld springt auf den zuletzt von der Lampe geladenen Stand zurück — es bleibt
+kein Wert stehen, der nur so aussieht, als wäre er gespeichert. Ausnahme: Persönliches und WLAN haben eigene
+Speichern-Knöpfe; dort bleibt die Eingabe stehen und als ungespeichert markiert, damit man es erneut versuchen kann.
 
 **Weckzeit = Beginn:** Der Wecker beginnt zur Weckzeit; Licht und Klang folgen ihren Kurven über die Weckdauer,
 danach geht die Lampe aus.

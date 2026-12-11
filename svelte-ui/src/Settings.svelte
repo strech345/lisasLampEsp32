@@ -226,10 +226,28 @@
     return postJson("/set_option", { option, enabled });
   }
 
-  // Lädt Schalter, LED-Anzahl, Persönliches und Debug (stehen in den Systemeinstellungen)
-  async function loadSwitches() {
+  // Lädt Schalter, LED-Anzahl, Persönliches und Debug (stehen in den Systemeinstellungen).
+  // afterSaveError: Aufruf nach einem gescheiterten Speichern — klappt auch das Laden nicht (Lampe weg), kommt der
+  // zuletzt geladene Stand zurück, damit kein ungespeicherter Wert stehen bleibt; die Meldung „Speichern
+  // fehlgeschlagen“ bleibt dann sichtbar (keine zweite Meldung darüber).
+  let lastSettings = null; // zuletzt von der Lampe geladene Systemeinstellungen
+  async function loadSwitches(afterSaveError = false) {
     try {
       const s = await getJson("/get_system_config");
+      lastSettings = s;
+      applySettings(s);
+    } catch (e) {
+      if (afterSaveError) {
+        if (lastSettings) applySettings(lastSettings);
+      } else {
+        showError($t("set.err.loadSettings"), e);
+      }
+    }
+  }
+
+  // Übernimmt geladene Systemeinstellungen in die Felder der Seite
+  function applySettings(s) {
+    {
       applyLimits(s.limits);
       warningsEnabled = s.warningsEnabled;
       deepSleepEnabled = s.deepSleepEnabled;
@@ -258,8 +276,6 @@
       personalName = s.lampName || "";
       personalDays = (s.celebrations || []).map((c) => ({ month: c.month, day: c.day }));
       personalOriginal = JSON.stringify({ n: personalName, d: personalDays });
-    } catch (e) {
-      showError($t("set.err.loadSettings"), e);
     }
   }
 
@@ -268,7 +284,7 @@
     const value = parseInt(event.target.value, 10);
     if (!Number.isInteger(value) || value < 1 || value > $limits.maxLeds) {
       messageStore.show("error", $t("set.msg.ledRange", { max: $limits.maxLeds }));
-      loadSwitches();
+      loadSwitches(true);
       return;
     }
     try {
@@ -277,7 +293,7 @@
       messageStore.show("success", $t("set.msg.ledSaved", { n: value }));
     } catch (e) {
       showError($t("set.err.saveFailed"), e);
-      loadSwitches();
+      loadSwitches(true);
     }
   }
 
@@ -288,7 +304,7 @@
       speakerEnabled.set(speakerOn); // Hauptseite: Klang-Auswahl je Szene ein-/ausblenden
     } catch (e) {
       showError($t("set.err.saveFailed"), e);
-      loadSwitches();
+      loadSwitches(true);
     }
   }
 
@@ -307,7 +323,7 @@
       await postJson("/set_system_config", { [field]: value });
     } catch (e) {
       showError($t("set.err.saveFailed"), e);
-      loadSwitches();
+      loadSwitches(true);
     }
   }
 
@@ -335,7 +351,7 @@
       await setOption(option, enabled);
     } catch (e) {
       showError($t("set.err.saveFailed"), e);
-      loadSwitches();
+      loadSwitches(true);
     }
   }
 
@@ -411,7 +427,7 @@
       await setOption("warnings", warningsEnabled);
     } catch (e) {
       showError($t("set.err.saveFailed"), e);
-      loadSwitches();
+      loadSwitches(true);
     }
   }
 
@@ -421,7 +437,7 @@
       await setOption("deepSleep", deepSleepEnabled);
     } catch (e) {
       showError($t("set.err.saveFailed"), e);
-      loadSwitches();
+      loadSwitches(true);
     }
   }
 
@@ -442,6 +458,7 @@
       await setOption("tsfFallback", tsfFallbackEnabled);
     } catch (e) {
       showError($t("set.err.saveFailed"), e);
+      tsfFallbackEnabled = !tsfFallbackEnabled; // nicht gespeichert: Schalter zurück (auch wenn Laden scheitert)
       loadTsfStatus();
     }
   }
@@ -489,6 +506,7 @@
       setTimeout(() => location.reload(), 6000);
     } catch (e) {
       showError($t("set.err.saveFailed"), e);
+      rtcCrystalEnabled = !rtcCrystalEnabled; // nicht gespeichert: Schalter zurück
     }
   }
 

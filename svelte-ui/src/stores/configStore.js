@@ -86,6 +86,10 @@ function createConfigStore() {
           await postJson("/set_config", payload);
         } catch (error) {
           messageStore.show("error", get(t)("config.saveFailed", { msg: error.message }));
+          // Nicht gespeichert: zurück auf den zuletzt von der Lampe geladenen Stand — sonst zeigte das Feld den
+          // ungespeicherten Wert weiter, auch wenn das Neuladen danach (Lampe weg) scheitert
+          editGen++;
+          set(JSON.parse(JSON.stringify(originalConfig)));
         } finally {
           pendingPosts--;
           // Auch nach einem Fehler neu laden, damit die UI den Gerätezustand zeigt

@@ -12,6 +12,7 @@ export default {
   // --- App / Verbindung ---
   "app.connLost": "Lost connection to the lamp – inputs are locked.",
   "app.versionMismatch": "Web interface ({ui}) and firmware ({fw}) don't match – please install the update package.",
+  "api.timeout": "no response",
   "api.noConn": "Cannot reach the lamp ({msg})",
   "login.title": "Log in",
   "login.text": "Enter the lamp's hotspot password once – this device remembers it.",
@@ -264,8 +265,8 @@ export default {
   "set.curve.light": "Brightness",
   "set.curve.heading": "Over time",
   "set.curve.getup": "Get-up announcements",
-  "set.alarm.getupSayTime": "Time after get-up announcement",
   "set.alarm.getupEnabled": "Announce get-up",
+  "set.alarm.getupSayTime": "Time after get-up announcement",
   "set.acc.sounds": "Sounds",
   "set.acc.sync": "Synchronisation",
   "set.acc.system": "System",

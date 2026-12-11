@@ -52,7 +52,9 @@ async function request(url, options = {}) {
   try {
     res = await fetchFn(url, opts);
   } catch (e) {
-    throw new ApiError(get(t)("api.noConn", { msg: e.message }), 0);
+    // abgebrochen nach Zeitlimit (postJson, ping): verständliche Meldung statt "signal is aborted …"
+    const msg = e.name === "AbortError" ? get(t)("api.timeout") : e.message;
+    throw new ApiError(get(t)("api.noConn", { msg }), 0);
   }
   if (res.status === 401) {
     setToken(""); // abgelaufen (Hotspot-Passwort geändert) oder nie angemeldet
@@ -100,12 +102,24 @@ export async function downloadBytes(url, timeoutMs) {
 }
 
 // POST mit JSON-Body (Standard "{}"); gibt die Antwort als Text zurück
+// Zeitlimit für Aufträge an die Lampe: Sie antwortet in < 1 s. Ohne Limit hinge eine Anfrage bei weggefallenem WLAN
+// je nach Gerät bis zu Minuten — ohne Fehlermeldung, die Änderung sähe gespeichert aus.
+const POST_TIMEOUT_MS = 10000;
+
 export async function postJson(url, body = {}) {
-  const res = await request(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), POST_TIMEOUT_MS);
+  let res;
+  try {
+    res = await request(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timeoutId);
+  }
   try {
     return await res.text();
   } catch {
