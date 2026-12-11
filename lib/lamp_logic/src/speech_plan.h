@@ -28,8 +28,8 @@ SpeechEvent speechGetupEvent(uint8_t level);
 const char* speechGetupId(uint8_t level);
 
 // Höchste erreichte Aufsteh-Stufe (0 = noch keine) nach elapsedMs von totalMs Wecker: Stufe n ab pct[n−1] % der
-// Dauer (Einstellungen → Wecker, Standard 25 / 50 / 75; aufsteigend, 0–100). Gerechnet wird über die Dauer minus
-// SPEECH_GETUP_END_MS, damit auch 100 % noch vor dem Ende des Weckers gesprochen wird. totalMs = 0: keine.
+// Dauer (Einstellungen → Wecker, Standard 25 / 50 / 75; aufsteigend, 0–100), genau dort, wo der Marker im Diagramm
+// steht — höchstens aber SPEECH_GETUP_END_MS vor dem Ende, damit auch 100 % noch gesprochen wird. totalMs = 0: keine.
 #define SPEECH_GETUP_END_MS 5000
 #define SPEECH_GETUP_LEVELS 3
 uint8_t speechGetupLevel(uint32_t elapsedMs, uint32_t totalMs, const uint8_t pct[SPEECH_GETUP_LEVELS]);

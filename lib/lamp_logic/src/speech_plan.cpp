@@ -17,12 +17,16 @@ const char* speechGetupId(uint8_t level) {
 uint8_t speechGetupLevel(uint32_t elapsedMs, uint32_t totalMs, const uint8_t pct[SPEECH_GETUP_LEVELS]) {
     if(totalMs == 0)
         return 0;
-    // 100 % = SPEECH_GETUP_END_MS vor dem Ende (sehr kurze Dauer: die ganze Dauer)
-    const uint32_t span = totalMs > 2 * SPEECH_GETUP_END_MS ? totalMs - SPEECH_GETUP_END_MS : totalMs;
+    // Spätester Zeitpunkt: SPEECH_GETUP_END_MS vor dem Ende (sehr kurze Dauer: das Ende), damit auch 100 % noch
+    // gesprochen wird. Alle früheren Marker kommen genau bei ihrem Anteil — wie die Zeitlinie im Diagramm zeigt.
+    const uint64_t latest = totalMs > 2 * SPEECH_GETUP_END_MS ? totalMs - SPEECH_GETUP_END_MS : totalMs;
     uint8_t level = 0;
     for(uint8_t i = 0; i < SPEECH_GETUP_LEVELS; i++) {
-        // erreicht, wenn elapsed ≥ pct % der Spanne (64 Bit: elapsedMs · 100 passt nicht immer in 32 Bit)
-        if((uint64_t)elapsedMs * 100 >= (uint64_t)span * pct[i])
+        // Zeitpunkt = pct % der Dauer, höchstens latest (64 Bit: totalMs · 100 passt nicht immer in 32 Bit)
+        uint64_t at = (uint64_t)totalMs * pct[i] / 100;
+        if(at > latest)
+            at = latest;
+        if(elapsedMs >= at)
             level = i + 1;
     }
     return level;

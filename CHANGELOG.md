@@ -15,6 +15,12 @@
   Einstellungen, Update-Auswahl, beide Firmware-Plätze, Ansagen, Oberfläche und Absturzbericht. Fast volle Bereiche
   werden orange bzw. rot.
 
+- **Testlauf im Diagramm:** Beim Testen von Wecker und Schlafen zeigt eine senkrechte Linie im Diagramm, wo der Lauf
+  gerade steht (`GET /test_run` liefert dafür auch `totalMs`). Sie ist auf die nächste Abfrage vorausgerechnet und
+  hinkt nicht hinterher. Die Aufsteh-Ansagen kommen jetzt genau dort, wo ihr Marker steht (vorher wurde über die
+  Dauer minus 5 s gerechnet — im 1-min-Test kamen sie bis zu 3,75 s zu früh); nur Marker in den letzten 5 s werden
+  auf 5 s vor dem Ende vorgezogen.
+
 - **Wecker und Schlafen wie eine Szene:** In Einstellungen → Wecker bzw. Schlafen stellt man jetzt Lichtfarbe
   (auch eigene Farbe), Animation und Klang in einer Zeile wie bei den Szenen ein — unabhängig von der aktiven Szene
   (Standard: Wecker Warmweiß, Schlafen Kerzenlicht, beide statisch, ohne Klang). Neues Häkchen **Aufstehen ansagen**

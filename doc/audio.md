@@ -200,7 +200,7 @@ eingeschaltetem Lautsprecher und gültigem Paket). Der Wecker beginnt ohne Ansag
 Die Stufen berechnet `speechGetupLevel()` (`speech_plan.cpp`, Host-Test `speech_getup_levels`). Je Stufe wird wie
 sonst eine Variante zufällig gewählt; hat eine Stufe 2/3 keine Clips im Paket, spricht die nächstniedrigere
 (`speechSay`). Die Zeitpunkte stellt man im Wecker-Diagramm mit den Markern 1–3 am unteren Rand ein (0–100 % in
-5-%-Schritten, aufsteigend). Gerechnet wird über die Weckdauer minus 5 s (`SPEECH_GETUP_END_MS`), damit auch 100 %
+5-%-Schritten, aufsteigend). Jede Stufe kommt genau bei ihrem Anteil der Weckdauer (dort, wo Marker und Zeitlinie im Diagramm stehen), höchstens aber 5 s vor dem Ende (`SPEECH_GETUP_END_MS`), damit auch 100 %
 noch vor dem Ende kommt. Liegen zwei Stufen gleich, kommt nur die höhere. Beispiel Wecker 30 min mit 25/50/75 %:
 Stufe 1 nach ≈ 7,5 min, Stufe 2 nach ≈ 15 min, Stufe 3 nach ≈ 22,5 min.
 

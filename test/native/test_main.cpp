@@ -1181,7 +1181,7 @@ static void speech_plan_events() {
 // Aufsteh-Stufen: Stufe n ab pct[n−1] % der Weckdauer (Standard 25 / 50 / 75)
 static void speech_getup_levels() {
     const uint32_t M = 60000;
-    const uint32_t T = 40 * M + SPEECH_GETUP_END_MS; // Spanne genau 40 min
+    const uint32_t T = 40 * M; // Weckdauer 40 min: Marker genau bei 10 / 20 / 30 min
     const uint8_t def[3] = {25, 50, 75};
     CHECK_EQ(speechGetupLevel(0, T, def), 0);
     CHECK_EQ(speechGetupLevel(10 * M - 1, T, def), 0);
@@ -1194,10 +1194,16 @@ static void speech_getup_levels() {
     CHECK_EQ(speechGetupLevel(0, T, edges), 1);
     CHECK_EQ(speechGetupLevel(T - SPEECH_GETUP_END_MS - 1, T, edges), 2);
     CHECK_EQ(speechGetupLevel(T - SPEECH_GETUP_END_MS, T, edges), 3);
+    // Testlauf 1 min: 25 % genau nach 15 s (vorher wegen der verkürzten Spanne schon nach 13,75 s)
+    CHECK_EQ(speechGetupLevel(14999, M, def), 0);
+    CHECK_EQ(speechGetupLevel(15000, M, def), 1);
+    CHECK_EQ(speechGetupLevel(45000, M, def), 3);
+    const uint8_t late[3] = {50, 95, 100}; // 95 % von 1 min = 57 s liegt nach 55 s: vorgezogen wie 100 %
+    CHECK_EQ(speechGetupLevel(M - SPEECH_GETUP_END_MS, M, late), 3);
     CHECK_EQ(speechGetupLevel(0xFFFFFFFFu, 1440 * M, def), 3); // kein Überlauf bei langen Weckern
     CHECK_EQ(speechGetupLevel(5 * M, 0, def), 0);               // ohne Dauer: keine
     const uint8_t same[3] = {60, 60, 90}; // zwei Stufen am selben Zeitpunkt: die höhere zählt
-    const uint32_t T100 = 100 * M + SPEECH_GETUP_END_MS;
+    const uint32_t T100 = 100 * M;
     CHECK_EQ(speechGetupLevel(60 * M, T100, same), 2);
     CHECK_EQ(speechGetupLevel(59 * M, T100, same), 0);
     CHECK_EQ(speechGetupEvent(2), SPEECH_EVENT_ALARM_GETUP2);
