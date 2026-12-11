@@ -219,12 +219,21 @@
     border-radius: 4px;
   }
 
-  /* Alle Eingabefelder der Zeilen gleich hoch (Zeitfelder sind sonst höher als Auswahllisten) */
+  /* Alle Eingabefelder der Zeilen gleich hoch (Zeitfelder sind sonst höher als Auswahllisten; am Handy schrumpften
+     die Auswahllisten mit der kleineren Schrift, das Farbquadrat der eigenen Farbe ragte dann über das Feld).
+     Gilt auch für die Szenen-Zeilen von Wecker und Schlafen in den Einstellungen (.scene-row). */
   :global(.set-row select),
-  :global(.set-row input[type="color"]),
+  :global(.scene-row select),
   :global(.alarm-row select),
   :global(.alarm-row input[type="time"]),
-  :global(.alarm-row input[type="date"]),
+  :global(.alarm-row input[type="date"]) {
+    box-sizing: border-box !important;
+    height: var(--control-h) !important;
+    min-height: var(--control-h) !important;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+  }
+
   .app-header {
     position: relative;
     text-align: center;
