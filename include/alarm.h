@@ -27,5 +27,5 @@ bool isTestAlarm(); // true, solange der Testlauf-Wecker läuft
 uint16_t alarmDurationMin(uint16_t configured);
 uint32_t alarmElapsedMs(); // ms seit Beginn des laufenden Weckers (0 ohne Wecker)
 // Helligkeit 0–7 des laufenden Weckers nach der Kurve alarmLightCurve über die Weckdauer (0 ohne Wecker)
-byte getAlarmBrightness(const LevelCurve& curve, uint16_t durationMinutes);
+uint16_t getAlarmBrightness(const LevelCurve& curve, uint16_t durationMinutes); // feine Stufe (· 256)
 #endif // ALARM_H

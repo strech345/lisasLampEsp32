@@ -10,7 +10,8 @@ void setLedColor(uint32_t color);                             // eine Farbe für
 void setLedColors(uint32_t baseColor, uint32_t boostColor);    // Normal- und Boost-Farbe (Stufe 7)
 void setAnimationMode(uint8_t mode);
 void setAnimationSpeed(uint16_t speed);
-void setBrightnessLevel(uint8_t level);
+void setBrightnessLevel(uint8_t level);   // Stufe 0–7, sofort angezeigt (mit Log)
+void setBrightnessFine(uint16_t fine);   // feine Stufe (Stufe · 256), ohne Log: gleitende Kurven
 void startCelebrationEffect();
 void startApWaitingEffect();   // blauer Komet: Hotspot wartet auf ein Gerät
 void statusLedInit();

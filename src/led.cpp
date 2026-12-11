@@ -6,9 +6,10 @@
 #include "debug_utils.h"
 #include "pins.h"
 #include "led.h"
+#include "level_curve.h" // levelFineToPwm, LEVEL_FINE_ONE
 
 // Flash-Effekt (kurzes Aufblitzen): Der laufende Effekt wird nur angehalten, Modus, Farbe, Tempo und
-// Effekt-Fortschritt bleiben unangetastet. Die Helligkeit steht allein in s_level (siehe unten) und wird
+// Effekt-Fortschritt bleiben unangetastet. Die Helligkeit steht allein in s_fine (siehe unten) und wird
 // nach dem Flash daraus neu gesetzt — nie aus der Bibliothek zurückgelesen.
 static bool          s_flashActive = false;  // Flash-Effekt läuft
 static unsigned long s_flashStartMs = 0;     // Beginn des Flashs
@@ -57,16 +58,17 @@ static uint16_t flameEffect() {
     return FLAME_FRAME_MS;
 }
 
-// Einzige gespeicherte Helligkeit: Stufe 0–7. Der PWM-Wert wird immer daraus berechnet.
+// Einzige gespeicherte Helligkeit: feine Stufe (Stufe 0–7 · 256, level_curve.h), s_level = gerundete Stufe.
+// Der PWM-Wert wird immer daraus berechnet (levelFineToPwm: geometrisch gestuft, Faktor ~1,53 je Stufe — das Auge
+// empfindet Helligkeit logarithmisch; dazwischen fein, damit Wecker und Gute Nacht ohne Sprünge blenden).
 // (Die Bibliothek eignet sich nicht als Speicher: WS2812FX::setBrightness() schreibt den Wert roh,
 // Adafruit_NeoPixel::getBrightness() zieht aber 1 ab — Zurücklesen machte die Lampe bei jedem Flash dunkler.)
+static uint16_t s_fine = 0;
 static uint8_t s_level = 0;
 
-// Stufe → PWM-Wert, geometrisch gestuft (Faktor ~1,53 je Stufe): Das Auge empfindet Helligkeit
-// logarithmisch, so wirkt jeder Schritt gleich groß (linear wären die oberen Stufen kaum spürbar)
+// Stufe → PWM-Wert (ganze Stufen)
 static uint8_t levelToPwm(uint8_t level) {
-    static const uint8_t brightnessMap[8] = {0, 20, 31, 47, 71, 108, 166, 255};
-    return brightnessMap[level > 7 ? 7 : level];
+    return levelFineToPwm((uint16_t)(level > 7 ? 7 : level) * LEVEL_FINE_ONE);
 }
 
 // Initialisiert LEDs (ledCount Pixel) mit Startfarbe und startet den Animationsmotor
@@ -106,8 +108,8 @@ static void endFlash() {
     if(!s_flashActive)
         return;
     s_flashActive = false;
-    ws2812fx.setBrightness(levelToPwm(s_level));
-    if(s_level == 0) {
+    ws2812fx.setBrightness(levelFineToPwm(s_fine));
+    if(s_fine == 0) {
         ws2812fx.strip_off(); // Lampe war aus: Flash-Pixel löschen, Effekt bleibt gestoppt
     } else {
         ws2812fx.resume();  // nicht start(): das würde den Effekt (z. B. Atmen) von vorn beginnen
@@ -142,9 +144,21 @@ void flashLeds(uint32_t color, unsigned long durationMs) {
 static uint32_t s_baseColor = 0;
 static uint32_t s_boostColor = 0;
 
-// Zeigt die zur aktuellen Stufe passende Farbe (Stufe 7 → Boost-Farbe)
+// Mischt zwei Farben (0xWWRRGGBB) je Kanal: u = 0 → a, u = 256 → b
+static uint32_t mixColor(uint32_t a, uint32_t b, uint32_t u) {
+    uint32_t out = 0;
+    for(int sh = 0; sh < 32; sh += 8) {
+        const int32_t ca = (a >> sh) & 0xFF, cb = (b >> sh) & 0xFF;
+        out |= (uint32_t)(ca + (cb - ca) * (int32_t)u / 256) << sh;
+    }
+    return out;
+}
+
+// Zeigt die zur aktuellen Stufe passende Farbe: bis Stufe 6 die Normalfarbe, auf Stufe 7 die Boost-Farbe,
+// dazwischen (fein, Wecker/Gute Nacht) gemischt — sonst gäbe es beim Übergang einen sichtbaren Farbsprung
 static void applyColorForLevel() {
-    uint32_t color = (s_level == 7) ? s_boostColor : s_baseColor;
+    const uint16_t six = 6 * LEVEL_FINE_ONE;
+    uint32_t color = s_fine <= six ? s_baseColor : mixColor(s_baseColor, s_boostColor, s_fine - six);
     if(color != ws2812fx.getColor())
         ws2812fx.setColor(color);
 }
@@ -182,26 +196,48 @@ void setAnimationSpeed(uint16_t speed) {
     ws2812fx.setSpeed(speed);
 }
 
+static void applyBrightness(uint16_t fine, bool draw); // weiter unten
+
 // Setzt Helligkeit über Stufe 0–7 und zeigt das Ergebnis sofort an.
 // 0 = aus (Strip wird explizit mit 0 beschrieben, damit WS2812 nicht im letzten Zustand bleiben),
 // 1–7 = an (start falls nötig + trigger + service); Stufe 7 zeigt zusätzlich die Boost-Farbe.
 void setBrightnessLevel(uint8_t level) {
     if(level > 7) level = 7;
-    endFlash(); // Flash beenden, bevor die neue Stufe gilt
-    s_level = level;
-    applyColorForLevel();
-    uint8_t bv = levelToPwm(level);
-    serialPrintf("Setting brightness level to %u (mapped to %u)", (unsigned)level, (unsigned)bv);
+    serialPrintf("Setting brightness level to %u (mapped to %u)", (unsigned)level, (unsigned)levelToPwm(level));
+    applyBrightness((uint16_t)level * LEVEL_FINE_ONE, true);
+}
 
-    if(level == 0) {
+// Setzt die Helligkeit als feine Stufe (Stufe · 256, 0–7 · 256) ohne Log — für das gleitende Heller-/Dunklerwerden
+// von Wecker und Gute Nacht (lamp_state.cpp, alle 100 ms, nur wenn sich der Wert ändert). Eine laufende Animation
+// (Atmen, Flamme) übernimmt den Wert mit ihrem nächsten Bild — ein erzwungenes Bild bei jedem Schritt ließe sie
+// schneller laufen; nur statisches Licht wird sofort neu gezeichnet.
+void setBrightnessFine(uint16_t fine) {
+    applyBrightness(fine, ws2812fx.getMode() == FX_MODE_STATIC);
+}
+
+// Gemeinsamer Teil: feine Stufe setzen und anzeigen; draw = sofort ein Bild zeichnen (trigger + service)
+static void applyBrightness(uint16_t fine, bool draw) {
+    if(fine > 7 * LEVEL_FINE_ONE) fine = 7 * LEVEL_FINE_ONE;
+    endFlash(); // Flash beenden, bevor die neue Stufe gilt
+    s_fine = fine;
+    s_level = (uint8_t)((fine + LEVEL_FINE_ONE / 2) / LEVEL_FINE_ONE);
+    applyColorForLevel();
+    const uint8_t bv = levelFineToPwm(fine);
+
+    if(fine == 0) {
         ws2812fx.setBrightness(0);
         if(ws2812fx.isRunning()) ws2812fx.stop(); // stop() löscht den Strip bereits ...
         ws2812fx.strip_off();                     // ... und hier sicherheitshalber immer: clear() + show()
     } else {
-        if(!ws2812fx.isRunning()) ws2812fx.start();
+        if(!ws2812fx.isRunning()) {
+            ws2812fx.start();
+            draw = true; // war aus: gleich zeigen
+        }
         ws2812fx.setBrightness(bv);
-        ws2812fx.trigger();
-        ws2812fx.service();
+        if(draw) {
+            ws2812fx.trigger();
+            ws2812fx.service();
+        }
     }
 }
 

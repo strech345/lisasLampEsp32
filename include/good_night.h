@@ -17,6 +17,6 @@ bool isGoodNightModeActive();
 uint32_t goodNightElapsedMs(); // ms seit Beginn von Gute Nacht (0, wenn nicht aktiv)
 // Helligkeit 0–7 nach der Kurve goodNightLightCurve über die Dauer, höchstens currentBrightness (die eingestellte
 // Helligkeit: Gute Nacht macht die Lampe nie heller); 0, wenn nicht aktiv
-byte getGoodNightBrightness(const LevelCurve& curve, byte currentBrightness, uint16_t durationMinutes);
+uint16_t getGoodNightBrightness(const LevelCurve& curve, byte currentBrightness, uint16_t durationMinutes); // feine Stufe (· 256)
 
 #endif // GOOD_NIGHT_H

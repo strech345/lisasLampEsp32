@@ -334,12 +334,12 @@ static void applyStateEntry(LampState state) {
         break;
     case LAMP_STATE_ALARM:
         applyLightSet(s_settings->alarmScene); // eigene Szene des Weckers (Einstellungen → Wecker)
-        setBrightnessLevel(getAlarmBrightness(s_settings->alarmLightCurve, s_settings->alarmDuration)); // sofort, nicht erst nach 5 s
+        setBrightnessFine(getAlarmBrightness(s_settings->alarmLightCurve, s_settings->alarmDuration)); // sofort
         break;
     case LAMP_STATE_GOOD_NIGHT:
         // eigene Szene (Einstellungen → Schlafen) neu setzen (z. B. nach einem Alert) und Helligkeit sofort anwenden
         applyLightSet(s_settings->goodNightScene);
-        setBrightnessLevel(getGoodNightBrightness(s_settings->goodNightLightCurve, s_light->brightnessMode, s_settings->goodNightDuration));
+        setBrightnessFine(getGoodNightBrightness(s_settings->goodNightLightCurve, s_light->brightnessMode, s_settings->goodNightDuration));
         break;
     case LAMP_STATE_SLEEP:
         setBrightnessLevel(0); // Lampe ausschalten
@@ -372,17 +372,26 @@ void updateLed() {
         s_pendingFlash = 0;
     }
 
-    // --- Periodische Helligkeitsanpassung alle 5 Sekunden (nicht während der Vorschau aus dem Diagramm) ---
-    if(currentTime - lastCheck < 5000 || s_brightnessPreview) {
+    // --- Helligkeit nach der Kurve alle 100 ms, fein in 1/256-Stufen: Wecker und Gute Nacht werden so gleitend
+    //     heller bzw. dunkler, ohne sichtbare Sprünge (nicht während der Vorschau aus dem Diagramm) ---
+    if(currentTime - lastCheck < 100 || s_brightnessPreview) {
         return;
     }
     lastCheck = currentTime;
 
-    if(*s_lampState == LAMP_STATE_ALARM) {
-        setBrightnessLevel(getAlarmBrightness(s_settings->alarmLightCurve, s_settings->alarmDuration));
+    static uint16_t lastFine = 0xFFFF; // zuletzt gesetzte feine Stufe (nur bei Änderung neu setzen)
+    uint16_t fine;
+    if(*s_lampState == LAMP_STATE_ALARM)
+        fine = getAlarmBrightness(s_settings->alarmLightCurve, s_settings->alarmDuration);
+    else if(*s_lampState == LAMP_STATE_GOOD_NIGHT)
+        fine = getGoodNightBrightness(s_settings->goodNightLightCurve, s_light->brightnessMode, s_settings->goodNightDuration);
+    else {
+        lastFine = 0xFFFF; // beim nächsten Wecker/Gute Nacht sicher neu setzen
+        return;
     }
-    if(*s_lampState == LAMP_STATE_GOOD_NIGHT) {
-        setBrightnessLevel(getGoodNightBrightness(s_settings->goodNightLightCurve, s_light->brightnessMode, s_settings->goodNightDuration));
+    if(fine != lastFine) {
+        lastFine = fine;
+        setBrightnessFine(fine);
     }
 }
 

@@ -131,7 +131,7 @@ checkAlertState()          Hinweis-Ablauf
 checkGoodNightMode()       Gute-Nacht-Ablauf
 checkCelebrationLogic()    Feiertag prüfen (alle 10 s)
 checkLampState()           aktiven Zustand bestimmen (muss nach den Modi laufen)
-updateLed()                LEDs beim Zustandswechsel setzen, Helligkeitsverläufe alle 5 s
+updateLed()                LEDs beim Zustandswechsel setzen, Helligkeitsverläufe alle 100 ms (fein, 1/256 Stufe)
 checkToSave()              verzögertes Speichern (5 s)
 systemInfoLoop()           Treiberwerte für den Systemmonitor (nur bei offenem Monitor)
 sharedStateLoop()          Schnappschüsse für die Webhandler (nur bei laufendem WLAN)

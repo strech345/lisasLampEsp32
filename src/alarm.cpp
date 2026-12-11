@@ -2,7 +2,7 @@
 // Der Auslösetag (Jahr + Jahrestag) wird pro Wecker im RTC-Speicher gemerkt, damit ein Wecker pro Tag nur
 // einmal feuert — auch über Deep Sleep, Neustart und Absturz hinweg (nicht über einen Stromausfall).
 #include "alarm.h"
-#include "level_curve.h" // curveLevelAt
+#include "level_curve.h" // curveFineAt
 #include <string.h>
 #include <time.h>
 #include <esp_attr.h>
@@ -201,12 +201,13 @@ void checkAlarmStates(uint16_t durationMinutes) {
     calculateMillisToNextAlarm();
 }
 
-// Helligkeit des laufenden Weckers nach der Kurve über die Weckdauer (level_curve.cpp); 0 ohne Wecker
-byte getAlarmBrightness(const LevelCurve& curve, uint16_t durationMinutes) {
+// Helligkeit des laufenden Weckers nach der Kurve über die Weckdauer als feine Stufe (Stufe · 256,
+// level_curve.cpp); 0 ohne Wecker
+uint16_t getAlarmBrightness(const LevelCurve& curve, uint16_t durationMinutes) {
     if(activeAlarmId == -1) {
         return 0;
     }
-    return curveLevelAt(curve, alarmElapsedMs(), (uint32_t)alarmDurationMin(durationMinutes) * 60000u);
+    return curveFineAt(curve, alarmElapsedMs(), (uint32_t)alarmDurationMin(durationMinutes) * 60000u);
 }
 
 // Setzt alle Alarm-Zustände zurück (kein Alarm aktiv, Auslösetage geleert)

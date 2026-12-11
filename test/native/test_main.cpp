@@ -897,26 +897,48 @@ static void gain_volume_curve() {
     CHECK_EQ(curveGainQ15(c, 9000, 9000), 0);
 }
 
-// Helligkeit nach Kurve: Punkte exakt, dazwischen linear gerundet, nach dem Ende das Ende, Obergrenze cap
+// Helligkeit nach Kurve: Punkte exakt, dazwischen linear in 1/256-Stufen, nach dem Ende das Ende, Obergrenze cap
 static void light_curve_levels() {
+    const uint16_t S = LEVEL_FINE_ONE;
     LevelCurve c;
     c.start = 1;
     c.mid = 7;
     c.end = 3;
     c.midPos = 5; // 6/9 → bei 60 000 von 90 000 ms
-    CHECK_EQ(curveLevelAt(c, 0, 90000), 1);
-    CHECK_EQ(curveLevelAt(c, 30000, 90000), 4);  // halber Weg 1 → 7
-    CHECK_EQ(curveLevelAt(c, 60000, 90000), 7);
-    CHECK_EQ(curveLevelAt(c, 75000, 90000), 5);  // halber Weg 7 → 3
-    CHECK_EQ(curveLevelAt(c, 90000, 90000), 3);
-    CHECK_EQ(curveLevelAt(c, 500000, 90000), 3);
-    CHECK_EQ(curveLevelAt(c, 1000, 0), 3);       // ohne Dauer: Ende
+    CHECK_EQ(curveFineAt(c, 0, 90000), 1 * S);
+    CHECK_EQ(curveFineAt(c, 30000, 90000), 4 * S);  // halber Weg 1 → 7
+    CHECK_EQ(curveFineAt(c, 10000, 90000), 2 * S);     // ein Sechstel des Wegs 1 → 7: Stufe 2
+    CHECK_EQ(curveFineAt(c, 5000, 90000), S + S / 2);  // dazwischen fein: Stufe 1,5
+    CHECK_EQ(curveFineAt(c, 2500, 90000), S + S / 4);  // Stufe 1,25
+    CHECK_EQ(curveFineAt(c, 60000, 90000), 7 * S);
+    CHECK_EQ(curveFineAt(c, 75000, 90000), 5 * S);  // halber Weg 7 → 3
+    CHECK_EQ(curveFineAt(c, 90000, 90000), 3 * S);
+    CHECK_EQ(curveFineAt(c, 500000, 90000), 3 * S);
+    CHECK_EQ(curveFineAt(c, 1000, 0), 3 * S);       // ohne Dauer: Ende
     // Gute Nacht: nie heller als beim Start eingestellt
-    CHECK_EQ(curveLevelAt(c, 60000, 90000, 2), 2);
-    CHECK_EQ(curveLevelAt(c, 0, 90000, 2), 1);
+    CHECK_EQ(curveFineAt(c, 60000, 90000, 2), 2 * S);
+    CHECK_EQ(curveFineAt(c, 0, 90000, 2), 1 * S);
     // bis aus
     c.end = 0;
-    CHECK_EQ(curveLevelAt(c, 90000, 90000), 0);
+    CHECK_EQ(curveFineAt(c, 90000, 90000), 0);
+}
+
+// PWM aus feiner Stufe: ganze Stufen wie die alte Tabelle, dazwischen nie fallend und ohne großen Sprung
+static void light_fine_pwm() {
+    const uint8_t table[8] = {0, 20, 31, 47, 71, 108, 166, 255};
+    for(uint8_t l = 0; l < 8; l++)
+        CHECK_EQ(levelFineToPwm(l * LEVEL_FINE_ONE), table[l]);
+    CHECK_EQ(levelFineToPwm(LEVEL_FINE_MAX + 100), 255);
+    CHECK_EQ(levelFineToPwm(LEVEL_FINE_ONE / 2), 10); // aus → Stufe 1 linear
+    uint8_t prev = 0;
+    int maxStep = 0;
+    for(uint16_t f = 0; f <= LEVEL_FINE_MAX; f++) {
+        const uint8_t p = levelFineToPwm(f);
+        CHECK(p >= prev);
+        maxStep = p - prev > maxStep ? p - prev : maxStep;
+        prev = p;
+    }
+    CHECK(maxStep <= 2); // je 1/256 Stufe höchstens 2 PWM-Schritte (oben, wo 1 Schritt < 1 % ist)
 }
 
 // Ansagen: Stufe 4 = gleich, je Stufe 3 dB nach oben oder unten, höchstens 1,0
@@ -1351,6 +1373,7 @@ int main() {
     RUN(gain_volume_curve);
     RUN(gain_voice_boost);
     RUN(light_curve_levels);
+    RUN(light_fine_pwm);
     RUN(gain_speaker_limit);
     RUN(gain_fade_reaches_target);
     RUN(gain_db_table);
