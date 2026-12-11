@@ -133,9 +133,9 @@ export function logout() {
 }
 
 // Prüft ob die Lampe erreichbar ist (GET /ping, max. 5 s); true/false, wirft nie (401 = erreichbar)
-export async function ping() {
+export async function ping(timeoutMs = 5000) {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 5000);
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
   try {
     await request("/ping", { signal: controller.signal, headers: BACKGROUND_HEADERS });
     return true;

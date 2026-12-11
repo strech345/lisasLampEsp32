@@ -15,6 +15,10 @@
   Einstellungen, Update-Auswahl, beide Firmware-Plätze, Ansagen, Oberfläche und Absturzbericht. Fast volle Bereiche
   werden orange bzw. rot.
 
+- **Schneller wieder verbunden:** Kommt man zur Seite zurück (Handy war aus, Tab im Hintergrund, WLAN wieder da) oder
+  bricht die Verbindung ab, prüft die Oberfläche sofort und fasst bei Bedarf nach 1, 2 und 4 s nach; die
+  Push-Verbindung wird gleich mit neu aufgebaut. Danach wieder nur alle 10 s, im Hintergrund gar nicht.
+
 - **Kein lautes Ende mehr:** Endete Wecker oder Gute Nacht (auch beim Abbrechen des Testlaufs), sprang die
   Lautstärke auf die der Szenen, während der Klang noch 1,5 s ausblendete — er wurde zum Schluss laut. Jetzt bleibt
   sie beim Ausblenden auf dem letzten Wert. Gute Nacht klingt außerdem in den letzten 5 s immer auf Stille aus.

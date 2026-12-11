@@ -12,13 +12,41 @@
   import { configStore } from "./stores/configStore.js";
   import { lampName, loadLampName } from "./stores/systemStore.js";
   import { messageStore } from "./stores/messageStore.js";
-  import { connectEvents, disconnectEvents, sseConnected } from "./lib/events.js";
+  import { connectEvents, disconnectEvents, reconnectEvents, sseConnected } from "./lib/events.js";
   import { t } from "./lib/i18n.js";
 
   let page = "main"; // 'main' | 'settings'
   // true = Zugang bestätigt (/ping mit 200 beantwortet): erst dann Portal zeigen, Daten laden, Push verbinden
   let authorized = false;
   let pingInterval;
+
+  // Schnell nachfassen: Kommt man zur Seite zurück (Handy war aus, Tab im Hintergrund, WLAN wieder da) oder bricht
+  // die Verbindung ab, prüft die Seite sofort und — solange die Lampe nicht antwortet — noch nach 1, 2 und 4 s
+  // (kurzes Zeitlimit: die Lampe antwortet in < 0,5 s). Danach gilt wieder nur der 10-s-Takt: keine Dauerabfragen.
+  const BURST_DELAYS_MS = [0, 1000, 2000, 4000];
+  const BURST_TIMEOUT_MS = 2000;
+  let burstTimer = null;
+  let checking = false; // eine Prüfung läuft: keine zweite gleichzeitig
+
+  function quickReconnect() {
+    clearTimeout(burstTimer);
+    let step = 0;
+    const next = async () => {
+      await checkConnectivity(BURST_TIMEOUT_MS);
+      if ($online) {
+        reconnectEvents(); // Push-Verbindung gleich mit, ohne auf den Browser zu warten
+        return;
+      }
+      step++;
+      if (step < BURST_DELAYS_MS.length) burstTimer = setTimeout(next, BURST_DELAYS_MS[step]);
+    };
+    next();
+  }
+
+  // Seite wieder sichtbar bzw. Netz wieder da → schnell nachfassen
+  function onVisible() {
+    if (!document.hidden) quickReconnect();
+  }
 
   // Zur Einstellungsseite wechseln
   function navigateToSettings() {
@@ -32,8 +60,11 @@
 
   // Prüft die Verbindung; bei Verlust alle Eingaben sperren (online=false) und Hinweis zeigen,
   // bei Rückkehr Hinweis ausblenden und die Konfiguration neu laden
-  async function checkConnectivity() {
-    const ok = await ping();
+  async function checkConnectivity(timeoutMs = 5000) {
+    if (checking) return;
+    checking = true;
+    const ok = await ping(timeoutMs);
+    checking = false;
     let wasOnline;
     online.update((v) => ((wasOnline = v), ok));
     if (ok && !wasOnline) {
@@ -48,6 +79,7 @@
     } else if (!ok && wasOnline && !$expectedOffline) {
       messageStore.showPersistent("error", $t("app.connLost"));
     }
+    if (!ok && wasOnline) quickReconnect(); // gerade abgebrochen: kurz nachfassen
     if (ok && !$needsLogin && !authorized) startPortal(); // erster bestätigter Zugang (ping: 401 setzt needsLogin)
   }
 
@@ -61,18 +93,30 @@
   // Anmeldung nötig (Token abgelaufen, abgemeldet): keine Push-Verbindung mit ungültigem Token offen lassen
   $: if ($needsLogin) disconnectEvents();
 
+  // 10-s-Takt; im Hintergrund (Handy aus, anderer Tab) keine Abfragen — beim Zurückkommen prüft onVisible sofort
+  function tick() {
+    if (!document.hidden) checkConnectivity();
+  }
+
   // Seitentitel folgt der gewählten Sprache und dem Namen der Lampe
   $: document.title = $t("main.title", { name: $lampName });
 
   onMount(() => {
-    // Sofort prüfen (bestätigt auch das Token); Portal, Daten und Push-Verbindung startet erst startPortal()
-    // nach bestätigtem Zugang
-    checkConnectivity();
-    pingInterval = setInterval(checkConnectivity, 10000);
+    // Sofort prüfen (bestätigt auch das Token) und bei Fehlschlag kurz nachfassen; Portal, Daten und Push-Verbindung
+    // startet erst startPortal() nach bestätigtem Zugang
+    quickReconnect();
+    pingInterval = setInterval(tick, 10000);
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("pageshow", onVisible); // aus dem Verlauf zurück (Seite lag eingefroren im Speicher)
+    window.addEventListener("online", onVisible); // Gerät meldet: Netz wieder da
   });
 
   onDestroy(() => {
     clearInterval(pingInterval);
+    clearTimeout(burstTimer);
+    document.removeEventListener("visibilitychange", onVisible);
+    window.removeEventListener("pageshow", onVisible);
+    window.removeEventListener("online", onVisible);
     disconnectEvents();
   });
 </script>

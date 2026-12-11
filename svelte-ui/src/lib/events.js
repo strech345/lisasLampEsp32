@@ -40,6 +40,15 @@ export function connectEvents() {
   source.addEventListener("log", (e) => window.dispatchEvent(new CustomEvent(LOG_EVENT, { detail: parse(e) })));
 }
 
+// Baut die Push-Verbindung sofort neu auf, wenn sie nicht steht (Seite wieder sichtbar, Lampe wieder erreichbar).
+// Der Browser verbindet zwar selbst neu, aber erst nach seiner Wartezeit — und nach manchen Fehlern gar nicht mehr
+// (readyState CLOSED).
+export function reconnectEvents() {
+  if (!source || source.readyState === EventSource.OPEN) return;
+  disconnectEvents();
+  connectEvents();
+}
+
 // Schließt die Verbindung (z. B. beim Abbau der App)
 export function disconnectEvents() {
   if (source) source.close();
