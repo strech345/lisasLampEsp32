@@ -1163,22 +1163,19 @@ static std::string planText(SpeechEvent ev, SpeechTime t) {
 }
 
 static void speech_plan_events() {
-    // 7:00 Montag: ohne Minute, Wochentag 1
-    CHECK(planText(SPEECH_EVENT_ALARM_START, {true, 7, 0, 1}) == "uhrzeit:0 uhrzeit:8 uhrzeit:84");
-    // 8:30 Sonntag
-    CHECK(planText(SPEECH_EVENT_ALARM_START, {true, 8, 30, 7}) == "uhrzeit:0 uhrzeit:9 uhrzeit:54 uhrzeit:90");
+    // 7:00: volle Stunde ohne Minute
+    CHECK(planText(SPEECH_EVENT_TIME, {true, 7, 0, 1}) == "uhrzeit:0 uhrzeit:8");
     CHECK(planText(SPEECH_EVENT_ALARM_GETUP, {true, 0, 5, 3}) == "aufstehen:0 uhrzeit:0 uhrzeit:1 uhrzeit:29");
     CHECK(planText(SPEECH_EVENT_ALARM_GETUP2, {true, 0, 5, 3}) == "aufstehen2:0 uhrzeit:0 uhrzeit:1 uhrzeit:29");
     CHECK(planText(SPEECH_EVENT_ALARM_GETUP3, {false, 0, 0, 0}) == "aufstehen3:0");
     CHECK(planText(SPEECH_EVENT_TIME, {true, 23, 59, 3}) == "uhrzeit:0 uhrzeit:24 uhrzeit:83");
     CHECK(planText(SPEECH_EVENT_GOOD_NIGHT, {true, 22, 0, 2}) == "nacht:0");
-    // Uhrzeit unbekannt: beim Wecker-Beginn nichts
-    CHECK(planText(SPEECH_EVENT_ALARM_START, {false, 0, 0, 0}) == "");
+    // Uhrzeit unbekannt: nichts
     CHECK(planText(SPEECH_EVENT_TIME, {false, 0, 0, 0}) == "");
     CHECK_EQ(speechWeekdayFromTm(0), 7); // Sonntag
     CHECK_EQ(speechWeekdayFromTm(1), 1);
     SpeechPart p[2];
-    CHECK_EQ(speechPlanFor(SPEECH_EVENT_ALARM_START, {true, 8, 30, 7}, p, 2), 2); // Platz begrenzt
+    CHECK_EQ(speechPlanFor(SPEECH_EVENT_TIME, {true, 8, 30, 7}, p, 2), 2); // Platz begrenzt
 }
 
 // Aufsteh-Stufen: Stufe n ab pct[n−1] % der Weckdauer (Standard 25 / 50 / 75)

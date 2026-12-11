@@ -25,8 +25,8 @@ Zustand davor, `getBaseLampState()` — Überlagerungen unterbrechen den Klang n
 
 | Grundzustand | Klang |
 |---|---|
-| Wecker | `alarmSound`: 2 s ein, Lautstärke nach `alarmCurve` über die Weckdauer; gestoppt → 1,5 s aus; zu Beginn Ansage Uhrzeit + Wochentag, bei 25 %, 50 %, 75 % der Weckdauer `aufstehen`, `aufstehen2`, `aufstehen3` (je + Uhrzeit), alle 15 min die Uhrzeit; Ansagen folgen der Kurve, um `voiceBoost` verschoben |
-| Gute Nacht | `goodNightSound`: 2 s ein, Lautstärke nach `goodNightCurve` über die Gute-Nacht-Dauer (Ende 0 = bis zur Stille); zu Beginn Ansage `nacht` (folgt der Kurve, um `voiceBoost` angehoben) |
+| Wecker | `alarmSound`: 2 s ein, Lautstärke nach `alarmCurve` über die Weckdauer; gestoppt → 1,5 s aus; keine Ansage zu Beginn, bei 25 %, 50 %, 75 % der Weckdauer `aufstehen`, `aufstehen2`, `aufstehen3` (je + Uhrzeit), alle 15 min die Uhrzeit; Ansagen folgen der Kurve, um `voiceBoost` verschoben |
+| Gute Nacht | `goodNightSound`: 2 s ein, Lautstärke nach `goodNightCurve` über die Gute-Nacht-Dauer (Ende 0 = bis zur Stille); zu Beginn Ansage `nacht` als Rückmeldung mit der Lautstärke der Szenen (`volume`, um `voiceBoost` verschoben), unabhängig von Kurve und Einblenden |
 | Normalbetrieb, Systemwarnung, Systemfehler (Helligkeit > 0) | Klang der aktiven Szene mit `volume`, 2 s ein; Licht aus → 1,5 s aus |
 | Feier-Modus, Sleep | keiner |
 

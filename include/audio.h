@@ -11,8 +11,9 @@
 void initAudio(const SystemSettings* settings);
 // Soll-Lautstärke (Q15, schon mit der Grenze des Lautsprechers) für den Klang und für Ansagen. audio_control.cpp
 // setzt sie in jedem loop()-Durchlauf (Szene: volume, Wecker/Gute Nacht: Kurve; Ansagen mit voiceBoost); der
-// Audio-Task gleitet bei einer Änderung über 300 ms hin.
-void audioSetLevel(int32_t soundQ15, int32_t voiceQ15);
+// Audio-Task gleitet bei einer Änderung über 300 ms hin. voiceFixed = true: Ansage ohne das Einblenden/Ausblenden
+// des Klangs (Rückmelde-Ansage wie der Gute-Nacht-Gruß, sonst wäre sie beim Einblenden anfangs fast stumm).
+void audioSetLevel(int32_t soundQ15, int32_t voiceQ15, bool voiceFixed = false);
 // Klang starten (audio_sounds.h) mit der Soll-Lautstärke (audioSetLevel); blendet über fadeInMs von fromQ15
 // (Anteil der Lautstärke, 0 = Stille) bis voll ein (mindestens 10 ms). Tut nichts, wenn RDS an ist.
 // Liefert false, wenn der Klang nicht gestartet wurde (RDS an, unbekannter Klang, Queue voll).
@@ -25,7 +26,7 @@ struct AudioClipRange {
     uint16_t volumeQ12; // Lautstärkefaktor des Eintrags (4096 = 1,0; gleicht leise Aufnahmen an)
 };
 // Spielt Ansage-Bausteine nacheinander (80 ms Pause) mit der Ansage-Lautstärke (audioSetLevel) · Einblenden des
-// Klangs (ohne Klang: nur die Ansage-Lautstärke). Läuft ein Klang, spielt er weiter, um 12 dB abgesenkt, und
+// Klangs (ohne Klang oder mit voiceFixed: nur die Ansage-Lautstärke). Läuft ein Klang, spielt er weiter, um 12 dB abgesenkt, und
 // kommt nach der Ansage über 300 ms zurück. false bei RDS an, ohne Partition oder
 // wenn schon eine Ansage läuft.
 bool audioPlayClips(const AudioClipRange* ranges, uint8_t count);

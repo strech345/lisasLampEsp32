@@ -15,6 +15,10 @@
   Einstellungen, Update-Auswahl, beide Firmware-Plätze, Ansagen, Oberfläche und Absturzbericht. Fast volle Bereiche
   werden orange bzw. rot.
 
+- **Ansagen zu Beginn:** Der Wecker beginnt ohne Ansage (Uhrzeit und Wochentag entfallen; „Aufstehen“ und die
+  Uhrzeit alle 15 min bleiben). Der Gute-Nacht-Gruß ist Rückmeldung auf das Starten und kommt jetzt mit der
+  Lautstärke der Szenen — vorher folgte er dem Einblenden des Klangs und war in den ersten Sekunden fast stumm.
+
 - **Vorschau im Diagramm:** Solange man in „Zeitlicher Verlauf“ einen Punkt hält, zeigt die Lampe diese Helligkeit
   bzw. spielt den Klang in dieser Lautstärke; beim Loslassen ist alles wieder wie vorher.
 

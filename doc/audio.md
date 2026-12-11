@@ -179,23 +179,22 @@ Stunde ohne Minute). 404 ohne diese Variante, 409 ohne gültiges Paket oder bei 
 **Abspielen** (`speechSay` / `audioPlayClips`): je Kennung wird **eine Variante zufällig** gewählt (`esp_random`,
 nichts gespeichert); alle Uhrzeit-Teile einer Ansage kommen aus derselben Stimme. Fehlt eine Kennung im Paket, wird
 der Baustein übersprungen (Log), der Rest läuft. Der Clip-Task dekodiert in einen Stream-Puffer; der Audio-Task mischt
-die Ansage mit der Ansage-Lautstärke (Lautstärke der Lage + `voiceBoost`) · Einblenden des Klangs (ohne Klang nur
-die Ansage-Lautstärke)
+die Ansage mit der Ansage-Lautstärke (Lautstärke der Lage + `voiceBoost`) · Einblenden des Klangs (ohne Klang oder beim
+Gute-Nacht-Gruß, `audioSetLevel(…, voiceFixed)`, nur die Ansage-Lautstärke)
 · Faktor des Eintrags in seine Blöcke. Ein **laufender Klang spielt weiter,
 um 12 dB abgesenkt** (über 300 ms), und kommt danach zurück. Ohne Klang spielt der Audio-Task Stille als Hintergrund
 und hört mit der Ansage auf. `audioStop(ms, false)` (Szenen-Steuerung) lässt eine Ansage zu Ende sprechen,
 `audioStop(ms)` (Befehlszeile, Probeton, OTA, Hochladen) bricht sie ab.
 
 **Ereignisse** (`speech_plan.cpp`, ausgelöst in `audio_control.cpp`, auch ohne gewählten Klang; nur mit
-eingeschaltetem Lautsprecher und gültigem Paket):
+eingeschaltetem Lautsprecher und gültigem Paket). Der Wecker beginnt ohne Ansage:
 
 | Ereignis | Bausteine |
 |---|---|
-| Wecker beginnt (auch beim Wecken aus dem Deep Sleep) | „Es ist“, Stunde, Minute (volle Stunde ohne), Wochentag (ohne bekannte Uhrzeit: nichts) |
 | Aufsteh-Stufe 1 bei `getupPct[0]` % der Weckdauer (Standard 25) | `aufstehen`, „Es ist“, Stunde, Minute (Uhrzeit nur mit `getupSayTime`, Standard an) |
 | Aufsteh-Stufe 2 bei `getupPct[1]` % (Standard 50) | `aufstehen2`, „Es ist“, Stunde, Minute |
 | Aufsteh-Stufe 3 bei `getupPct[2]` % (Standard 75) | `aufstehen3`, „Es ist“, Stunde, Minute |
-| Gute Nacht beginnt | `nacht` |
+| Gute Nacht beginnt | `nacht` — Rückmeldung auf das Starten: mit der Lautstärke der Szenen (`volume` + `voiceBoost`), unabhängig von `goodNightCurve` und vom Einblenden des Klangs |
 
 Die Stufen berechnet `speechGetupLevel()` (`speech_plan.cpp`, Host-Test `speech_getup_levels`). Je Stufe wird wie
 sonst eine Variante zufällig gewählt; hat eine Stufe 2/3 keine Clips im Paket, spricht die nächstniedrigere

@@ -180,10 +180,12 @@ static void stopI2s() {
 // Audio-Task; 32-Bit-Zugriffe sind auf dem ESP32-C3 unteilbar
 static volatile int32_t s_soundLevel = 0;
 static volatile int32_t s_voiceLevel = 0;
+static volatile bool s_voiceFixed = false; // Ansage ohne die Blende des Klangs (Rückmeldung, audioSetLevel)
 
-void audioSetLevel(int32_t soundQ15, int32_t voiceQ15) {
+void audioSetLevel(int32_t soundQ15, int32_t voiceQ15, bool voiceFixed) {
     s_soundLevel = soundQ15;
     s_voiceLevel = voiceQ15;
+    s_voiceFixed = voiceFixed;
 }
 
 // Millisekunden → Proben (mindestens AUDIO_MIN_FADE_MS)
@@ -260,7 +262,7 @@ static bool takeClipBlock() {
 // Ansagen dazu. sound = SOUND_OFF: nur Ansage (Stille als Hintergrund), endet mit ihr.
 // Verstärkung = Lautstärke (Verlauf `level`, gleitet bei Änderung über 300 ms) · Blende (`env`, Ein-/Ausblenden) ·
 // Absenkung während einer Ansage (`duck`). Die Ansage bekommt Ansage-Lautstärke (`voice`, gleitet ebenso) · Blende
-// (ohne Klang nur die Ansage-Lautstärke).
+// (ohne Klang oder bei einer Rückmelde-Ansage, s_voiceFixed: nur die Ansage-Lautstärke).
 static void playLoop(uint8_t sound, uint32_t fadeInMs, int32_t fromQ15) {
     uint32_t seenUnderruns = s_underruns; // Unterläufe einzeln loggen (mit Zeitpunkt, zum Eingrenzen der Ursache)
     SynthState st;
@@ -347,7 +349,7 @@ static void playLoop(uint8_t sound, uint32_t fadeInMs, int32_t fromQ15) {
         }
         const bool clip = takeClipBlock();
         const int64_t beforeWrite = esp_timer_get_time();
-        const int32_t clipGain = s_sound == SOUND_OFF ? vv : (vv * envNow) >> 15;
+        const int32_t clipGain = (s_sound == SOUND_OFF || s_voiceFixed) ? vv : (vv * envNow) >> 15;
         writeBlock(gStart, gEnd, clip ? s_clipBlock : nullptr, clipGain);
         // Normal liegen ≈ 10 ms zwischen zwei Schreibvorgängen (der Write blockiert, bis Platz ist). Viel mehr
         // heißt: Der Task kam nicht dran (andere Tasks mit höherer Priorität, Flash-Zugriff) — ab 80 ms läuft der

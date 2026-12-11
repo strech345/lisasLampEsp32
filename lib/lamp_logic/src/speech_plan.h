@@ -16,7 +16,6 @@ struct SpeechPart {
 
 // Ereignisse mit Ansage
 enum SpeechEvent : uint8_t {
-    SPEECH_EVENT_ALARM_START,  // Wecker beginnt: Uhrzeit, Wochentag
     SPEECH_EVENT_ALARM_GETUP,  // Aufstehen Stufe 1 (25 % der Weckdauer): aufstehen, Uhrzeit
     SPEECH_EVENT_GOOD_NIGHT,   // Gute Nacht beginnt
     SPEECH_EVENT_TIME,         // nur die Uhrzeit (Anhören in der Oberfläche, Befehlszeile)

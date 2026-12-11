@@ -47,11 +47,6 @@ static void addTime(const SpeechTime& t, SpeechPart* out, uint8_t max, uint8_t& 
 uint8_t speechPlanFor(SpeechEvent ev, const SpeechTime& t, SpeechPart* out, uint8_t max) {
     uint8_t n = 0;
     switch(ev) {
-    case SPEECH_EVENT_ALARM_START:
-        addTime(t, out, max, n);
-        if(t.known && t.weekday >= 1 && t.weekday <= 7)
-            add(out, max, n, "uhrzeit", SPEECH_PART_WEEKDAY(t.weekday));
-        break;
     case SPEECH_EVENT_ALARM_GETUP:
     case SPEECH_EVENT_ALARM_GETUP2:
     case SPEECH_EVENT_ALARM_GETUP3:
