@@ -15,6 +15,12 @@
   Einstellungen, Update-Auswahl, beide Firmware-Plätze, Ansagen, Oberfläche und Absturzbericht. Fast volle Bereiche
   werden orange bzw. rot.
 
+- **Wecker und Schlafen wie eine Szene:** In Einstellungen → Wecker bzw. Schlafen stellt man jetzt Lichtfarbe
+  (auch eigene Farbe), Animation und Klang in einer Zeile wie bei den Szenen ein — unabhängig von der aktiven Szene
+  (Standard: Wecker Warmweiß, Schlafen Kerzenlicht, beide statisch, ohne Klang). Neues Häkchen **Aufstehen ansagen**
+  (Standard an); aus → keine Aufsteh-Ansagen, ihre Marker verschwinden aus dem Diagramm und „Uhrzeit nach
+  Aufstehen-Ansage“ ist gesperrt. Die Einstellungen werden beim Update einmal zurückgesetzt.
+
 - **Ansagen zu Beginn:** Der Wecker beginnt ohne Ansage (Uhrzeit und Wochentag entfallen; „Aufstehen“ und die
   Uhrzeit alle 15 min bleiben). Der Gute-Nacht-Gruß ist Rückmeldung auf das Starten und kommt jetzt mit der
   Lautstärke der Szenen — vorher folgte er dem Einblenden des Klangs und war in den ersten Sekunden fast stumm.

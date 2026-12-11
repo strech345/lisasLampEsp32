@@ -10,21 +10,16 @@
 #define STR_SYNC_MIN STR(MIN_SYNC_INTERVAL_MIN)
 #include "system_info.h"
 
+static void sceneToJson(JsonObject s, const LightSet& set);                // weiter unten
+static bool readScene(JsonVariantConst v, LightSet& set, String* error);   // weiter unten
+
 String createConfigJson(const LightConfig& light, const AlarmConfig& alarms) {
     JsonDocument doc;
 
     // Szenen und aktives Set
     JsonArray setsArray = doc["sets"].to<JsonArray>();
-    for(int i = 0; i < light.setCount && i < MAX_LIGHT_SETS; ++i) {
-        JsonObject s = setsArray.add<JsonObject>();
-        s["colorMode"] = light.sets[i].colorMode;
-        s["animationMode"] = light.sets[i].animationMode;
-        s["sound"] = light.sets[i].sound;
-        JsonObject c = s["color"].to<JsonObject>();
-        c["r"] = light.sets[i].color.r;
-        c["g"] = light.sets[i].color.g;
-        c["b"] = light.sets[i].color.b;
-    }
+    for(int i = 0; i < light.setCount && i < MAX_LIGHT_SETS; ++i)
+        sceneToJson(setsArray.add<JsonObject>(), light.sets[i]);
     doc["activeSet"] = light.activeSet;
     doc["brightnessMode"] = light.brightnessMode;
 
@@ -66,6 +61,42 @@ static bool failf(String* error, const char* fmt, long value) {
 }
 
 static bool readIntRange(JsonVariantConst v, long current, long minV, long maxV, long& out); // weiter unten
+
+// Szene als {"colorMode", "animationMode", "sound", "color": {"r", "g", "b"}} (Szenen, Wecker, Gute Nacht)
+static void sceneToJson(JsonObject s, const LightSet& set) {
+    s["colorMode"] = set.colorMode;
+    s["animationMode"] = set.animationMode;
+    s["sound"] = set.sound;
+    JsonObject c = s["color"].to<JsonObject>();
+    c["r"] = set.color.r;
+    c["g"] = set.color.g;
+    c["b"] = set.color.b;
+}
+
+// Liest eine Szene; fehlende Felder behalten den Wert aus set. false (mit Meldung), wenn ein Wert außerhalb liegt:
+// colorMode 0–4, animationMode 0–2, sound 0–SOUND_COUNT−1, Farbe je 0–255
+static bool readScene(JsonVariantConst v, LightSet& set, String* error) {
+    if(v.isNull())
+        return true;
+    if(!v.is<JsonObjectConst>())
+        return fail(error, "Szene muss ein Objekt sein.");
+    long x;
+    if(!readIntRange(v["colorMode"], set.colorMode, 0, 4, x)) return fail(error, "Lichtfarbe (colorMode) muss 0–4 sein.");
+    set.colorMode = x;
+    if(!readIntRange(v["animationMode"], set.animationMode, 0, 2, x)) return fail(error, "Animation muss 0–2 sein.");
+    set.animationMode = x;
+    if(!readIntRange(v["sound"], set.sound, 0, SOUND_COUNT - 1, x))
+        return failf(error, "Klang (sound) muss 0–%ld sein.", (long)(SOUND_COUNT - 1));
+    set.sound = x;
+    JsonVariantConst c = v["color"];
+    if(!readIntRange(c["r"], set.color.r, 0, 255, x)) return fail(error, "Rotwert muss 0–255 sein.");
+    set.color.r = x;
+    if(!readIntRange(c["g"], set.color.g, 0, 255, x)) return fail(error, "Grünwert muss 0–255 sein.");
+    set.color.g = x;
+    if(!readIntRange(c["b"], set.color.b, 0, 255, x)) return fail(error, "Blauwert muss 0–255 sein.");
+    set.color.b = x;
+    return true;
+}
 
 // Lautstärke-Kurve als {"start", "mid", "end", "midPos"}
 static void curveToJson(JsonObject o, const LevelCurve& c) {
@@ -178,20 +209,9 @@ bool parseConfigJson(const String& jsonString, LightConfig& light, AlarmConfig& 
         memset(sets, 0, sizeof(sets));
         int i = 0;
         for(JsonObjectConst s : setsArray) {
-            if(!readIntRange(s["colorMode"], 1, 0, 4, v)) return fail(error, "Lichtfarbe (colorMode) muss 0–4 sein.");
-            sets[i].colorMode = v;
-            if(!readIntRange(s["animationMode"], 0, 0, 2, v)) return fail(error, "Animation muss 0–2 sein.");
-            sets[i].animationMode = v;
-            if(!readIntRange(s["sound"], SOUND_OFF, 0, SOUND_COUNT - 1, v))
-                return failf(error, "Klang (sound) muss 0–%ld sein.", (long)(SOUND_COUNT - 1));
-            sets[i].sound = v;
-            JsonObjectConst c = s["color"].as<JsonObjectConst>();
-            if(!readIntRange(c["r"], 255, 0, 255, v)) return fail(error, "Rotwert muss 0–255 sein.");
-            sets[i].color.r = v;
-            if(!readIntRange(c["g"], 255, 0, 255, v)) return fail(error, "Grünwert muss 0–255 sein.");
-            sets[i].color.g = v;
-            if(!readIntRange(c["b"], 255, 0, 255, v)) return fail(error, "Blauwert muss 0–255 sein.");
-            sets[i].color.b = v;
+            sets[i] = LightSet{1, 0, SOUND_OFF, {255, 255, 255}}; // fehlende Felder: Neutralweiß, statisch, kein Klang
+            if(!readScene(s, sets[i], error))
+                return false;
             i++;
         }
         memcpy(tmpL.sets, sets, sizeof(tmpL.sets));
@@ -321,11 +341,12 @@ String createSystemConfigJson(const SystemSettings& systemSettings) {
     curveToJson(doc["alarmLightCurve"].to<JsonObject>(), systemSettings.alarmLightCurve);
     curveToJson(doc["goodNightLightCurve"].to<JsonObject>(), systemSettings.goodNightLightCurve);
     doc["animationSpeed"]    = systemSettings.animationSpeed;
-    // Wecker und Schlafen: Dauer (min), Klang
+    // Wecker und Schlafen: Dauer (min), eigene Szene (Farbe, Animation, Klang), Aufsteh-Ansagen
     doc["alarmDuration"]     = systemSettings.alarmDuration;
     doc["goodNightDuration"] = systemSettings.goodNightDuration;
-    doc["alarmSound"]        = systemSettings.alarmSound;
-    doc["goodNightSound"]    = systemSettings.goodNightSound;
+    sceneToJson(doc["alarmScene"].to<JsonObject>(), systemSettings.alarmScene);
+    sceneToJson(doc["goodNightScene"].to<JsonObject>(), systemSettings.goodNightScene);
+    doc["getupEnabled"]      = systemSettings.getupEnabled; // Aufsteh-Ansagen sprechen
     doc["getupSayTime"]      = systemSettings.getupSayTime; // nach Aufstehen die Uhrzeit
     JsonArray getup = doc["getupPct"].to<JsonArray>(); // Aufsteh-Ansagen in % der Weckdauer
     for(uint8_t g : systemSettings.getupPct)
@@ -406,9 +427,9 @@ static bool normalizeNtpServers(const char* in, char* out, size_t outSize) {
 // Töne: speaker4Ohm (bool), speakerPower und volume je Stufe 0–7, voiceBoost 0–8, Kurven alarmCurve, goodNightCurve
 // (Lautstärke), alarmLightCurve, goodNightLightCurve (Helligkeit) je {start, mid, end, midPos} 0–7; speakerOn wird
 // hier nicht angenommen.
-// LEDs: animationSpeed 10–65535 ms. Wecker und Schlafen: alarmDuration und goodNightDuration 1–MAX_DURATION_MIN min, alarmSound und goodNightSound
-// 0–SOUND_COUNT−1, getupPct [3 × 0–100 aufsteigend],
-// getupSayTime (bool).
+// LEDs: animationSpeed 10–65535 ms. Wecker und Schlafen: alarmDuration und goodNightDuration 1–MAX_DURATION_MIN min,
+// alarmScene und goodNightScene wie eine Szene (readScene, fehlende Felder bleiben), getupPct [3 × 0–100
+// aufsteigend], getupEnabled und getupSayTime (bool).
 bool parseSystemConfigJson(const String& jsonString, SystemSettings& systemSettings, String* error) {
     JsonDocument doc;
 
@@ -506,6 +527,7 @@ bool parseSystemConfigJson(const String& jsonString, SystemSettings& systemSetti
     if(!readIntRange(doc["alarmDuration"], tmp.alarmDuration, 1, MAX_DURATION_MIN, v))
         return failf(error, "Weckdauer muss 1–%ld Minuten sein.", MAX_DURATION_MIN);
     tmp.alarmDuration = v;
+    tmp.getupEnabled = doc["getupEnabled"] | tmp.getupEnabled;
     tmp.getupSayTime = doc["getupSayTime"] | tmp.getupSayTime;
     // Aufsteh-Ansagen: genau 3 Werte 0–100, aufsteigend
     if(!doc["getupPct"].isNull()) {
@@ -519,12 +541,10 @@ bool parseSystemConfigJson(const String& jsonString, SystemSettings& systemSetti
             prev = tmp.getupPct[i] = g[i].as<int>();
         }
     }
-    if(!readIntRange(doc["alarmSound"], tmp.alarmSound, 0, SOUND_COUNT - 1, v))
-        return failf(error, "Wecker-Klang muss 0–%ld sein.", (long)(SOUND_COUNT - 1));
-    tmp.alarmSound = v;
-    if(!readIntRange(doc["goodNightSound"], tmp.goodNightSound, 0, SOUND_COUNT - 1, v))
-        return failf(error, "Gute-Nacht-Klang muss 0–%ld sein.", (long)(SOUND_COUNT - 1));
-    tmp.goodNightSound = v;
+    if(!readScene(doc["alarmScene"], tmp.alarmScene, error))
+        return false;
+    if(!readScene(doc["goodNightScene"], tmp.goodNightScene, error))
+        return false;
 
     // NTP-Server: fehlt das Feld, bleibt er
     if(doc["ntpServer"].is<const char*>()) {

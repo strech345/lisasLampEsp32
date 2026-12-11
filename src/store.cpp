@@ -244,10 +244,12 @@ SystemSettings getDefaultSystemSettings() {
         const uint8_t getup[3] = DEFAULT_GETUP_PCT;
         memcpy(defaultSettings.getupPct, getup, sizeof(getup));
     }
+    defaultSettings.getupEnabled = true;
     defaultSettings.getupSayTime = true;
     defaultSettings.goodNightDuration = DEFAULT_DURATION_MIN;
-    defaultSettings.alarmSound = SOUND_OFF; // Klang für Wecker und Gute Nacht wählt man selbst
-    defaultSettings.goodNightSound = SOUND_OFF;
+    // eigene Szenen von Wecker und Gute Nacht: Warmweiß bzw. Kerzenlicht, statisch; den Klang wählt man selbst
+    defaultSettings.alarmScene = LightSet{2, 0, SOUND_OFF, {255, 255, 255}};
+    defaultSettings.goodNightScene = LightSet{4, 0, SOUND_OFF, {255, 255, 255}};
     return defaultSettings;
 }
 

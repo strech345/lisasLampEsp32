@@ -9,8 +9,13 @@
 void initLampState(LampState* pLampState, const SystemSettings* pSettings, LightConfig* pLight,
                    WiFiTestTracker* pWifiTracker);
 
-// Wendet den konfigurierten Farbmodus auf die LEDs an
+// Setzt Farbe und Animation einer Szene auf die LEDs (Szenen, Wecker, Gute Nacht)
+void applyLightSet(const LightSet& set);
+// Wendet Farbe und Animation der aktiven Szene auf die LEDs an
 void checkAndApplyColorMode(const LightConfig& config);
+// Zeigt die Szene des aktuellen Zustands neu an (Wecker/Gute Nacht: eigene Szene, Normalbetrieb: aktive Szene;
+// sonst nichts) — nach Änderungen aus der Weboberfläche
+void applyLampLight();
 
 // Zustandsmaschine: bestimmt anhand aller aktiven Modi welcher LED-Effekt gilt
 void checkLampState();

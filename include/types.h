@@ -153,9 +153,11 @@ struct SystemSettings {
     uint16_t alarmDuration;     // Dauer Weckalarm in Minuten (1–MAX_DURATION_MIN)
     uint16_t goodNightDuration; // Dauer Gute-Nacht-Modus in Minuten (1–MAX_DURATION_MIN)
     uint8_t getupPct[3];        // Aufsteh-Ansagen Stufe 1–3 bei so viel % der Weckdauer (0–100, aufsteigend)
+    bool getupEnabled;          // Aufsteh-Ansagen sprechen (Standard an); aus → auch keine Uhrzeit danach
     bool getupSayTime;          // nach jeder Aufsteh-Ansage die Uhrzeit sagen (Standard an)
-    uint8_t alarmSound     : 4; // Klang Wecker (audio_sounds.h, SOUND_OFF = keiner), Lautstärke nach alarmCurve
-    uint8_t goodNightSound : 4; // Klang Gute Nacht, Lautstärke nach goodNightCurve
+    LightSet alarmScene;     // Wecker: Lichtfarbe, Animation und Klang wie eine Szene (Lautstärke nach alarmCurve,
+                             // Helligkeit nach alarmLightCurve)
+    LightSet goodNightScene; // Gute Nacht: ebenso (goodNightCurve, goodNightLightCurve)
 };
 
 // Messwerte der WLAN-Optimierung je Kombination aus Sendeleistung (TX_LEVELS) und Bandbreite (HT20, HT40),

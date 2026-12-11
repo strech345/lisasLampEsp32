@@ -9,7 +9,7 @@
 // auch ohne Klang — so folgen auch Ansagen im Wecker und bei Gute Nacht der Kurve.
 // Wird der Ton unterbrochen (Probeton, `audio stop`, OTA), startet die Steuerung ihn neu. Während des Probetons
 // wartet sie.
-// Ansagen (unabhängig vom Klang, auch wenn keiner gewählt ist): Wecker beginnt → keine Ansage; bei getupPct
+// Ansagen (unabhängig vom Klang, auch wenn keiner gewählt ist): Wecker beginnt → keine Ansage; mit getupEnabled bei getupPct
 // (Standard 25 / 50 / 75 % der Weckdauer) „Aufstehen“ Stufe 1, 2, 3, mit getupSayTime danach die Uhrzeit
 // (speechGetupLevel); Wecker läuft weiter → alle 15 min
 // die Uhrzeit (entfällt, wenn gerade „Aufstehen“ dran ist); Gute Nacht beginnt → Gute-Nacht-Gruß. Bausteine:
@@ -70,11 +70,11 @@ static AudioCtx wantedContext(const LightConfig& c, const SystemSettings& s, uin
         return CTX_NONE;
     const LampState base = getBaseLampState(); // Hinweise und Hotspot-Animation unterbrechen nicht
     if(base == LAMP_STATE_ALARM) {
-        sound = s.alarmSound;
+        sound = s.alarmScene.sound;
         return sound != SOUND_OFF ? CTX_ALARM : CTX_NONE;
     }
     if(base == LAMP_STATE_GOOD_NIGHT) {
-        sound = s.goodNightSound;
+        sound = s.goodNightScene.sound;
         return sound != SOUND_OFF ? CTX_GOOD_NIGHT : CTX_NONE;
     }
     if((base == LAMP_STATE_DEFAULT || base == LAMP_STATE_SYS_WARNING || base == LAMP_STATE_SYS_ERROR)
@@ -133,7 +133,7 @@ static void announceEvents(const LightConfig& c, const SystemSettings& s) {
         }
         s_lastBase = base;
     }
-    if(base == LAMP_STATE_ALARM) {
+    if(base == LAMP_STATE_ALARM && s.getupEnabled) { // Aufsteh-Ansagen abschaltbar (Einstellungen → Wecker)
         const uint8_t level = speechGetupLevel(alarmElapsedMs(), (uint32_t)alarmDurationMin(s.alarmDuration) * 60000u, s.getupPct);
         if(level > s_getupSaid) { // neue Stufe erreicht (übersprungene Stufen entfallen)
             s_getupSaid = level;

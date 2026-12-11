@@ -180,7 +180,7 @@ static void applyConfigJson(const char* body) {
     light.brightnessMode = s_light->brightnessMode;
     if(memcmp(&light, s_light, sizeof(LightConfig)) != 0) {
         *s_light = light;
-        checkAndApplyColorMode(*s_light);
+        applyLampLight(); // nur im Normalbetrieb die aktive Szene (Wecker/Gute Nacht behalten ihre eigene)
         saveLightConfig(*s_light, true);
     }
     if(memcmp(&alarms, s_alarms, sizeof(AlarmConfig)) != 0) {
@@ -266,9 +266,14 @@ static void applySystemJson(const char* body) {
     cur.alarmDuration = neu.alarmDuration;
     cur.goodNightDuration = neu.goodNightDuration;
     memcpy(cur.getupPct, neu.getupPct, sizeof(cur.getupPct));
+    cur.getupEnabled = neu.getupEnabled;
     cur.getupSayTime = neu.getupSayTime;
-    cur.alarmSound = neu.alarmSound;
-    cur.goodNightSound = neu.goodNightSound;
+    const bool sceneChanged = memcmp(&cur.alarmScene, &neu.alarmScene, sizeof(LightSet)) != 0
+                              || memcmp(&cur.goodNightScene, &neu.goodNightScene, sizeof(LightSet)) != 0;
+    cur.alarmScene = neu.alarmScene;
+    cur.goodNightScene = neu.goodNightScene;
+    if(sceneChanged)
+        applyLampLight(); // läuft Wecker oder Gute Nacht: neue Farbe/Animation sofort zeigen
     s_settingsDirty = true; // gespeichert wird einmal am Ende von processWebCommands()
     // Kein grünes Aufblitzen: die Oberfläche speichert bei jeder Feldänderung
     if(apChanged || staChanged) {

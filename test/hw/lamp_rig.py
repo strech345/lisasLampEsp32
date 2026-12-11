@@ -31,7 +31,7 @@ TESTNET_NTP = "192.168.4.1"  # Adresse des Adapters im Testnetz = NTP-Server (ri
 CONFIG_FIELDS = ["sets", "activeSet", "alarms"]
 SYSTEM_FIELDS = ["lampName", "celebrations", "apTimeoutMin", "syncIntervalMin", "syncRetryMin", "ntpServer",
                  "rdsIntervalMin", "staRetries", "animationSpeed", "goodNightDuration", "alarmDuration",
-                 "alarmSound", "goodNightSound"]
+                 "alarmScene", "goodNightScene", "getupEnabled"]
 
 
 def lamp_console(rig: Rig, line: str, timeout: float = 8.0) -> str:

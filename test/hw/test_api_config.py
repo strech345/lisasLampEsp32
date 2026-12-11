@@ -124,6 +124,20 @@ class ApiConfigTest(HotspotTest):
         self.post_ok("/set_system_config", change)
         self.wait_json("/get_system_config", lambda c: all(c[k] == v for k, v in change.items()), what=str(change))
 
+    def test_szene_wecker_und_schlafen(self):
+        """Wecker und Schlafen haben je eine eigene Szene (Teil-Update behält den Rest), Aufsteh-Ansagen
+        abschaltbar; ungültige Lichtfarbe wird abgelehnt."""
+        before = self.get_json("/get_system_config")
+        self.post_ok("/set_system_config", {"alarmScene": custom_set(10, 20, 30, animation=1),
+                                            "goodNightScene": {"colorMode": 4, "animationMode": 2},
+                                            "getupEnabled": False})
+        c = self.wait_json("/get_system_config", lambda c: c["alarmScene"]["colorMode"] == 3, what="Szenen")
+        self.assertEqual(c["alarmScene"], custom_set(10, 20, 30, animation=1))
+        self.assertEqual((c["goodNightScene"]["colorMode"], c["goodNightScene"]["animationMode"]), (4, 2))
+        self.assertEqual(c["goodNightScene"]["sound"], before["goodNightScene"]["sound"])  # fehlt → bleibt
+        self.assertFalse(c["getupEnabled"])
+        self.post_rejected("/set_system_config", {"alarmScene": {"colorMode": 9}}, "colorMode")
+
     # -- Wecker ------------------------------------------------------------------
 
     def test_wecker_speichern(self):

@@ -81,15 +81,16 @@ Szenen-Steuerung und setzt danach ihren Klang fort.
 ## Klang je Modus (Szene, Wecker, Gute Nacht)
 
 Jede Szene hat ein 4-Bit-Feld `sound` (im selben Byte wie `animationMode`, die Szene bleibt 5 Byte), dazu
-`SystemSettings` die Felder `alarmSound` und `goodNightSound` (zusammen ein Byte; Einstellungen → Wecker / Schlafen). `audio_control.cpp` bestimmt in jedem
+`SystemSettings` je eine eigene Szene `alarmScene` und `goodNightScene` (`LightSet`: Farbe, Animation, Klang;
+Einstellungen → Wecker / Schlafen). `audio_control.cpp` bestimmt in jedem
 `loop()`-Durchlauf (nach `updateLed()`) Kontext und Klang — Vorrang **Wecker > Gute Nacht > Szene**, jeweils nach dem
 Grundzustand (während eines Hinweises oder der Hotspot-Animation zählt der Zustand davor) — und schickt nur bei einer
 Änderung Befehle:
 
 | Lage | Befehl |
 |---|---|
-| Wecker beginnt | `audioPlay(alarmSound, 2000)` — die Lautstärke selbst kommt aus `alarmCurve` (siehe unten) |
-| Gute Nacht beginnt | `audioPlay(goodNightSound, 2000)` — Lautstärke aus `goodNightCurve` |
+| Wecker beginnt | `audioPlay(alarmScene.sound, 2000)` — die Lautstärke selbst kommt aus `alarmCurve` (siehe unten) |
+| Gute Nacht beginnt | `audioPlay(goodNightScene.sound, 2000)` — Lautstärke aus `goodNightCurve` |
 | Szene | `audioPlay(Klang, 2000)` — Lautstärke `volume` |
 | kein Klang mehr (Licht aus, Wecker gestoppt, Sleep, Party, Lautsprecher aus) | `audioStop(1500)` — ein kürzeres Stopp übernimmt auch ein laufendes langes Ausblenden |
 | anderer Klang / anderer Kontext | `audioStop(500)`, sobald der Task frei ist der neue |
@@ -191,7 +192,7 @@ eingeschaltetem Lautsprecher und gültigem Paket). Der Wecker beginnt ohne Ansag
 
 | Ereignis | Bausteine |
 |---|---|
-| Aufsteh-Stufe 1 bei `getupPct[0]` % der Weckdauer (Standard 25) | `aufstehen`, „Es ist“, Stunde, Minute (Uhrzeit nur mit `getupSayTime`, Standard an) |
+| Aufsteh-Stufe 1 bei `getupPct[0]` % der Weckdauer (Standard 25; alle Stufen nur mit `getupEnabled`, Standard an) | `aufstehen`, „Es ist“, Stunde, Minute (Uhrzeit nur mit `getupSayTime`, Standard an) |
 | Aufsteh-Stufe 2 bei `getupPct[1]` % (Standard 50) | `aufstehen2`, „Es ist“, Stunde, Minute |
 | Aufsteh-Stufe 3 bei `getupPct[2]` % (Standard 75) | `aufstehen3`, „Es ist“, Stunde, Minute |
 | Gute Nacht beginnt | `nacht` — Rückmeldung auf das Starten: mit der Lautstärke der Szenen (`volume` + `voiceBoost`), unabhängig von `goodNightCurve` und vom Einblenden des Klangs |

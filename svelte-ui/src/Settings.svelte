@@ -10,6 +10,7 @@
   import SoundPreview from "./components/SoundPreview.svelte";
   import LevelCurve from "./components/LevelCurve.svelte";
   import TestRunButton from "./components/TestRunButton.svelte";
+  import SceneEditor from "./components/SceneEditor.svelte";
   import { limits, applyLimits } from "./stores/limitsStore.js";
   import SystemMonitor from "./components/SystemMonitor.svelte";
   import EventLog from "./components/EventLog.svelte";
@@ -122,16 +123,18 @@
   };
   // Füllung eines Reglers in Prozent der Spur (für die blaue Linie, siehe .sound-range)
   const pct = (v, max) => (v * 100) / max;
-  // Wecker und Schlafen (Systemeinstellungen): Dauer (min), Klang, Helligkeits- und
+  // Wecker und Schlafen (Systemeinstellungen): Dauer (min), eigene Szene (Farbe, Animation, Klang), Helligkeits- und
   // Lautstärke-Kurve (Stufe 0 = aus … 7, Mitte an Position 0–7 = 1/9 … 8/9 der Dauer), Diagramm: LevelCurve.svelte
   let alarmDuration = 30;
   let goodNightDuration = 30;
-  let alarmSound = 0;
-  let goodNightSound = 0;
+  const DEFAULT_SCENE = { colorMode: 1, animationMode: 0, sound: 0, color: { r: 255, g: 255, b: 255 } };
+  let alarmScene = { ...DEFAULT_SCENE };     // Szene des Weckers (SceneEditor.svelte)
+  let goodNightScene = { ...DEFAULT_SCENE }; // Szene von Gute Nacht
   let alarmCurve = { start: 2, mid: 4, end: 5, midPos: 2 };
   let goodNightCurve = { start: 3, mid: 2, end: 0, midPos: 3 };
   let alarmLightCurve = { start: 1, mid: 7, end: 7, midPos: 5 };
   let getupPct = [25, 50, 75]; // Aufsteh-Ansagen Stufe 1–3 in % der Weckdauer
+  let getupEnabled = true;      // Aufsteh-Ansagen sprechen; aus → Uhrzeit-Häkchen gesperrt, Marker weg
   let getupSayTime = true;      // nach jeder Aufsteh-Ansage die Uhrzeit
   const GETUP_COLOR = "#7a8794"; // Marker der Aufsteh-Ansagen
   let goodNightLightCurve = { start: 7, mid: 4, end: 0, midPos: 3 };
@@ -147,7 +150,7 @@
   function previewCurve(e) {
     const { key, level } = e.detail;
     const light = key.endsWith("LightCurve");
-    const sound = key.startsWith("alarm") ? alarmSound : goodNightSound;
+    const sound = (key.startsWith("alarm") ? alarmScene : goodNightScene).sound;
     postJson("/curve_preview", light ? { kind: "light", level } : { kind: "volume", level, sound }).catch(() => {});
   }
   function previewEnd() {
@@ -163,7 +166,6 @@
     else if (key === "goodNightCurve") goodNightCurve = curve;
     saveSpeakerField(key, curve);
   }
-  $: sounds = Array.from({ length: $limits.soundCount || 1 }, (_, id) => id); // 0 = Aus
   const SPEAKER_WATTS = [0.25, 0.5, 0.75, 1, 1.5, 2, 2.5, 3];
 
   // Persönliches: Name der Lampe und Party-Tage (eigener Speichern-Knopf)
@@ -244,12 +246,13 @@
       if (s.goodNightCurve) goodNightCurve = s.goodNightCurve;
       if (s.alarmLightCurve) alarmLightCurve = s.alarmLightCurve;
       if (Array.isArray(s.getupPct)) getupPct = s.getupPct;
+      getupEnabled = s.getupEnabled ?? true;
       getupSayTime = s.getupSayTime ?? true;
       if (s.goodNightLightCurve) goodNightLightCurve = s.goodNightLightCurve;
       alarmDuration = s.alarmDuration ?? 30;
       goodNightDuration = s.goodNightDuration ?? 30;
-      alarmSound = s.alarmSound ?? 0;
-      goodNightSound = s.goodNightSound ?? 0;
+      if (s.alarmScene) alarmScene = s.alarmScene;
+      if (s.goodNightScene) goodNightScene = s.goodNightScene;
       animationSpeed = s.animationSpeed ?? 200;
       personalName = s.lampName || "";
       personalDays = (s.celebrations || []).map((c) => ({ month: c.month, day: c.day }));
@@ -290,6 +293,14 @@
 
   // Speichert ein Feld der Systemeinstellungen sofort (Töne, Wecker, Schlafen, Animationstempo); bei Fehler Stand
   // neu laden
+  // Szene von Wecker bzw. Gute Nacht ändern (key "alarmScene" / "goodNightScene"): sofort anzeigen und nur die
+  // geänderten Felder schicken (die Lampe behält den Rest)
+  function saveScene(key, patch) {
+    if (key === "alarmScene") alarmScene = { ...alarmScene, ...patch };
+    else goodNightScene = { ...goodNightScene, ...patch };
+    saveSpeakerField(key, patch);
+  }
+
   async function saveSpeakerField(field, value) {
     try {
       await postJson("/set_system_config", { [field]: value });
@@ -1235,17 +1246,21 @@
             <input id="alarmDuration" type="number" min="1" max={$limits.durationMax} value={alarmDuration}
               on:change={(e) => { const v = saveIntField("alarmDuration", e, 1, $limits.durationMax, alarmDuration, $t("set.alarm.duration")); if (v !== null) alarmDuration = v; }} />
           </div>
+          <!-- Szene des Weckers: Farbe, Animation und (mit Lautsprecher) Klang wie bei den Szenen -->
+          <div class="scene-row" class:with-sound={speakerOn}>
+            <SceneEditor set={alarmScene} name={$t("scene.nameAlarm")} withSound={speakerOn}
+              on:change={(e) => saveScene("alarmScene", e.detail)} />
+          </div>
           {#if speakerOn}
-            <div class="nrow nrow-wide">
-              <label for="alarmSound">{$t("main.sound")}</label>
-              <select id="alarmSound" value={alarmSound}
-                on:change={(e) => { alarmSound = Number(e.target.value); saveSpeakerField("alarmSound", alarmSound); }}>
-                {#each sounds as id}<option value={id}>{$t("sound." + id)}</option>{/each}
-              </select>
-            </div>
-            <!-- nach jeder Aufsteh-Ansage „Es ist …“ (Standard an) -->
+            <!-- Aufsteh-Ansagen an/aus; aus → keine Uhrzeit danach (Häkchen gesperrt) und keine Marker im Diagramm -->
             <label class="warnings-label getup-time">
-              <input type="checkbox" bind:checked={getupSayTime}
+              <input type="checkbox" bind:checked={getupEnabled}
+                on:change={() => saveSpeakerField("getupEnabled", getupEnabled)} />
+              {$t("set.alarm.getupEnabled")}
+            </label>
+            <!-- nach jeder Aufsteh-Ansage „Es ist …“ (Standard an) -->
+            <label class="warnings-label getup-time" class:off={!getupEnabled}>
+              <input type="checkbox" bind:checked={getupSayTime} disabled={!getupEnabled}
                 on:change={() => saveSpeakerField("getupSayTime", getupSayTime)} />
               {$t("set.alarm.getupSayTime")}
             </label>
@@ -1254,10 +1269,10 @@
         <!-- Zeitlicher Verlauf: Helligkeit und (mit Lautsprecher) Lautstärke in einem Diagramm -->
         <div class="group">
           <span class="rubric">{$t("set.curve.heading")}</span>
-          <!-- mit Lautsprecher: Marker 1–3 = Aufsteh-Ansagen (getupPct, % der Weckdauer) -->
+          <!-- mit Lautsprecher und Aufsteh-Ansagen: Marker 1–3 = Aufsteh-Ansagen (getupPct, % der Weckdauer) -->
           <LevelCurve durationMin={alarmDuration}
             lines={curveLines(alarmLightCurve, alarmCurve, "alarmLightCurve", "alarmCurve", speakerOn)}
-            marks={speakerOn ? { values: getupPct, color: GETUP_COLOR, label: $t("set.curve.getup") } : null}
+            marks={speakerOn && getupEnabled ? { values: getupPct, color: GETUP_COLOR, label: $t("set.curve.getup") } : null}
             on:change={saveCurve} on:preview={previewCurve} on:previewEnd={previewEnd}
             on:marks={(e) => { getupPct = e.detail; saveSpeakerField("getupPct", getupPct); }} />
         </div>
@@ -1283,15 +1298,11 @@
             <input id="goodNightDuration" type="number" min="1" max={$limits.durationMax} value={goodNightDuration}
               on:change={(e) => { const v = saveIntField("goodNightDuration", e, 1, $limits.durationMax, goodNightDuration, $t("set.sleep.duration")); if (v !== null) goodNightDuration = v; }} />
           </div>
-          {#if speakerOn}
-            <div class="nrow nrow-wide">
-              <label for="goodNightSound">{$t("main.sound")}</label>
-              <select id="goodNightSound" value={goodNightSound}
-                on:change={(e) => { goodNightSound = Number(e.target.value); saveSpeakerField("goodNightSound", goodNightSound); }}>
-                {#each sounds as id}<option value={id}>{$t("sound." + id)}</option>{/each}
-              </select>
-            </div>
-          {/if}
+          <!-- Szene von Gute Nacht: Farbe, Animation und (mit Lautsprecher) Klang wie bei den Szenen -->
+          <div class="scene-row" class:with-sound={speakerOn}>
+            <SceneEditor set={goodNightScene} name={$t("scene.nameSleep")} withSound={speakerOn}
+              on:change={(e) => saveScene("goodNightScene", e.detail)} />
+          </div>
         </div>
         <!-- Zeitlicher Verlauf: Helligkeit und (mit Lautsprecher) Lautstärke in einem Diagramm -->
         <div class="group">
@@ -2327,9 +2338,23 @@
   .nrow.nrow-text {
     grid-template-columns: auto minmax(0, 1fr);
   }
-  /* Checkbox „Uhrzeit nach Aufstehen“ mit Abstand zur Zeile darüber */
+  /* Checkboxen „Aufstehen ansagen“ und „Uhrzeit nach Aufstehen“ mit Abstand zur Zeile darüber; gesperrt blass */
   .getup-time {
     margin-top: 0.5rem;
+  }
+  .getup-time.off {
+    opacity: 0.5;
+  }
+  /* Szene von Wecker / Schlafen: dieselben Auswahllisten wie eine Szenen-Zeile auf der Startseite, eine Zeile */
+  .scene-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    gap: var(--row-gap, 0.4rem);
+    margin-top: 0.5rem;
+  }
+  .scene-row.with-sound {
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr); /* Farbe etwas breiter: längste Namen */
   }
   /* Auswahl mit längeren Namen (Klang): breiteres Feld */
   .nrow.nrow-wide {

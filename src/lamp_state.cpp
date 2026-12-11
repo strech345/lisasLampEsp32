@@ -43,10 +43,9 @@ void initLampState(LampState* pLampState, const SystemSettings* pSettings, Light
     s_wifiTracker = pWifiTracker;
 }
 
-// Setzt die LED-Farbe passend zum konfigurierten Farbmodus (Weiß-Töne oder Custom-RGB)
-void checkAndApplyColorMode(const LightConfig& config) {
-    // Aktives Szene (Index abgesichert)
-    const LightSet& set = config.sets[config.activeSet < config.setCount ? config.activeSet : 0];
+// Setzt Farbe und Animation einer Szene (Weiß-Töne oder Custom-RGB) — auch für Wecker und Gute Nacht, die je eine
+// eigene Szene in den Systemeinstellungen haben
+void applyLightSet(const LightSet& set) {
     RGB colorToApply;
     String modeName;
 
@@ -97,6 +96,29 @@ void checkAndApplyColorMode(const LightConfig& config) {
     // beim Start ruft setup() das schon vor initLampState() auf: dann das Standard-Tempo
     setAnimationSpeed(s_settings ? s_settings->animationSpeed : DEFAULT_ANIMATION_SPEED);
     serialPrintf("LED color set to %s (Hex: %lx)", modeName.c_str(), (unsigned long)colorHex);
+}
+
+// Setzt Farbe und Animation der aktiven Szene (Index abgesichert)
+void checkAndApplyColorMode(const LightConfig& config) {
+    applyLightSet(config.sets[config.activeSet < config.setCount ? config.activeSet : 0]);
+}
+
+// Szene des Grundzustands neu anzeigen (nach Änderungen aus der Weboberfläche): Wecker und Gute Nacht ihre eigene,
+// Normalbetrieb die aktive; andere Zustände (Hinweis, Feier, Systemwarnung, Sleep) zeigen keine Szene
+void applyLampLight() {
+    switch(*s_lampState) {
+    case LAMP_STATE_ALARM:
+        applyLightSet(s_settings->alarmScene);
+        break;
+    case LAMP_STATE_GOOD_NIGHT:
+        applyLightSet(s_settings->goodNightScene);
+        break;
+    case LAMP_STATE_DEFAULT:
+        checkAndApplyColorMode(*s_light);
+        break;
+    default:
+        break;
+    }
 }
 
 // Prüft ob der Zustand ein Kurzzeit-Alert-Zustand ist
@@ -311,12 +333,12 @@ static void applyStateEntry(LampState state) {
         setAnimationMode(0); // statisch
         break;
     case LAMP_STATE_ALARM:
-        checkAndApplyColorMode(*s_light);
+        applyLightSet(s_settings->alarmScene); // eigene Szene des Weckers (Einstellungen → Wecker)
         setBrightnessLevel(getAlarmBrightness(s_settings->alarmLightCurve, s_settings->alarmDuration)); // sofort, nicht erst nach 5 s
         break;
     case LAMP_STATE_GOOD_NIGHT:
-        // Farbe neu setzen (z. B. nach einem Alert) und Helligkeit sofort anwenden
-        checkAndApplyColorMode(*s_light);
+        // eigene Szene (Einstellungen → Schlafen) neu setzen (z. B. nach einem Alert) und Helligkeit sofort anwenden
+        applyLightSet(s_settings->goodNightScene);
         setBrightnessLevel(getGoodNightBrightness(s_settings->goodNightLightCurve, s_light->brightnessMode, s_settings->goodNightDuration));
         break;
     case LAMP_STATE_SLEEP:
@@ -409,12 +431,10 @@ void switchLightSet(int delta) {
     default:
         break;
     }
-    // Sofort anzeigen: im Normalbetrieb Set + Helligkeit, beim Wecker nur das Set
+    // Sofort anzeigen: im Normalbetrieb Set + Helligkeit (der Wecker behält seine eigene Szene)
     if(*s_lampState == LAMP_STATE_DEFAULT) {
         checkAndApplyColorMode(cfg);
         setBrightnessLevel(cfg.brightnessMode);
-    } else if(*s_lampState == LAMP_STATE_ALARM) {
-        checkAndApplyColorMode(cfg);
     }
     saveLightConfig(cfg, true);
     logEventf(Ev::SCENE_CHANGED, "Scene %u", cfg.activeSet + 1);

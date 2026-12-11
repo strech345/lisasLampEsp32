@@ -3,8 +3,8 @@
 // Szene), und schickt nur bei einer Änderung Befehle an den Audio-Task (audio.cpp). Aufbau: doc/audio.md.
 #include "types.h"
 
-// Einmal je loop()-Durchlauf nach updateLed() aufrufen. Grundzustand (ohne Hinweis-Überlagerung) Wecker → alarmSound,
-// Gute Nacht → goodNightSound, Normalbetrieb/Systemwarnung mit Helligkeit > 0 → Klang der aktiven Szene.
+// Einmal je loop()-Durchlauf nach updateLed() aufrufen. Grundzustand (ohne Hinweis-Überlagerung) Wecker → alarmScene.sound,
+// Gute Nacht → goodNightScene.sound, Normalbetrieb/Systemwarnung mit Helligkeit > 0 → Klang der aktiven Szene.
 void audioControlLoop(const LightConfig& config, const SystemSettings& settings);
 
 // Vorschau beim Ziehen eines Lautstärke-Punkts im Diagramm (web_commands.cpp): Klang und Ansagen mit der Lautstärke

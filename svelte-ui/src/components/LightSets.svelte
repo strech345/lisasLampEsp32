@@ -1,57 +1,15 @@
 <script>
   // Szenen: bis zu 6 Kombinationen aus Lichtfarbe, Animation und (bei eingeschaltetem Lautsprecher) Klang.
-  // Eines ist aktiv; am Drehknopf wechselt "gedrückt halten + drehen" zwischen den Sets.
+  // Eines ist aktiv; am Drehknopf wechselt "gedrückt halten + drehen" zwischen den Sets. Die Felder einer Szene
+  // kommen aus SceneEditor.svelte (dieselben wie bei Wecker und Schlafen in den Einstellungen).
   import { configStore } from "../stores/configStore.js";
   import { limits } from "../stores/limitsStore.js";
   import { speakerEnabled } from "../stores/systemStore.js";
   import { t } from "../lib/i18n.js";
-
-  // Lichtfarben; Reihenfolge = Anzeige, id = colorMode in der Firmware
-  const colorModes = [{ id: 4 }, { id: 2 }, { id: 1 }, { id: 0 }, { id: 3 }]; // Namen: color.N im Wörterbuch
-
-  const animationModes = [{ id: 0 }, { id: 1 }, { id: 2 }]; // Namen: anim.N im Wörterbuch
+  import SceneEditor from "./SceneEditor.svelte";
 
   $: sets = $configStore.sets || [];
-  // Klänge 0 … soundCount − 1 (Namen: sound.N im Wörterbuch); die Liste kommt von der Firmware
-  $: sounds = Array.from({ length: $limits.soundCount || 1 }, (_, id) => id);
   $: activeSet = $configStore.activeSet ?? 0;
-
-  // RGB-Objekt → "#RRGGBB" für das Farbfeld
-  function rgbToHex(c) {
-    const { r = 255, g = 255, b = 255 } = c || {};
-    return "#" + [r, g, b].map((x) => x.toString(16).padStart(2, "0")).join("");
-  }
-
-  // Versteckte Farbwähler je Szene (für showPicker())
-  let pickers = [];
-
-  // Lichtfarbe gewählt. Beim Wechsel auf "Eigene Farbe" öffnet sich gleich der Farbwähler;
-  // später ändert man die Farbe über das Farbquadrat im Auswahlfeld.
-  function handleColorModeChange(i, event) {
-    const mode = parseInt(event.target.value);
-    configStore.updateSet(i, { colorMode: mode });
-    if (mode === 3) openPicker(i);
-  }
-
-  // Öffnet den nativen Farbwähler der Szene i
-  function openPicker(i) {
-    const el = pickers[i];
-    if (!el) return;
-    try {
-      el.showPicker();
-    } catch {
-      el.click(); // ältere Browser ohne showPicker()
-    }
-  }
-
-  // "#RRGGBB" → RGB-Objekt
-  function hexToRgb(hex) {
-    return {
-      r: parseInt(hex.substring(1, 3), 16),
-      g: parseInt(hex.substring(3, 5), 16),
-      b: parseInt(hex.substring(5, 7), 16),
-    };
-  }
 </script>
 
 <div class="sets">
@@ -66,64 +24,8 @@
         on:change={() => configStore.setActiveSet(i)}
       />
 
-      <!-- Lichtfarbe; bei "Eigene Farbe" steht rechts im Feld ein Farbquadrat, ein Klick darauf
-           öffnet den Farbwähler -->
-      <div class="color-cell">
-        <select
-          aria-label={$t("sets.ariaColor", { n: i + 1 })}
-          class:custom={set.colorMode === 3}
-          value={String(set.colorMode)}
-          on:change={(e) => handleColorModeChange(i, e)}
-        >
-          {#each colorModes as mode}
-            <option value={String(mode.id)}>{$t("color." + mode.id)}</option>
-          {/each}
-        </select>
-        {#if set.colorMode === 3}
-          <button
-            type="button"
-            class="swatch"
-            style="background: {rgbToHex(set.color)}"
-            aria-label={$t("sets.ariaCustom", { n: i + 1 })}
-            title={$t("sets.ariaCustom", { n: i + 1 })}
-            on:click={() => openPicker(i)}
-          ></button>
-        {/if}
-        <!-- unsichtbarer Farbwähler (wird per showPicker() geöffnet) -->
-        <input
-          type="color"
-          class="hidden-picker"
-          tabindex="-1"
-          aria-hidden="true"
-          bind:this={pickers[i]}
-          value={rgbToHex(set.color)}
-          on:change={(e) => configStore.updateSet(i, { colorMode: 3, color: hexToRgb(e.target.value) })}
-        />
-      </div>
-
-      <select
-        aria-label={$t("sets.ariaAnim", { n: i + 1 })}
-        value={set.animationMode}
-        on:change={(e) => configStore.updateSet(i, { animationMode: parseInt(e.target.value) })}
-      >
-        {#each animationModes as mode}
-          <option value={mode.id}>{$t("anim." + mode.id)}</option>
-        {/each}
-      </select>
-
-      <!-- Klang der Szene: nur bei eingeschaltetem Lautsprecher (Settings → Töne) -->
-      {#if $speakerEnabled}
-        <select
-          class="sound-select"
-          aria-label={$t("sets.ariaSound", { n: i + 1 })}
-          value={set.sound ?? 0}
-          on:change={(e) => configStore.updateSet(i, { sound: parseInt(e.target.value) })}
-        >
-          {#each sounds as id}
-            <option value={id}>{$t("sound." + id)}</option>
-          {/each}
-        </select>
-      {/if}
+      <SceneEditor {set} name={$t("scene.nameSet", { n: i + 1 })} withSound={$speakerEnabled}
+        on:change={(e) => configStore.updateSet(i, e.detail)} />
 
       {#if sets.length > 1}
         <button
@@ -185,60 +87,6 @@
     margin: 0 !important;
   }
 
-  .color-cell {
-    position: relative; /* Bezug für den unsichtbaren Farbwähler (Popup erscheint dort) */
-    display: flex;
-    min-width: 0;
-  }
-
-  /* Eigene Farbe: rechts im Feld ein Farbquadrat ohne Rahmen, mit 5 px Abstand zum Feldrand und
-     derselben Rundung wie das Feld; Text und Pfeil rücken nach links */
-  .swatch {
-    position: absolute;
-    top: 5px;
-    right: 5px;
-    width: calc(var(--control-h) - 10px);
-    height: calc(var(--control-h) - 10px);
-    padding: 0;
-    margin: 0;
-    border: none !important;
-    border-radius: var(--pico-border-radius, 0.25rem);
-    cursor: pointer;
-  }
-
-  select.custom {
-    padding-right: calc(var(--control-h) + 1.2rem) !important;
-    background-position: right calc(var(--control-h) - 0.1rem) center !important;
-  }
-
-  /* Farbwähler unsichtbar über der Auswahlliste, nur zum Öffnen des nativen Dialogs */
-  .hidden-picker {
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    width: var(--control-h);
-    height: 1px !important;
-    min-height: 0 !important;
-    opacity: 0;
-    pointer-events: none;
-    padding: 0;
-    margin: 0;
-    border: 0;
-  }
-
-  select {
-    flex: 1 1 0;
-    min-width: 0;
-    width: 100% !important;
-    box-sizing: border-box;
-    margin: 0 !important;
-    padding-left: 0.5rem !important;
-    padding-right: 1.6rem !important;
-    text-overflow: ellipsis;
-  }
-
-
-
   .add {
     align-self: flex-start;
   }
@@ -249,13 +97,4 @@
     margin: 0;
   }
 
-  /* Schmale Bildschirme: kleinere Schrift und weniger Platz für den Pfeil → mehr Text sichtbar */
-  @media (max-width: 420px) {
-    select {
-      font-size: 0.85rem;
-      padding-left: 0.35rem !important;
-      padding-right: 1.2rem !important;
-      background-position: right 0.25rem center !important;
-    }
-  }
 </style>
