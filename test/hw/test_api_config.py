@@ -13,7 +13,7 @@ from datetime import date, timedelta
 
 from lamp_rig import HotspotTest
 
-APPLIED = r"Full configuration updated via WiFi"
+APPLIED = r"Configuration updated via WiFi"  # web_commands.cpp: applyConfigJson()
 
 
 def custom_set(r, g, b, animation=0, sound=0):
